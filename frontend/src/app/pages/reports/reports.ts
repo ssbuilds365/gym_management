@@ -1,10 +1,11 @@
 import { CommonModule } from '@angular/common';
-import { ChangeDetectorRef, Component, OnDestroy, OnInit } from '@angular/core';
+import { ChangeDetectorRef, Component, Input, OnDestroy, OnInit } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { finalize, Subscription } from 'rxjs';
 import { jsPDF } from 'jspdf';
 import { ManagementService } from '../../services/management';
 import { MembershipPlanService } from '../../services/membership-plan';
+import { PersonalTrainerService } from '../../services/personal-trainer';
 
 interface ReportRecord {
   [key: string]: any;
@@ -45,6 +46,15 @@ const REPORT_OPTIONS: ReportOption[] = [
   { value: 'staff', label: 'Staff directory', category: 'Trainers & Staff' }
 ];
 
+const PT_REPORT_OPTIONS: ReportOption[] = [
+  { value: 'pt-overview', label: 'Personal Training overview', category: 'Financial' },
+  { value: 'pt-clients', label: 'Total, active and inactive clients', category: 'Members' },
+  { value: 'pt-plans', label: 'Personal Training plans', category: 'Plans' },
+  { value: 'pt-payments', label: 'Payment collection report', category: 'Financial' },
+  { value: 'pt-sessions', label: 'Upcoming and completed sessions', category: 'Sessions' },
+  { value: 'pt-attendance', label: 'Member attendance report', category: 'Attendance' }
+];
+
 const today = (): string => {
   const date = new Date();
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
@@ -58,8 +68,9 @@ const today = (): string => {
   styleUrl: './reports.scss'
 })
 export class Reports implements OnInit, OnDestroy {
-  readonly reportOptions = REPORT_OPTIONS;
-  readonly categories = ['Financial', 'Members', 'Memberships', 'Attendance', 'Trainers & Staff', 'GST & Tax'];
+  @Input() businessType = 'Gym';
+  reportOptions = REPORT_OPTIONS;
+  categories = ['Financial', 'Members', 'Memberships', 'Attendance', 'Trainers & Staff', 'GST & Tax'];
   period = 'month';
   from = `${today().slice(0, 7)}-01`;
   to = today();
@@ -97,10 +108,16 @@ export class Reports implements OnInit, OnDestroy {
   constructor(
     private readonly management: ManagementService,
     private readonly membershipPlans: MembershipPlanService,
+    private readonly personalTrainer: PersonalTrainerService,
     private readonly changeDetector: ChangeDetectorRef
   ) {}
 
   ngOnInit(): void {
+    if (this.businessType === 'Personal Trainer') {
+      this.reportOptions = PT_REPORT_OPTIONS;
+      this.categories = ['Financial', 'Members', 'Plans', 'Sessions', 'Attendance'];
+      this.reportType = 'pt-overview';
+    }
     this.loadPlans();
     this.loadTrainers();
     this.load();
@@ -116,7 +133,7 @@ export class Reports implements OnInit, OnDestroy {
   }
 
   get selectedOption(): ReportOption {
-    return REPORT_OPTIONS.find(option => option.value === this.reportType) || REPORT_OPTIONS[0];
+    return this.reportOptions.find(option => option.value === this.reportType) || this.reportOptions[0];
   }
 
   get reportTitle(): string {
@@ -130,6 +147,19 @@ export class Reports implements OnInit, OnDestroy {
   get summaryCards(): Array<{ label: string; value: string | number; note?: string }> {
     const summary = this.report?.summary;
     if (!summary) return [];
+    if (this.businessType === 'Personal Trainer') {
+      return [
+        { label: 'Total Clients', value: summary.totalClients },
+        { label: 'Active Clients', value: summary.activeClients },
+        { label: 'Inactive Clients', value: summary.inactiveClients },
+        { label: 'Total Revenue', value: this.money(summary.totalRevenue), note: 'Successful Personal Training payments' },
+        { label: 'Pending Fees', value: this.money(summary.pendingFees), note: 'Current active plan balances' },
+        { label: 'Expenses', value: this.money(summary.expenseTotal), note: 'Recorded expenses in selected period' },
+        { label: 'Estimated Profit', value: this.money(summary.estimatedProfit), note: 'Collected revenue minus expenses' },
+        { label: 'Upcoming Sessions', value: summary.upcomingSessions },
+        { label: 'Completed Sessions', value: summary.completedSessions }
+      ];
+    }
     return [
       { label: 'Total Revenue', value: this.money(summary.totalRevenue), note: 'Successful payments in selected period' },
       { label: 'Net Collection', value: this.money(summary.netCollection), note: 'Successful payments less recorded refunds' },
@@ -188,6 +218,41 @@ export class Reports implements OnInit, OnDestroy {
     }
     this.loading = true;
     this.errorMessage = '';
+    if (this.businessType === 'Personal Trainer') {
+      this.personalTrainer.getReports(this.period === 'custom' ? 'custom' : this.period, this.from, this.to)
+        .pipe(finalize(() => { this.loading = false; this.changeDetector.markForCheck(); }))
+        .subscribe({
+          next: response => {
+            this.report = response;
+            this.detailRecords = this.reportType === 'pt-plans'
+              ? (response.records?.plans || [])
+              : (response.records?.payments || []);
+            this.detailColumns = this.reportType === 'pt-plans'
+              ? [
+                  { key: 'clientName', label: 'Client' },
+                  { key: 'planName', label: 'Plan' },
+                  { key: 'agreedFee', label: 'Agreed Fee' },
+                  { key: 'startDate', label: 'Start Date' },
+                  { key: 'expiryDate', label: 'Expiry Date' },
+                  { key: 'status', label: 'Status' }
+                ]
+              : [
+                  { key: 'memberName', label: 'Client' },
+                  { key: 'planName', label: 'Plan' },
+                  { key: 'amount', label: 'Amount' },
+                  { key: 'paymentMethod', label: 'Method' },
+                  { key: 'paymentDate', label: 'Date' },
+                  { key: 'status', label: 'Status' }
+                ];
+            this.detailTotal = this.detailRecords.length;
+          },
+          error: error => {
+            this.report = null;
+            this.errorMessage = error.error?.message || 'Unable to generate Personal Trainer reports.';
+          }
+        });
+      return;
+    }
     this.management.getReport(this.period === 'custom'
       ? { period: 'custom', from: this.from, to: this.to, timezone: this.timezone }
       : { period: this.period, from: this.from, to: this.to, timezone: this.timezone })

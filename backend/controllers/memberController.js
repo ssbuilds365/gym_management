@@ -5,6 +5,9 @@ const Payment = require('../models/Payment');
 const BiometricEnrollment = require('../models/BiometricEnrollment');
 const BiometricCredential = require('../models/BiometricCredential');
 const MemberDeletionAudit = require('../models/MemberDeletionAudit');
+const TrainerPTPackage = require('../models/TrainerPTPackage');
+const TrainerPTPayment = require('../models/TrainerPTPayment');
+const Business = require('../models/Business');
 const mongoose = require('mongoose');
 const crypto = require('crypto');
 const {
@@ -12,6 +15,7 @@ const {
   incrementGymLock
 } = require('../services/biometricIdentity');
 const { parseMemberDateRange } = require('../utils/memberDateRange');
+const { toMinorUnits } = require('../utils/currency');
 // Add New Member
 exports.createMember = async (req, res) => {
   try {
@@ -24,7 +28,12 @@ exports.createMember = async (req, res) => {
       address,
       emergencyContact,
       joiningDate,
-      notes
+      notes,
+      agreedTrainingFee,
+      trainingPlanName,
+      planDuration,
+      planStartDate,
+      planExpiryDate
     } = req.body;
 
     // Required field validation
@@ -67,6 +76,55 @@ exports.createMember = async (req, res) => {
       notes,
       createdBy: req.owner._id
     });
+
+    const business = mongoose.Types.ObjectId.isValid(String(req.tenantId))
+      ? await Business.findById(req.tenantId).select('businessType').lean()
+      : null;
+    if (business?.businessType === 'Personal Trainer' && agreedTrainingFee !== undefined) {
+      const feeMinor = toMinorUnits(agreedTrainingFee);
+      const validStart = /^\d{4}-\d{2}-\d{2}$/.test(String(planStartDate || ''));
+      const validEnd = /^\d{4}-\d{2}-\d{2}$/.test(String(planExpiryDate || ''));
+      if (feeMinor === null || feeMinor < 0 || !validStart || !validEnd) {
+        await Member.findByIdAndDelete(member._id);
+        return res.status(400).json({
+          success: false,
+          message: 'Enter a valid agreed training fee and plan date range'
+        });
+      }
+      const start = new Date(`${planStartDate}T00:00:00.000Z`);
+      const end = new Date(`${planExpiryDate}T00:00:00.000Z`);
+      if (end < start) {
+        await Member.findByIdAndDelete(member._id);
+        return res.status(400).json({ success: false, message: 'Plan expiry date must be on or after the start date' });
+      }
+      const existingPackage = await TrainerPTPackage.findOne({
+        tenantId: req.tenantId,
+        businessId: req.owner.businessId,
+        memberId: member._id,
+        startDate: start,
+        endDate: end,
+        totalFeeMinor: feeMinor
+      }).lean();
+      if (!existingPackage) {
+        await TrainerPTPackage.create({
+          tenantId: req.tenantId,
+          businessId: req.owner.businessId,
+          memberId: member._id,
+          trainerId: null,
+          packageName: String(trainingPlanName || 'Personal Training').trim().slice(0, 120),
+          packageType: ['Monthly', 'Quarterly', 'Half-Yearly', 'Yearly', 'One-Time Package', 'Custom Duration'].includes(planDuration)
+            ? planDuration
+            : 'Custom Duration',
+          startDate: start,
+          endDate: end,
+          totalFeeMinor: feeMinor,
+          collectedAmountMinor: 0,
+          paymentFrequency: 'One-Time',
+          status: end < new Date() ? 'Expired' : 'Active',
+          createdBy: req.owner._id
+        });
+      }
+    }
 
     return res.status(201).json({
       success: true,
@@ -168,6 +226,9 @@ exports.getAllMembers = async (req, res) => {
 
     // Fetch latest membership for each member
     const memberIds = members.map(member => member._id);
+    const business = mongoose.Types.ObjectId.isValid(String(req.tenantId))
+      ? await Business.findById(req.tenantId).select('businessType').lean()
+      : null;
 
     const memberships = await MemberMembership.find({
       tenantId: req.tenantId,
@@ -221,10 +282,52 @@ exports.getAllMembers = async (req, res) => {
       }
     });
 
-    const membersWithMembership = members.map(member => ({
-      ...member,
-      membership: membershipMap.get(member._id.toString()) || null
-    }));
+    let membersWithMembership;
+    if (business?.businessType === 'Personal Trainer') {
+      const [ptPackages, ptPayments] = await Promise.all([
+        TrainerPTPackage.find({
+          tenantId: req.tenantId,
+          businessId: req.owner.businessId,
+          memberId: { $in: memberIds }
+        }).sort({ startDate: -1, createdAt: -1 }).lean(),
+        TrainerPTPayment.find({
+          tenantId: req.tenantId,
+          businessId: req.owner.businessId,
+          memberId: { $in: memberIds },
+          status: 'Success'
+        }).lean()
+      ]);
+      const paidByPackage = new Map();
+      for (const payment of ptPayments) {
+        const key = String(payment.packageId);
+        paidByPackage.set(key, (paidByPackage.get(key) || 0) + payment.amountMinor);
+      }
+      const ptMap = new Map();
+      for (const pkg of ptPackages) {
+        const memberId = String(pkg.memberId);
+        if (ptMap.has(memberId)) continue;
+        const paidMinor = paidByPackage.get(String(pkg._id)) || 0;
+        ptMap.set(memberId, {
+          planId: { planName: pkg.packageName, duration: pkg.packageType, durationType: '' },
+          planName: pkg.packageName,
+          planPrice: pkg.totalFeeMinor / 100,
+          startDate: pkg.startDate,
+          endDate: pkg.endDate,
+          status: pkg.status,
+          paidAmount: paidMinor / 100,
+          paymentStatus: paidMinor >= pkg.totalFeeMinor ? 'Paid' : paidMinor > 0 ? 'Partial' : 'Pending'
+        });
+      }
+      membersWithMembership = members.map(member => ({
+        ...member,
+        membership: ptMap.get(member._id.toString()) || null
+      }));
+    } else {
+      membersWithMembership = members.map(member => ({
+        ...member,
+        membership: membershipMap.get(member._id.toString()) || null
+      }));
+    }
 
     return res.status(200).json({
       success: true,

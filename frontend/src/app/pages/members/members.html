@@ -399,8 +399,12 @@
                                     History
                                 </button>
 
-                                <button type="button" class="financial-btn" (click)="openFinancialDetails(member)">
+                                <button type="button" class="financial-btn" *ngIf="businessType !== 'Personal Trainer'" (click)="openFinancialDetails(member)">
                                     Financial Details
+                                </button>
+
+                                <button type="button" class="renew-btn" *ngIf="businessType === 'Personal Trainer'" (click)="openRenewal(member)">
+                                    Renew Plan
                                 </button>
 
                                 <button type="button" class="edit-btn" (click)="openEditForm(member)">
@@ -593,6 +597,39 @@
 
                 <!-- Membership Assignment Section -->
                 <div class="membership-section full-width">
+                    <ng-container *ngIf="businessType === 'Personal Trainer'">
+                        <div class="membership-heading">
+                            <span class="eyebrow">PERSONAL TRAINING – AGREED FEE</span>
+                            <h3>Set Individual Training Fee</h3>
+                            <p>Enter the negotiated fee for this client. It may differ for every client.</p>
+                        </div>
+                        <div class="form-grid">
+                            <div class="form-group">
+                                <label>Agreed Training Fee (₹) *</label>
+                                <input type="number" name="agreedTrainingFee" [(ngModel)]="memberForm.agreedTrainingFee" min="0" step="0.01" required>
+                            </div>
+                            <div class="form-group">
+                                <label>Training Plan Name</label>
+                                <input type="text" name="trainingPlanName" [(ngModel)]="memberForm.trainingPlanName" maxlength="120" placeholder="Optional">
+                            </div>
+                            <div class="form-group">
+                                <label>Plan Duration *</label>
+                                <select name="planDuration" [(ngModel)]="memberForm.planDuration" required>
+                                    <option>Monthly</option><option>Quarterly</option><option>Half-Yearly</option><option>Yearly</option><option>One-Time Package</option><option>Custom Duration</option>
+                                </select>
+                            </div>
+                            <div class="form-group">
+                                <label>Plan Start Date *</label>
+                                <input type="date" name="planStartDate" [(ngModel)]="memberForm.planStartDate" required>
+                            </div>
+                            <div class="form-group">
+                                <label>Plan Expiry Date *</label>
+                                <input type="date" name="planExpiryDate" [(ngModel)]="memberForm.planExpiryDate" [min]="memberForm.planStartDate" required>
+                            </div>
+                        </div>
+                    </ng-container>
+
+                    <ng-container *ngIf="businessType !== 'Personal Trainer'">
 
                     <div class="membership-heading">
                         <span class="eyebrow">MEMBERSHIP</span>
@@ -645,6 +682,7 @@
                         </ng-container>
 
                     </div>
+                    </ng-container>
                 </div>
 
             </div>
@@ -728,6 +766,30 @@
     </section>
 </div>
 
+<div class="modal-overlay" *ngIf="showRenewal">
+  <div class="modal-container renewal-modal">
+    <div class="modal-header"><div><span class="eyebrow">PLAN RENEWAL</span><h2>Renew Training Plan</h2><p *ngIf="selectedRenewalMember">{{ selectedRenewalMember.fullName }}</p></div><button type="button" class="close-btn" (click)="closeRenewal()">×</button></div>
+    <form class="modal-body" (ngSubmit)="saveRenewal()">
+      <div class="form-grid">
+        <label>Existing Plan<input [value]="selectedRenewalMember?.membership?.planName || 'No active plan'" disabled></label>
+        <label>New Training Plan<input name="packageName" [(ngModel)]="renewalForm.packageName" required></label>
+        <label>New Plan Duration<select name="packageType" [(ngModel)]="renewalForm.packageType"><option>Monthly</option><option>Quarterly</option><option>Half-Yearly</option><option>Yearly</option><option>One-Time Package</option><option>Custom Duration</option></select></label>
+        <label>New Agreed Fee<input name="agreedFee" type="number" min="0.01" step="0.01" [(ngModel)]="renewalForm.agreedFee" required></label>
+        <label>Renewal Start Date<input name="startDate" type="date" [(ngModel)]="renewalForm.startDate" required></label>
+        <label>New Expiry Date<input name="endDate" type="date" [(ngModel)]="renewalForm.endDate" required></label>
+        <label>Payment Option<select name="paymentOption" [(ngModel)]="renewalForm.paymentOption"><option>Full Payment</option><option>Partial Payment</option><option>Pay Later</option></select></label>
+        <label *ngIf="renewalForm.paymentOption === 'Partial Payment'">Amount Received<input name="amountReceived" type="number" min="0.01" step="0.01" [(ngModel)]="renewalForm.amountReceived"></label>
+        <label *ngIf="renewalForm.paymentOption !== 'Pay Later'">Payment Method<select name="paymentMethod" [(ngModel)]="renewalForm.paymentMethod"><option>Cash</option><option>UPI</option><option>Card</option><option>Bank Transfer</option><option>Other</option></select></label>
+        <label>Transaction Reference<input name="transactionReference" [(ngModel)]="renewalForm.transactionReference"></label>
+        <label class="full">Notes<textarea name="notes" [(ngModel)]="renewalForm.notes"></textarea></label>
+      </div>
+      <p class="history-message error" *ngIf="renewalError">{{ renewalError }}</p>
+      <p class="history-message" *ngIf="renewalSuccess">{{ renewalSuccess }}</p>
+    </form>
+    <div class="modal-footer"><button type="button" class="cancel-btn" (click)="closeRenewal()" [disabled]="renewalLoading">Cancel</button><button type="button" class="save-btn" (click)="saveRenewal()" [disabled]="renewalLoading">{{ renewalLoading ? 'Renewing...' : 'Renew Plan' }}</button></div>
+  </div>
+</div>
+
 <!-- Membership History Modal -->
 <div class="modal-overlay" *ngIf="showHistory">
     <div class="modal-container history-modal">
@@ -776,7 +838,7 @@
 
                     <div class="history-card-top">
                         <div>
-                            <h3>{{ history.planId?.planName || 'Membership Plan' }}</h3>
+                            <h3>{{ history.packageName || history.planId?.planName || (businessType === 'Personal Trainer' ? 'Training Plan' : 'Membership Plan') }}</h3>
 
                             <span class="history-duration">
                                 {{ history.planId?.duration || '-' }}
@@ -803,7 +865,7 @@
 
                         <div>
                             <small>Plan Amount</small>
-                            <strong>₹{{ history.planPrice }}</strong>
+                            <strong>₹{{ history.agreedFee ?? history.planPrice }}</strong>
                         </div>
 
                         <div>
@@ -819,7 +881,7 @@
                         <div>
                             <small>Remaining Amount</small>
                             <strong>
-                                ₹{{ history.planPrice - history.paidAmount }}
+                                ₹{{ history.remainingAmount ?? (history.planPrice - history.paidAmount) }}
                             </strong>
                         </div>
 

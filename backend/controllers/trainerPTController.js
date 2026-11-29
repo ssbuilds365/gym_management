@@ -1,4 +1,5 @@
 const mongoose = require('mongoose');
+const crypto = require('crypto');
 const Member = require('../models/Member');
 const TrainerStaff = require('../models/TrainerStaff');
 const TrainerAssignment = require('../models/TrainerAssignment');
@@ -241,6 +242,7 @@ exports.recordTrainerPTPayment = async (req, res) => {
       amountMinor,
       paymentMethod,
       transactionReference: externalReference,
+      receiptNumber: `SS-PT-${crypto.randomBytes(5).toString('hex').toUpperCase()}`,
       paymentDate: date,
       notes: paymentNotes
     };

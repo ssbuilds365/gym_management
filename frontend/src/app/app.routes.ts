@@ -42,6 +42,12 @@ export const routes: Routes = [
     loadComponent: () => import('./pages/auth/reset-password/reset-password')
       .then(module => module.ResetPassword)
   },
+  {
+    path: 'feedback/:token',
+    pathMatch: 'full',
+    loadComponent: () => import('./pages/public-feedback/public-feedback')
+      .then(module => module.PublicFeedback)
+  },
 
   // Dashboard is rendered inside the App shell
   {

@@ -21,6 +21,7 @@ import { PaymentService } from '../../services/payment';
 import { DashboardService } from '../../services/dashboard';
 import { CameraService, CameraError } from '../../services/camera';
 import { FaceRecognitionError, FaceRecognitionService } from '../../services/face-recognition';
+import { PersonalTrainerService } from '../../services/personal-trainer';
 import { jsPDF } from 'jspdf';
 import { environment } from '../../../environments/environment';
 import {
@@ -54,6 +55,7 @@ export class Members implements OnInit, OnChanges, OnDestroy {
   @Input() focusMember: any = null;
   @Input() registrationRequest: any = null;
   @Input() conversionResult: any = null;
+  @Input() businessType: string = 'Gym';
   @Output() conversionSubmitted = new EventEmitter<any>();
   private handledRegistrationRequestId = '';
   private handledConversionResultId = '';
@@ -144,6 +146,18 @@ private historySubscription?: Subscription;
 private historyRequestMemberId = '';
 private historyCache = new Map<string, { records: any[]; loadedAt: number }>();
 
+showRenewal = false;
+renewalLoading = false;
+renewalError = '';
+renewalSuccess = '';
+selectedRenewalMember: any = null;
+renewalForm: any = {
+  packageName: '', packageType: 'Monthly', startDate: '', endDate: '',
+  agreedFee: null, paymentOption: 'Pay Later', amountReceived: null,
+  paymentMethod: 'Cash', transactionReference: '', notes: '',
+  requestId: ''
+};
+
 // QR Code
 showQRModal = false;
 qrLoading = false;
@@ -195,6 +209,7 @@ totalDueAmount = 0;
     private dashboardService: DashboardService,
     private cameraService: CameraService,
     private faceRecognition: FaceRecognitionService,
+    private personalTrainerService: PersonalTrainerService,
     private changeDetector: ChangeDetectorRef
   ) {}
 
@@ -385,6 +400,11 @@ totalDueAmount = 0;
       // Membership details
       planId: '',
       membershipStartDate: new Date().toISOString().split('T')[0],
+      agreedTrainingFee: null,
+      trainingPlanName: '',
+      planDuration: 'Monthly',
+      planStartDate: new Date().toISOString().split('T')[0],
+      planExpiryDate: '',
       paidAmount: 0
     };
   }
@@ -1518,7 +1538,21 @@ totalDueAmount = 0;
         this.errorMessage = 'Please select membership start date';
         return;
       }
-
+    }
+    if (this.businessType === 'Personal Trainer') {
+      const fee = Number(this.memberForm.agreedTrainingFee);
+      if (!Number.isFinite(fee) || fee < 0) {
+        this.errorMessage = 'Please enter a valid non-negative agreed training fee';
+        return;
+      }
+      if (!this.memberForm.planStartDate || !this.memberForm.planExpiryDate) {
+        this.errorMessage = 'Please enter the plan start and expiry dates';
+        return;
+      }
+      if (this.memberForm.planExpiryDate < this.memberForm.planStartDate) {
+        this.errorMessage = 'Plan expiry date must be on or after the start date';
+        return;
+      }
     }
 
     this.saving = true;
@@ -1719,6 +1753,30 @@ totalDueAmount = 0;
     this.membershipHistory = [];
     this.historyLoading = true;
 
+    if (this.businessType === 'Personal Trainer') {
+      this.historySubscription = this.personalTrainerService.getMemberPlanHistory(memberId)
+        .pipe(
+          timeout({ first: 20_000 }),
+          finalize(() => {
+            this.historyLoading = false;
+            this.historyRequestMemberId = '';
+            this.changeDetector.markForCheck();
+          })
+        )
+        .subscribe({
+          next: response => {
+            const records = response?.plans ?? [];
+            this.membershipHistory = records;
+            this.historyCache.set(memberId, { records, loadedAt: Date.now() });
+          },
+          error: error => {
+            this.historyError = error.error?.message || 'Unable to load client history.';
+            this.changeDetector.markForCheck();
+          }
+        });
+      return;
+    }
+
     this.historySubscription = this.planService.getMemberMemberships(memberId)
       .pipe(
         timeout({ first: 20_000 }),
@@ -1750,6 +1808,50 @@ totalDueAmount = 0;
           this.changeDetector.markForCheck();
         }
       });
+  }
+
+  openRenewal(member: any): void {
+    this.selectedRenewalMember = member;
+    this.renewalError = '';
+    this.renewalSuccess = '';
+    this.renewalForm = {
+      packageName: member?.membership?.planName || '',
+      packageType: 'Monthly',
+      startDate: new Date().toISOString().slice(0, 10),
+      endDate: '',
+      agreedFee: member?.membership?.planPrice ?? null,
+      paymentOption: 'Pay Later',
+      amountReceived: null,
+      paymentMethod: 'Cash',
+      transactionReference: '',
+      notes: '',
+      requestId: `renew-${member._id}-${Date.now()}`
+    };
+    this.showRenewal = true;
+  }
+
+  closeRenewal(): void {
+    if (this.renewalLoading) return;
+    this.showRenewal = false;
+    this.selectedRenewalMember = null;
+  }
+
+  saveRenewal(): void {
+    if (!this.selectedRenewalMember) return;
+    this.renewalLoading = true;
+    this.renewalError = '';
+    this.renewalSuccess = '';
+    this.personalTrainerService.renewMemberPlan(this.selectedRenewalMember._id, this.renewalForm).subscribe({
+      next: response => {
+        this.renewalLoading = false;
+        this.renewalSuccess = 'Plan renewed successfully.';
+        this.loadMembers();
+      },
+      error: error => {
+        this.renewalLoading = false;
+        this.renewalError = error.error?.message || 'Unable to renew client plan.';
+      }
+    });
   }
 
   closeMembershipHistory(): void {

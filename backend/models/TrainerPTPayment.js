@@ -41,7 +41,7 @@ const trainerPTPaymentSchema = new mongoose.Schema({
   trainerId: {
     type: mongoose.Schema.Types.ObjectId,
     ref: 'TrainerStaff',
-    required: true
+    default: null
   },
   amountMinor: { type: Number, required: true, min: 1 },
   paymentMethod: {
@@ -50,6 +50,7 @@ const trainerPTPaymentSchema = new mongoose.Schema({
     required: true
   },
   transactionReference: { type: String, trim: true, maxlength: 120, default: '' },
+  receiptNumber: { type: String, trim: true, unique: true, sparse: true },
   requestId: { type: String, trim: true, maxlength: 120, default: '' },
   paymentDate: { type: Date, required: true },
   status: {

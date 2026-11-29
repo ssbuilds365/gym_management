@@ -1,0 +1,17 @@
+<section class="pt-feedback">
+  <header><div><span>CLIENT EXPERIENCE</span><h2>Feedback Receive</h2></div><button type="button" class="primary" (click)="openSend()">Send Feedback Request</button></header>
+  <p class="error" *ngIf="error">{{ error }}</p><p class="success" *ngIf="success">{{ success }}</p>
+  <div class="url-card"><div><small>Feedback Form URL</small><strong>{{ feedbackUrl || 'Loading URL...' }}</strong></div><div class="actions"><button type="button" (click)="copyUrl()">Copy URL</button><button type="button" (click)="regenerate()">Regenerate</button></div></div>
+  <div class="summary"><article><span>Total Feedback</span><strong>{{ feedback.length }}</strong></article></div>
+  <div class="toolbar"><input [(ngModel)]="search" (ngModelChange)="load()" placeholder="Search feedback"></div>
+  <div class="table"><table><thead><tr><th>Client Name</th><th>Rating</th><th>Feedback</th><th>Submitted</th><th>Actions</th></tr></thead><tbody><tr *ngFor="let item of feedback"><td>{{ item.clientName }}</td><td>{{ item.rating }} / 5</td><td>{{ item.message }}</td><td>{{ item.createdAt | date:'medium' }}</td><td><button type="button" class="danger" (click)="deleteFeedback(item)">Delete</button></td></tr><tr *ngIf="!feedback.length"><td colspan="5" class="empty">No feedback received yet.</td></tr></tbody></table></div>
+
+  <div class="modal" *ngIf="sendOpen" (click)="sendOpen = false"><section (click)="$event.stopPropagation()">
+    <header><div><span>WHATSAPP REQUEST</span><h3>Select Clients</h3></div><button type="button" (click)="sendOpen = false">×</button></header>
+    <label>Search by name or phone<input [(ngModel)]="memberSearch" placeholder="Search clients"></label>
+    <label>Trainer Name<input [(ngModel)]="trainerName" maxlength="120"></label>
+    <div class="selection-actions"><button type="button" (click)="selectAll()">Select All</button><button type="button" (click)="clearSelection()">Clear Selection</button><strong>{{ selected.size }} selected</strong></div>
+    <div class="members"><label *ngFor="let member of visibleMembers()"><input type="checkbox" [checked]="selected.has(member._id)" (change)="toggle(member)"><span><strong>{{ member.fullName }}</strong><small>{{ member.phone }}</small></span></label></div>
+    <div class="send-list" *ngFor="let member of visibleMembers()"><ng-container *ngIf="selected.has(member._id)"><div><strong>{{ member.fullName }}</strong><small>{{ whatsappUrl(member) }}</small></div><a [href]="whatsappUrl(member)" target="_blank" rel="noopener">Send via WhatsApp</a></ng-container></div>
+  </section></div>
+</section>

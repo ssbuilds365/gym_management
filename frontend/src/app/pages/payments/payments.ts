@@ -18,6 +18,7 @@ import { ManagementService } from '../../services/management';
 import { environment } from '../../../environments/environment';
 import { jsPDF } from 'jspdf';
 import { GST_STATES } from '../../utils/gst-states';
+import { PersonalTrainerService } from '../../services/personal-trainer';
 
 type PaymentCategory = 'gym-membership' | 'personal-training';
 
@@ -42,6 +43,7 @@ interface EligibleMember {
 export class Payments implements OnInit, OnChanges, OnDestroy {
   readonly appName = environment.appName;
   @Input() active = false;
+  @Input() businessType = 'Gym';
 
   payments: any[] = [];
   members: EligibleMember[] = [];
@@ -101,10 +103,12 @@ export class Payments implements OnInit, OnChanges, OnDestroy {
     private paymentService: PaymentService,
     private dashboardService: DashboardService,
     private managementService: ManagementService,
+    private personalTrainerService: PersonalTrainerService,
     private changeDetector: ChangeDetectorRef
   ) {}
 
   ngOnInit(): void {
+    if (this.businessType === 'Personal Trainer') this.paymentCategory = 'personal-training';
     this.loadPayments();
   }
 
@@ -130,6 +134,34 @@ export class Payments implements OnInit, OnChanges, OnDestroy {
 
   // Load payment history
   loadPayments(page = this.currentPage): void {
+    if (this.businessType === 'Personal Trainer') {
+      this.loading = true;
+      this.errorMessage = '';
+      this.personalTrainerService.getPTPaymentOverview('month').subscribe({
+        next: response => {
+          this.loading = false;
+          this.payments = response?.payments || [];
+          const summary = response?.summary;
+          if (summary) {
+            this.paymentSummary = {
+              totalTransactions: summary.totalTransactions,
+              totalCollection: summary.personalTrainingCollection,
+              pendingTransactions: summary.pendingTransactions,
+              totalOutstanding: summary.outstandingFees
+            };
+            this.paymentSummaryLoaded = true;
+            this.totalPayments = summary.totalTransactions;
+            this.totalPages = 1;
+          }
+          this.lastLoadedAt = Date.now();
+        },
+        error: error => {
+          this.loading = false;
+          this.errorMessage = error.error?.message || 'Unable to load Personal Training payments.';
+        }
+      });
+      return;
+    }
     if (this.loading) {
       this.queuedPaymentPage = page;
       return;
@@ -177,6 +209,14 @@ export class Payments implements OnInit, OnChanges, OnDestroy {
   }
 
   loadEligibleMembers(): void {
+    if (this.businessType === 'Personal Trainer') {
+      this.membersLoading = true;
+      this.personalTrainerService.getPTEligibleMembers(this.memberSearch).subscribe({
+        next: response => { this.membersLoading = false; this.members = response?.members || []; },
+        error: error => { this.membersLoading = false; this.errorMessage = error.error?.message || 'Unable to load pending fees.'; }
+      });
+      return;
+    }
     this.eligibleMembersRequest?.unsubscribe();
     const category = this.paymentCategory;
     this.membersLoading = true;
@@ -537,7 +577,10 @@ export class Payments implements OnInit, OnChanges, OnDestroy {
 
     this.receiptLoadingId = payment._id;
     this.receiptErrorMessage = '';
-    this.paymentService.getPaymentReceipt(payment._id)
+    const receiptRequest = this.businessType === 'Personal Trainer'
+      ? this.personalTrainerService.getPTPaymentReceipt(payment._id)
+      : this.paymentService.getPaymentReceipt(payment._id);
+    receiptRequest
       .pipe(finalize(() => {
         this.receiptLoadingId = '';
         this.changeDetector.markForCheck();
@@ -572,6 +615,48 @@ export class Payments implements OnInit, OnChanges, OnDestroy {
   }
 
   private createReceiptPdf(receipt: any): void {
+    if (this.businessType === 'Personal Trainer') {
+      const pdf = new jsPDF({ unit: 'mm', format: 'a4' });
+      let y = 18;
+      pdf.setFillColor(23, 37, 84);
+      pdf.rect(0, 0, 210, 36, 'F');
+      pdf.setTextColor(255, 255, 255);
+      pdf.setFontSize(16);
+      pdf.text('SS FITNESS MANAGER', 16, 16);
+      pdf.setFontSize(11);
+      pdf.text(receipt.business?.businessName || 'Personal Trainer', 16, 27);
+      pdf.setTextColor(20, 20, 20);
+      y = 48;
+      pdf.setFontSize(15);
+      pdf.text('Personal Training Payment Receipt', 16, y);
+      y += 12;
+      pdf.setFontSize(10);
+      const rows = [
+        ['Receipt Number', receipt.receiptNumber || '-'],
+        ['Transaction ID', receipt.payment?.transactionId || '-'],
+        ['Trainer', receipt.trainerName || '-'],
+        ['Client', receipt.member?.fullName || '-'],
+        ['Client ID', receipt.member?.memberId || receipt.member?.id || '-'],
+        ['Phone', receipt.member?.phone || '-'],
+        ['Training Plan', receipt.plan?.name || '-'],
+        ['Agreed Fee', this.money(receipt.plan?.agreedFee)],
+        ['Amount Received', this.money(receipt.payment?.amountReceived)],
+        ['Total Collected', this.money(receipt.payment?.totalCollected)],
+        ['Remaining Balance', this.money(receipt.payment?.remainingBalance)],
+        ['Payment Method', receipt.payment?.paymentMethod || '-'],
+        ['Payment Date', this.formatDate(receipt.payment?.paymentDate)],
+        ['Payment Status', receipt.payment?.status || '-']
+      ];
+      rows.forEach(([label, value]) => {
+        pdf.setFont('helvetica', 'bold');
+        pdf.text(String(label), 16, y);
+        pdf.setFont('helvetica', 'normal');
+        pdf.text(String(value), 80, y);
+        y += 8;
+      });
+      pdf.save(`PT-Receipt-${receipt.receiptNumber || 'payment'}.pdf`);
+      return;
+    }
     const pdf = new jsPDF({ unit: 'mm', format: 'a4' });
     const margin = 16;
     const pageWidth = pdf.internal.pageSize.getWidth();
@@ -683,6 +768,15 @@ export class Payments implements OnInit, OnChanges, OnDestroy {
 
   private writeReceiptWindow(popup: Window, receipt: any, autoPrint: boolean): void {
     const escape = (value: unknown) => this.escapeHtml(value);
+    if (this.businessType === 'Personal Trainer') {
+      const formatDate = (date: string | Date) => date ? new Date(date).toLocaleDateString('en-IN') : '-';
+      const row = (label: string, value: unknown) => `<div class="row"><span>${escape(label)}</span><strong>${escape(value ?? '-')}</strong></div>`;
+      popup.document.open();
+      popup.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>PT Receipt ${escape(receipt.receiptNumber)}</title><style>*{box-sizing:border-box}body{margin:0;padding:28px;background:#f4f5f7;font:14px Arial,sans-serif}.receipt{max-width:760px;margin:auto;background:#fff;border:1px solid #ddd;padding:36px}.brand{display:flex;gap:14px;align-items:center;border-bottom:3px solid #b51f2b;padding-bottom:16px}.brand .ss{background:#b51f2b;color:#fff;padding:14px;border-radius:8px;font-weight:800}.row{display:grid;grid-template-columns:180px 1fr;border-bottom:1px solid #eee;padding:9px 0}.row strong{text-align:right}.actions{text-align:center;margin-top:18px}@media print{body{padding:0;background:#fff}.receipt{border:0}.actions{display:none}@page{size:A4;margin:14mm}}</style></head><body><main class="receipt"><header class="brand"><div class="ss">SS</div><div><h1>${escape(receipt.business?.businessName || 'Personal Trainer')}</h1><small>Personal Training Payment Receipt</small></div></header><h2>Receipt ${escape(receipt.receiptNumber)}</h2>${row('Transaction ID',receipt.payment?.transactionId)}${row('Trainer',receipt.trainerName)}${row('Client',receipt.member?.fullName)}${row('Client ID',receipt.member?.memberId || receipt.member?.id)}${row('Phone',receipt.member?.phone)}${row('Training Plan',receipt.plan?.name)}${row('Agreed Fee',this.money(receipt.plan?.agreedFee))}${row('Amount Received',this.money(receipt.payment?.amountReceived))}${row('Total Collected',this.money(receipt.payment?.totalCollected))}${row('Remaining Balance',this.money(receipt.payment?.remainingBalance))}${row('Payment Method',receipt.payment?.paymentMethod)}${row('Payment Date',formatDate(receipt.payment?.paymentDate))}${row('Payment Status',receipt.payment?.status)}${row('Notes',receipt.payment?.notes)}<div class="actions"><button onclick="window.print()">Print / Save as PDF</button></div></main></body></html>`);
+      popup.document.close();
+      if (autoPrint) { popup.focus(); popup.print(); }
+      return;
+    }
     const business = receipt.business || {};
     const payment = receipt.payment || {};
     const member = receipt.member || {};

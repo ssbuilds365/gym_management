@@ -16,13 +16,15 @@ export class PersonalTrainerSessions implements OnInit {
   clients: any[] = [];
   dateFilter = '';
   statusFilter = '';
+  searchFilter = '';
   showForm = false;
   editingId = '';
   loading = false;
   error = '';
   success = '';
   form: any = {
-    memberId: '', title: 'Personal Training', date: '', startTime: '07:00', endTime: '08:00', notes: ''
+    memberId: '', title: 'Personal Training', date: '', startTime: '07:00', endTime: '08:00',
+    repeat: 'none', endDate: '', weekdays: [], notes: ''
   };
 
   constructor(
@@ -39,7 +41,7 @@ export class PersonalTrainerSessions implements OnInit {
 
   load(): void {
     this.loading = true;
-    this.service.listSessions(this.dateFilter, this.statusFilter).subscribe({
+    this.service.listSessions(this.dateFilter, this.statusFilter, this.searchFilter).subscribe({
       next: response => { this.loading = false; this.sessions = response?.sessions || []; },
       error: error => { this.loading = false; this.error = error.error?.message || 'Unable to load sessions'; }
     });
@@ -72,6 +74,7 @@ export class PersonalTrainerSessions implements OnInit {
       date: `${start.getFullYear()}-${String(start.getMonth() + 1).padStart(2, '0')}-${String(start.getDate()).padStart(2, '0')}`,
       startTime: `${String(start.getHours()).padStart(2, '0')}:${String(start.getMinutes()).padStart(2, '0')}`,
       endTime: `${String(end.getHours()).padStart(2, '0')}:${String(end.getMinutes()).padStart(2, '0')}`,
+      repeat: 'none', endDate: '', weekdays: [],
       notes: session.notes || ''
     };
   }
@@ -81,6 +84,30 @@ export class PersonalTrainerSessions implements OnInit {
     this.service.deleteSession(session._id).subscribe({
       next: () => { this.success = 'Session deleted.'; this.load(); },
       error: error => this.error = error.error?.message || 'Unable to delete session'
+    });
+  }
+
+  pause(session: any): void {
+    if (!session.scheduleId) return;
+    this.service.pauseSessionSchedule(session.scheduleId).subscribe({
+      next: () => { this.success = 'Schedule paused.'; this.load(); },
+      error: error => this.error = error.error?.message || 'Unable to pause schedule'
+    });
+  }
+
+  resume(session: any): void {
+    if (!session.scheduleId) return;
+    this.service.resumeSessionSchedule(session.scheduleId).subscribe({
+      next: () => { this.success = 'Schedule resumed.'; this.load(); },
+      error: error => this.error = error.error?.message || 'Unable to resume schedule'
+    });
+  }
+
+  deleteSchedule(session: any): void {
+    if (!session.scheduleId || !window.confirm('Delete this recurring schedule? Future sessions will be removed.')) return;
+    this.service.deleteSessionSchedule(session.scheduleId).subscribe({
+      next: () => { this.success = 'Schedule deleted.'; this.load(); },
+      error: error => this.error = error.error?.message || 'Unable to delete schedule'
     });
   }
 

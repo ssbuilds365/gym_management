@@ -26,6 +26,8 @@ import { SessionActivityService } from './services/session-activity';
 import { PersonalTrainerDashboard } from './pages/personal-trainer-dashboard/personal-trainer-dashboard';
 import { PersonalTrainerSessions } from './pages/personal-trainer-sessions/personal-trainer-sessions';
 import { PersonalTrainerNotes } from './pages/personal-trainer-notes/personal-trainer-notes';
+import { PersonalTrainerFeedback } from './pages/personal-trainer-feedback/personal-trainer-feedback';
+import { PersonalTrainerExpiringPlans } from './pages/personal-trainer-expiring-plans/personal-trainer-expiring-plans';
 
 import { environment } from '../environments/environment';
 
@@ -53,7 +55,9 @@ export const isAttendanceKioskUrl = (url: string): boolean =>
     DatabaseStorage,
     PersonalTrainerDashboard,
     PersonalTrainerSessions,
-    PersonalTrainerNotes
+    PersonalTrainerNotes,
+    PersonalTrainerFeedback,
+    PersonalTrainerExpiringPlans
   ],
   templateUrl: './app.html',
   styleUrl: './app.scss'
@@ -189,6 +193,8 @@ export class App implements OnInit, OnDestroy {
             { name: 'Enquiry Management', icon: '◎' },
             { name: 'Global Message', icon: '◉' },
             { name: 'Upcoming Sessions', icon: '◷' },
+            { name: 'Expiring Training Plans', icon: '!' },
+            { name: 'Feedback Receive', icon: '★' },
             { name: 'Notes', icon: '▤' },
             { name: 'Reports & Analytics', icon: '▥' }
           ]
@@ -305,6 +311,7 @@ export class App implements OnInit, OnDestroy {
       currentUrl.startsWith('/register') ||
       currentUrl.startsWith('/forgot-password') ||
       currentUrl.startsWith('/reset-password') ||
+      currentUrl.startsWith('/feedback/') ||
       isAttendanceKioskUrl(currentUrl)
     ) {
       this.sessionChecking = false;

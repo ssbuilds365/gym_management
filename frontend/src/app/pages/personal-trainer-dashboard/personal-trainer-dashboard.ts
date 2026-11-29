@@ -1,8 +1,11 @@
 import { CommonModule } from '@angular/common';
-import { Component, EventEmitter, OnDestroy, OnInit, Output } from '@angular/core';
+import { Component, EventEmitter, Input, OnDestroy, OnInit, Output } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { PersonalTrainerService } from '../../services/personal-trainer';
 import { finalize, Subscription, timeout } from 'rxjs';
+import { createWhatsAppUrl } from '../../utils/global-message';
+import { debounceTime, distinctUntilChanged, Subject } from 'rxjs';
+import { jsPDF } from 'jspdf';
 
 @Component({
   selector: 'app-personal-trainer-dashboard',
@@ -13,6 +16,7 @@ import { finalize, Subscription, timeout } from 'rxjs';
 })
 export class PersonalTrainerDashboard implements OnInit, OnDestroy {
   @Output() navigate = new EventEmitter<string>();
+  @Input() trainerName = 'Personal Trainer';
   period = 'month';
   fromDate = '';
   toDate = '';
@@ -20,23 +24,46 @@ export class PersonalTrainerDashboard implements OnInit, OnDestroy {
   financialLoading = true;
   sessionsLoading = true;
   plansLoading = true;
+  birthdaysLoading = true;
   summaryError = '';
   financialError = '';
   sessionsError = '';
   plansError = '';
+  birthdaysError = '';
   summary: any = null;
   financials: any = null;
   upcomingSessions: any[] = [];
   expiringPlans: any[] = [];
+  birthdays: any[] = [];
+  attendanceQuery = '';
+  attendanceLoading = false;
+  attendanceError = '';
+  attendancePerson: any = null;
+  attendanceMonth = new Date().getMonth() + 1;
+  attendanceYear = new Date().getFullYear();
+  attendanceReport: any = null;
+  attendanceSuggestions: any[] = [];
+  attendanceSearchOpen = false;
+  private attendanceSearchSubject = new Subject<string>();
+  private attendanceSearchRequest?: Subscription;
+  private attendanceReportRequest?: Subscription;
+  private attendanceSearchSubscription?: Subscription;
   private summaryRequest?: Subscription;
   private financialRequest?: Subscription;
   private sessionsRequest?: Subscription;
   private plansRequest?: Subscription;
+  private birthdaysRequest?: Subscription;
 
-  constructor(private readonly service: PersonalTrainerService) {}
+  constructor(
+    private readonly service: PersonalTrainerService
+  ) {}
 
   ngOnInit(): void {
     this.load();
+    this.attendanceSearchSubscription = this.attendanceSearchSubject.pipe(
+      debounceTime(250),
+      distinctUntilChanged()
+    ).subscribe(query => this.fetchAttendanceSuggestions(query));
   }
 
   ngOnDestroy(): void {
@@ -44,6 +71,10 @@ export class PersonalTrainerDashboard implements OnInit, OnDestroy {
     this.financialRequest?.unsubscribe();
     this.sessionsRequest?.unsubscribe();
     this.plansRequest?.unsubscribe();
+    this.birthdaysRequest?.unsubscribe();
+    this.attendanceSearchRequest?.unsubscribe();
+    this.attendanceReportRequest?.unsubscribe();
+    this.attendanceSearchSubscription?.unsubscribe();
   }
 
   load(): void {
@@ -51,6 +82,7 @@ export class PersonalTrainerDashboard implements OnInit, OnDestroy {
     this.loadFinancials();
     this.loadSessions();
     this.loadExpiringPlans();
+    this.loadBirthdays();
   }
 
   loadSummary(): void {
@@ -116,6 +148,209 @@ export class PersonalTrainerDashboard implements OnInit, OnDestroy {
           : error.error?.message || 'Unable to load expiring training plans.'
       });
     this.plansRequest = request;
+  }
+
+  loadBirthdays(): void {
+    this.birthdaysRequest?.unsubscribe();
+    this.birthdaysLoading = true;
+    this.birthdaysError = '';
+    this.birthdaysRequest = this.service.getTodaysBirthdays()
+      .pipe(timeout(12000), finalize(() => this.birthdaysLoading = false))
+      .subscribe({
+        next: response => this.birthdays = response?.success ? (response.members || []) : [],
+        error: error => this.birthdaysError = error.error?.message || 'Unable to load today\'s birthdays.'
+      });
+  }
+
+  birthdayWhatsApp(member: any): string {
+    const message = `Happy Birthday ${member.fullName}! 🎂🎉\n\nWishing you a wonderful year filled with good health, happiness and fitness success.\n\nKeep training, stay strong and keep achieving your goals!\n\nBest wishes,\n${this.trainerName || 'Your Personal Trainer'}`;
+    try {
+      return createWhatsAppUrl(member.phone, message);
+    } catch {
+      return '';
+    }
+  }
+
+  searchAttendance(): void {
+    if (!this.attendancePerson) {
+      this.searchAttendanceLegacy();
+      return;
+    }
+    this.loadAttendance();
+  }
+
+  onAttendanceSearchInput(): void {
+    this.attendanceQuery = this.attendanceQuery.trimStart();
+    this.attendanceSearchSubject.next(this.attendanceQuery);
+  }
+
+  fetchAttendanceSuggestions(query: string): void {
+    if (!query || query.length < 2) {
+      this.attendanceSuggestions = [];
+      this.attendanceSearchOpen = false;
+      return;
+    }
+    this.attendanceSearchRequest?.unsubscribe();
+    this.attendanceSearchOpen = true;
+    this.attendanceSearchRequest = this.service.searchPTAttendanceMembers(query)
+      .pipe(timeout(12000))
+      .subscribe({
+        next: response => {
+          this.attendanceSuggestions = response?.success ? (response.members || []) : [];
+        },
+        error: () => {
+          this.attendanceSuggestions = [];
+          this.attendanceError = 'Unable to search clients. Please retry.';
+        }
+      });
+  }
+
+  selectAttendanceMember(member: any): void {
+    this.attendancePerson = member;
+    this.attendanceQuery = member.name;
+    this.attendanceSearchOpen = false;
+    this.attendanceSuggestions = [];
+    this.attendanceError = '';
+    this.loadAttendance();
+  }
+
+  searchAttendanceLegacy(): void {
+    const query = this.attendanceQuery.trim();
+    if (!query) {
+      this.attendanceError = 'Enter a client name, member ID or mobile number.';
+      return;
+    }
+    this.attendanceLoading = true;
+    this.attendanceError = '';
+    this.attendanceSearchRequest?.unsubscribe();
+    this.attendanceSearchRequest = this.service.searchPTAttendanceMembers(query)
+      .pipe(timeout(12000))
+      .subscribe({
+      next: response => {
+        const members = response?.members || [];
+        if (!members.length) {
+          this.attendanceLoading = false;
+          this.attendanceError = 'No matching client found.';
+          return;
+        }
+        this.selectAttendanceMember(members[0]);
+      },
+      error: error => {
+        this.attendanceLoading = false;
+        this.attendanceError = error?.name === 'TimeoutError'
+          ? 'Attendance search timed out. Please retry.'
+          : error.error?.message || 'Unable to search client attendance.';
+      }
+    });
+  }
+
+  loadAttendance(): void {
+    if (!this.attendancePerson?.id) return;
+    this.attendanceLoading = true;
+    this.attendanceError = '';
+    this.attendanceReportRequest?.unsubscribe();
+    this.attendanceReportRequest = this.service.getPTMemberAttendance(
+      this.attendancePerson.id,
+      this.attendanceMonth,
+      this.attendanceYear
+    ).pipe(timeout(12000)).subscribe({
+      next: response => { this.attendanceLoading = false; this.attendanceReport = response; },
+      error: error => {
+        this.attendanceLoading = false;
+        this.attendanceError = error?.name === 'TimeoutError'
+          ? 'Attendance report timed out. Please retry.'
+          : error.error?.message || 'Unable to load attendance report.';
+      }
+    });
+  }
+
+  changeAttendancePeriod(): void {
+    if (this.attendancePerson) this.loadAttendance();
+  }
+
+  downloadAttendancePdf(): void {
+    if (!this.attendanceReport) return;
+    const pdf = new jsPDF({ unit: 'mm', format: 'a4' });
+    let y = 18;
+    pdf.setFillColor(23, 37, 84);
+    pdf.rect(0, 0, 210, 34, 'F');
+    pdf.setTextColor(255, 255, 255);
+    pdf.setFontSize(16);
+    pdf.text('SS FITNESS MANAGER', 16, 15);
+    pdf.setFontSize(11);
+    pdf.text(this.attendanceReport.businessName || 'Personal Trainer', 16, 25);
+    pdf.setTextColor(20, 20, 20);
+    y = 44;
+    pdf.setFontSize(14);
+    pdf.text('Member Attendance Report', 16, y);
+    y += 10;
+    pdf.setFontSize(10);
+    const monthName = new Intl.DateTimeFormat('en-IN', { month: 'long' }).format(new Date(this.attendanceYear, this.attendanceMonth - 1, 1));
+    const rows = [
+      ['Member', this.attendanceReport.person.name],
+      ['Member ID', this.attendanceReport.person.publicId],
+      ['Phone', this.attendanceReport.person.contactNumber],
+      ['Trainer', this.attendanceReport.trainerName],
+      ['Period', `${monthName} ${this.attendanceYear}`],
+      ['Present Days', String(this.attendanceReport.summary.presentDays)],
+      ['Absent Days', String(this.attendanceReport.summary.absentDays)],
+      ['Total Attendance', String(this.attendanceReport.summary.totalAttendanceRecords)],
+      ['Attendance %', `${this.attendanceReport.summary.attendancePercentage}%`],
+      ['Working Hours', this.attendanceReport.summary.totalWorkingHours ?? 'Unavailable']
+    ];
+    rows.forEach(([label, value]) => {
+      pdf.setFont('helvetica', 'bold');
+      pdf.text(String(label), 16, y);
+      pdf.setFont('helvetica', 'normal');
+      pdf.text(String(value), 55, y);
+      y += 7;
+    });
+    y += 4;
+    pdf.setFont('helvetica', 'bold');
+    pdf.text('Date', 16, y);
+    pdf.text('Check-in', 48, y);
+    pdf.text('Check-out', 78, y);
+    pdf.text('Status', 112, y);
+    pdf.text('Duration', 150, y);
+    y += 6;
+    pdf.setFont('helvetica', 'normal');
+    for (const record of this.attendanceReport.daily || []) {
+      if (y > 280) { pdf.addPage(); y = 18; }
+      pdf.text(record.date, 16, y);
+      pdf.text(record.checkIn ? new Date(record.checkIn).toLocaleTimeString('en-IN') : '-', 48, y);
+      pdf.text(record.checkOut ? new Date(record.checkOut).toLocaleTimeString('en-IN') : '-', 78, y);
+      pdf.text(record.status, 112, y);
+      pdf.text(record.workingMinutes ? `${record.workingMinutes} min` : '-', 150, y);
+      y += 5;
+    }
+    pdf.save(`Attendance-${this.attendanceReport.person.publicId}-${this.attendanceYear}-${String(this.attendanceMonth).padStart(2, '0')}.pdf`);
+  }
+
+  printAttendanceReport(): void {
+    if (!this.attendanceReport) return;
+    const popup = window.open('', '_blank', 'width=900,height=900');
+    if (!popup) {
+      this.attendanceError = 'Please allow pop-ups to print the attendance report.';
+      return;
+    }
+    const rows = (this.attendanceReport.daily || []).map((record: any) =>
+      `<tr><td>${record.date}</td><td>${record.checkIn ? new Date(record.checkIn).toLocaleTimeString('en-IN') : '-'}</td><td>${record.checkOut ? new Date(record.checkOut).toLocaleTimeString('en-IN') : '-'}</td><td>${record.status}</td><td>${record.workingMinutes ? record.workingMinutes + ' min' : '-'}</td></tr>`
+    ).join('');
+    popup.document.write(`<!doctype html><html><head><title>Attendance Report</title><style>body{font-family:Arial;padding:24px}h1{color:#172554}table{width:100%;border-collapse:collapse}th,td{border:1px solid #ddd;padding:8px;text-align:left}.summary{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin:16px 0}.summary div{border:1px solid #ddd;padding:12px}@media print{.no-print{display:none}@page{margin:14mm}}</style></head><body><h1>SS FITNESS MANAGER</h1><h2>Member Attendance Report</h2><p>${this.attendanceReport.person.name} · ${this.attendanceReport.person.publicId} · ${this.attendanceReport.person.contactNumber}</p><p>${this.attendanceMonth}/${this.attendanceYear}</p><div class="summary"><div>Present<br><strong>${this.attendanceReport.summary.presentDays}</strong></div><div>Absent<br><strong>${this.attendanceReport.summary.absentDays}</strong></div><div>Total<br><strong>${this.attendanceReport.summary.totalAttendanceRecords}</strong></div><div>Percentage<br><strong>${this.attendanceReport.summary.attendancePercentage}%</strong></div></div><table><thead><tr><th>Date</th><th>Check-in</th><th>Check-out</th><th>Status</th><th>Duration</th></tr></thead><tbody>${rows}</tbody></table></body></html>`);
+    popup.document.close();
+    popup.focus();
+    popup.print();
+  }
+
+  sendAttendanceReportWhatsApp(): void {
+    if (!this.attendanceReport) return;
+    const person = this.attendanceReport.person;
+    const message = `Hello ${person.name},\n\nPlease find your attendance summary for ${this.attendanceMonth}/${this.attendanceYear}.\n\nPresent Days: ${this.attendanceReport.summary.presentDays}\nAbsent Days: ${this.attendanceReport.summary.absentDays}\nAttendance Percentage: ${this.attendanceReport.summary.attendancePercentage}%\n\nBest wishes,\n${this.trainerName || 'Your Personal Trainer'}\n\nPlease download your report separately if needed.`;
+    try {
+      window.open(createWhatsAppUrl(person.contactNumber, message), '_blank', 'noopener');
+    } catch {
+      this.attendanceError = 'This member does not have a valid mobile number.';
+    }
   }
 
   currency(value: number): string {

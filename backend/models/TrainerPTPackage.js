@@ -19,7 +19,7 @@ const trainerPTPackageSchema = new mongoose.Schema({
   trainerId: {
     type: mongoose.Schema.Types.ObjectId,
     ref: 'TrainerStaff',
-    required: true
+    default: null
   },
   assignmentId: {
     type: mongoose.Schema.Types.ObjectId,

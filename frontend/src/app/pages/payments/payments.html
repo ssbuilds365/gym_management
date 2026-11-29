@@ -39,7 +39,7 @@
     <div class="payment-stat-card">
       <div class="stat-icon collection-icon">₹</div>
       <div>
-        <span>Membership Collection</span>
+        <span>{{ businessType === 'Personal Trainer' ? 'Personal Training Collection' : 'Membership Collection' }}</span>
         <h3>{{ paymentSummaryLoaded ? '₹' + (totalCollection | number:'1.0-0') : '—' }}</h3>
         <small>Paid amounts recorded against memberships</small>
       </div>
@@ -80,8 +80,8 @@
     <div class="form-heading">
       <div>
         <span class="eyebrow">NEW TRANSACTION</span>
-        <h3>Collect Member Payment</h3>
-        <p>Enter member and payment details below.</p>
+        <h3>{{ businessType === 'Personal Trainer' ? 'Collect Personal Training Payment' : 'Collect Member Payment' }}</h3>
+        <p>{{ businessType === 'Personal Trainer' ? 'Record a payment against one client plan.' : 'Enter member and payment details below.' }}</p>
       </div>
 
       <button class="close-btn" (click)="closePaymentForm()">×</button>
@@ -91,7 +91,7 @@
 
       <div class="form-grid">
 
-        <div class="form-group">
+        <div class="form-group" *ngIf="businessType !== 'Personal Trainer'">
           <label>Payment Category *</label>
           <select name="paymentCategory" [(ngModel)]="paymentCategory" (ngModelChange)="onPaymentCategoryChange()">
             <option value="gym-membership">Gym Membership Fee</option>
@@ -106,7 +106,7 @@
         </div>
 
         <div class="form-group">
-          <label>Select Member with Pending {{ paymentCategory === 'gym-membership' ? 'Membership' : 'PT' }} Fee *</label>
+          <label>Select Member with Pending {{ businessType === 'Personal Trainer' ? 'Personal Training' : (paymentCategory === 'gym-membership' ? 'Membership' : 'PT') }} Fee *</label>
 
           <select name="memberId" [(ngModel)]="selectedMemberId" (ngModelChange)="onMemberChange()" required>
 

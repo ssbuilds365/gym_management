@@ -5,6 +5,7 @@ const trainerSessionSchema = new mongoose.Schema({
   businessId: { type: mongoose.Schema.Types.ObjectId, ref: 'Business', required: true, index: true },
   ownerId: { type: mongoose.Schema.Types.ObjectId, ref: 'Owner', required: true, index: true },
   memberId: { type: mongoose.Schema.Types.ObjectId, ref: 'Member', required: true, index: true },
+  scheduleId: { type: mongoose.Schema.Types.ObjectId, ref: 'TrainerSessionSchedule', default: null, index: true },
   title: { type: String, required: true, trim: true, maxlength: 120 },
   startAt: { type: Date, required: true },
   endAt: { type: Date, required: true },

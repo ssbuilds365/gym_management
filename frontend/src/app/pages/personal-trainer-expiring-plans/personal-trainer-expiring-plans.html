@@ -1,0 +1,6 @@
+<section class="pt-expiring">
+  <header><div><span>NEXT 5 DAYS</span><h2>Expiring Training Plans</h2></div></header>
+  <p class="error" *ngIf="error">{{ error }}</p>
+  <input type="search" [(ngModel)]="search" placeholder="Search client, phone or plan">
+  <div class="table"><table><thead><tr><th>Client</th><th>Client ID</th><th>Phone</th><th>Plan</th><th>Expiry</th><th>Remaining</th></tr></thead><tbody><tr *ngFor="let plan of filteredPlans"><td>{{ plan.member?.fullName }}</td><td>{{ plan.member?.memberId || plan.member?._id }}</td><td>{{ plan.member?.phone || '—' }}</td><td>{{ plan.packageName }}</td><td>{{ plan.expiryDate | date:'mediumDate' }}</td><td>{{ plan.remainingDays <= 0 ? 'Expires Today' : (plan.remainingDays + ' Days Left') }}</td></tr><tr *ngIf="!loading && !filteredPlans.length"><td colspan="6" class="empty">No active training plans expire in the next 5 days.</td></tr></tbody></table></div>
+</section>
