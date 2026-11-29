@@ -1,6 +1,6 @@
 import { Injectable } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
-import { Observable, finalize, tap } from 'rxjs';
+import { Observable, finalize, shareReplay, tap } from 'rxjs';
 import { environment } from '../../environments/environment';
 
 const SESSION_REFERENCE_KEY = 'ssfm_session_reference';
@@ -9,6 +9,7 @@ const SESSION_REFERENCE_KEY = 'ssfm_session_reference';
 export class AuthService {
   private readonly apiUrl = `${environment.apiUrl}/auth`;
   private authenticated = false;
+  private profileRequest?: Observable<any>;
 
   constructor(private readonly http: HttpClient) {}
 
@@ -23,15 +24,26 @@ export class AuthService {
   }
 
   getProfile(): Observable<any> {
-    return this.http.get<any>(`${this.apiUrl}/profile`, {
-      params: { _cacheBust: Date.now() }
-    }).pipe(tap(response => {
-      if (response?.success && response?.session?.id) {
-        this.authenticated = true;
-        this.writeSessionReference(response.session.id);
-        this.storeProfile(response);
-      }
-    }));
+    if (!this.profileRequest) {
+      let request: Observable<any>;
+      request = this.http.get<any>(`${this.apiUrl}/profile`, {
+        params: { _cacheBust: Date.now() }
+      }).pipe(
+        tap(response => {
+          if (response?.success && response?.session?.id) {
+            this.authenticated = true;
+            this.writeSessionReference(response.session.id);
+            this.storeProfile(response);
+          }
+        }),
+        finalize(() => {
+          if (this.profileRequest === request) this.profileRequest = undefined;
+        }),
+        shareReplay({ bufferSize: 1, refCount: false })
+      );
+      this.profileRequest = request;
+    }
+    return this.profileRequest;
   }
 
   recordActivity(): Observable<any> {
@@ -114,6 +126,7 @@ export class AuthService {
 
   clearLocalSession(): void {
     this.authenticated = false;
+    this.profileRequest = undefined;
     localStorage.removeItem('token');
     localStorage.removeItem('owner');
     localStorage.removeItem('business');
@@ -123,6 +136,7 @@ export class AuthService {
   private acceptAuthentication(response: any): void {
     if (!response?.success || !response?.session?.id) return;
     this.authenticated = true;
+    this.profileRequest = undefined;
     this.storeProfile(response);
     this.writeSessionReference(response.session.id);
     localStorage.removeItem('token');

@@ -1,6 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const mongoose = require('mongoose');
+const Business = require('../models/Business');
 const TrainerPTPackage = require('../models/TrainerPTPackage');
 const TrainerPTPayment = require('../models/TrainerPTPayment');
 const Member = require('../models/Member');
@@ -133,6 +134,9 @@ test('PT package creation persists the verified member, trainer, and business ID
     return savedPackage;
   });
   t.mock.method(TrainerPTPayment, 'find', () => ({
+    select() {
+      return this;
+    },
     sort() {
       return this;
     },
@@ -192,7 +196,7 @@ test('PT payment recording updates package balance once and replays the same req
     memberId: '507f1f77bcf86cd799439014',
     trainerId: '507f1f77bcf86cd799439015',
     assignmentId: null,
-    totalFeeMinor: 600000,
+    totalFeeMinor: 400000,
     collectedAmountMinor: 0,
     toObject() {
       return { _id: this._id, totalFeeMinor: this.totalFeeMinor };
@@ -221,6 +225,32 @@ test('PT payment recording updates package balance once and replays the same req
     packageRecord.collectedAmountMinor += update.$inc.collectedAmountMinor;
     return { matchedCount: 1 };
   });
+  t.mock.method(Member, 'findOne', () => ({
+    select() {
+      return this;
+    },
+    session() {
+      return this;
+    },
+    lean: async () => ({
+      _id: packageRecord.memberId,
+      fullName: 'Test Client',
+      phone: '9876543210',
+      memberId: 'CLIENT-1'
+    })
+  }));
+  t.mock.method(Business, 'findById', () => ({
+    select() {
+      return this;
+    },
+    session() {
+      return this;
+    },
+    lean: async () => ({
+      businessType: 'Personal Trainer',
+      businessName: 'Test PT Business'
+    })
+  }));
   t.mock.method(TrainerPTPayment, 'findOne', filter => {
     const query = {
       session: async () => records.find(payment => payment.requestId === filter.requestId) || null,
@@ -232,6 +262,9 @@ test('PT payment recording updates package balance once and replays the same req
     session: async () => false
   }));
   t.mock.method(TrainerPTPayment, 'find', () => ({
+    select() {
+      return this;
+    },
     sort() {
       return this;
     },
@@ -243,7 +276,7 @@ test('PT payment recording updates package balance once and replays the same req
   t.mock.method(TrainerPTPayment, 'create', async ([payment]) => {
     const saved = {
       ...payment,
-      _id: new mongoose.Types.ObjectId(),
+      _id: payment._id || new mongoose.Types.ObjectId(),
       refunds: [],
       createdAt: new Date(),
       updatedAt: new Date()
@@ -252,7 +285,7 @@ test('PT payment recording updates package balance once and replays the same req
     return [saved];
   });
 
-  const request = (amount = 3000, requestId = 'payment-request-1', reference = 'PT-REF-1') => ({
+  const request = (amount = 2000, requestId = 'payment-request-1', reference = 'PT-REF-1') => ({
     params: { packageId },
     tenantId: packageRecord.tenantId,
     owner: { businessId: packageRecord.businessId, _id: '507f1f77bcf86cd799439016' },
@@ -268,32 +301,46 @@ test('PT payment recording updates package balance once and replays the same req
   const firstResponse = response();
   await recordTrainerPTPayment(request(), firstResponse);
   assert.equal(firstResponse.statusCode, 201);
-  assert.equal(firstResponse.body.package.collectedAmount, 3000);
-  assert.equal(firstResponse.body.package.pendingAmount, 3000);
+  assert.equal(firstResponse.body.package.collectedAmount, 2000);
+  assert.equal(firstResponse.body.package.pendingAmount, 2000);
   assert.equal(firstResponse.body.package.paymentStatus, 'Partial');
   assert.equal(firstResponse.body.package.payments.length, 1);
+  assert.equal(records[0].receiptSnapshot.payment.previousPaidMinor, 0);
+  assert.equal(records[0].receiptSnapshot.payment.currentPaymentMinor, 200000);
+  assert.equal(records[0].receiptSnapshot.payment.totalPaidMinor, 200000);
+  assert.equal(records[0].receiptSnapshot.payment.remainingBalanceMinor, 200000);
+  assert.equal(records[0].receiptSnapshot.payment.paymentStatus, 'PARTIALLY PAID');
+  assert.ok(records[0].receiptNumber);
 
   const replayResponse = response();
   await recordTrainerPTPayment(request(), replayResponse);
   assert.equal(replayResponse.statusCode, 200);
   assert.equal(replayResponse.body.duplicate, true);
-  assert.equal(replayResponse.body.package.collectedAmount, 3000);
+  assert.equal(replayResponse.body.package.collectedAmount, 2000);
   assert.equal(records.length, 1);
   assert.equal(updateCount, 1);
 
   const overpaymentResponse = response();
-  await recordTrainerPTPayment(request(3500, 'payment-request-overpay', 'PT-REF-OVERPAY'), overpaymentResponse);
+  await recordTrainerPTPayment(request(2500, 'payment-request-overpay', 'PT-REF-OVERPAY'), overpaymentResponse);
   assert.equal(overpaymentResponse.statusCode, 409);
   assert.match(overpaymentResponse.body.message, /exceeds the PT package outstanding balance/i);
   assert.equal(records.length, 1);
 
   const remainingResponse = response();
-  await recordTrainerPTPayment(request(3000, 'payment-request-2', 'PT-REF-2'), remainingResponse);
+  await recordTrainerPTPayment(request(2000, 'payment-request-2', 'PT-REF-2'), remainingResponse);
   assert.equal(remainingResponse.statusCode, 201);
-  assert.equal(remainingResponse.body.package.collectedAmount, 6000);
+  assert.equal(remainingResponse.body.package.collectedAmount, 4000);
   assert.equal(remainingResponse.body.package.pendingAmount, 0);
   assert.equal(remainingResponse.body.package.paymentStatus, 'Paid');
   assert.equal(records.length, 2);
+  assert.equal(records[1].receiptSnapshot.payment.previousPaidMinor, 200000);
+  assert.equal(records[1].receiptSnapshot.payment.currentPaymentMinor, 200000);
+  assert.equal(records[1].receiptSnapshot.payment.totalPaidMinor, 400000);
+  assert.equal(records[1].receiptSnapshot.payment.remainingBalanceMinor, 0);
+  assert.equal(records[1].receiptSnapshot.payment.paymentStatus, 'FULLY PAID');
+  assert.equal(records[0].receiptSnapshot.payment.totalPaidMinor, 200000);
+  assert.equal(records[0].receiptSnapshot.payment.remainingBalanceMinor, 200000);
+  assert.equal(records[0].receiptSnapshot.payment.paymentStatus, 'PARTIALLY PAID');
 });
 
 test('PT refund requires explicit completion confirmation and reason', async () => {

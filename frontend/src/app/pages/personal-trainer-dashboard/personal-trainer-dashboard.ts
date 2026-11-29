@@ -5,7 +5,6 @@ import { PersonalTrainerService } from '../../services/personal-trainer';
 import { finalize, Subscription, timeout } from 'rxjs';
 import { createWhatsAppUrl } from '../../utils/global-message';
 import { debounceTime, distinctUntilChanged, Subject } from 'rxjs';
-import { jsPDF } from 'jspdf';
 
 @Component({
   selector: 'app-personal-trainer-dashboard',
@@ -44,6 +43,9 @@ export class PersonalTrainerDashboard implements OnInit, OnDestroy {
   attendanceReport: any = null;
   attendanceSuggestions: any[] = [];
   attendanceSearchOpen = false;
+  readonly attendanceWeekdays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+  attendanceSelectedDate: any = null;
+  attendancePdfLoading = false;
   private attendanceSearchSubject = new Subject<string>();
   private attendanceSearchRequest?: Subscription;
   private attendanceReportRequest?: Subscription;
@@ -268,62 +270,87 @@ export class PersonalTrainerDashboard implements OnInit, OnDestroy {
     if (this.attendancePerson) this.loadAttendance();
   }
 
-  downloadAttendancePdf(): void {
-    if (!this.attendanceReport) return;
-    const pdf = new jsPDF({ unit: 'mm', format: 'a4' });
-    let y = 18;
-    pdf.setFillColor(23, 37, 84);
-    pdf.rect(0, 0, 210, 34, 'F');
-    pdf.setTextColor(255, 255, 255);
-    pdf.setFontSize(16);
-    pdf.text('SS FITNESS MANAGER', 16, 15);
-    pdf.setFontSize(11);
-    pdf.text(this.attendanceReport.businessName || 'Personal Trainer', 16, 25);
-    pdf.setTextColor(20, 20, 20);
-    y = 44;
-    pdf.setFontSize(14);
-    pdf.text('Member Attendance Report', 16, y);
-    y += 10;
-    pdf.setFontSize(10);
-    const monthName = new Intl.DateTimeFormat('en-IN', { month: 'long' }).format(new Date(this.attendanceYear, this.attendanceMonth - 1, 1));
-    const rows = [
-      ['Member', this.attendanceReport.person.name],
-      ['Member ID', this.attendanceReport.person.publicId],
-      ['Phone', this.attendanceReport.person.contactNumber],
-      ['Trainer', this.attendanceReport.trainerName],
-      ['Period', `${monthName} ${this.attendanceYear}`],
-      ['Present Days', String(this.attendanceReport.summary.presentDays)],
-      ['Absent Days', String(this.attendanceReport.summary.absentDays)],
-      ['Total Attendance', String(this.attendanceReport.summary.totalAttendanceRecords)],
-      ['Attendance %', `${this.attendanceReport.summary.attendancePercentage}%`],
-      ['Working Hours', this.attendanceReport.summary.totalWorkingHours ?? 'Unavailable']
-    ];
-    rows.forEach(([label, value]) => {
-      pdf.setFont('helvetica', 'bold');
-      pdf.text(String(label), 16, y);
-      pdf.setFont('helvetica', 'normal');
-      pdf.text(String(value), 55, y);
-      y += 7;
-    });
-    y += 4;
-    pdf.setFont('helvetica', 'bold');
-    pdf.text('Date', 16, y);
-    pdf.text('Check-in', 48, y);
-    pdf.text('Check-out', 78, y);
-    pdf.text('Status', 112, y);
-    pdf.text('Duration', 150, y);
-    y += 6;
-    pdf.setFont('helvetica', 'normal');
-    for (const record of this.attendanceReport.daily || []) {
-      if (y > 280) { pdf.addPage(); y = 18; }
-      pdf.text(record.date, 16, y);
-      pdf.text(record.checkIn ? new Date(record.checkIn).toLocaleTimeString('en-IN') : '-', 48, y);
-      pdf.text(record.checkOut ? new Date(record.checkOut).toLocaleTimeString('en-IN') : '-', 78, y);
-      pdf.text(record.status, 112, y);
-      pdf.text(record.workingMinutes ? `${record.workingMinutes} min` : '-', 150, y);
-      y += 5;
+  get attendanceCalendar(): Array<any | null> {
+    if (!this.attendanceReport?.daily?.length) return [];
+    const first = new Date(Date.UTC(this.attendanceYear, this.attendanceMonth - 1, 1));
+    const mondayOffset = (first.getUTCDay() + 6) % 7;
+    const cells: Array<any | null> = Array.from({ length: mondayOffset }, () => null);
+    for (const record of this.attendanceReport.daily) {
+      cells.push(record);
     }
-    pdf.save(`Attendance-${this.attendanceReport.person.publicId}-${this.attendanceYear}-${String(this.attendanceMonth).padStart(2, '0')}.pdf`);
+    while (cells.length % 7 !== 0) cells.push(null);
+    return cells;
+  }
+
+  selectAttendanceDate(record: any): void {
+    if (record) this.attendanceSelectedDate = record;
+  }
+
+  async downloadAttendancePdf(): Promise<void> {
+    if (!this.attendanceReport) return;
+    this.attendancePdfLoading = true;
+    this.attendanceError = '';
+    try {
+      const { jsPDF } = await import('jspdf');
+      const pdf = new jsPDF({ unit: 'mm', format: 'a4' });
+      let y = 18;
+      pdf.setFillColor(23, 37, 84);
+      pdf.rect(0, 0, 210, 34, 'F');
+      pdf.setTextColor(255, 255, 255);
+      pdf.setFontSize(16);
+      pdf.text('SS FITNESS MANAGER', 16, 15);
+      pdf.setFontSize(11);
+      pdf.text(this.attendanceReport.businessName || 'Personal Trainer', 16, 25);
+      pdf.setTextColor(20, 20, 20);
+      y = 44;
+      pdf.setFontSize(14);
+      pdf.text('Member Attendance Report', 16, y);
+      y += 10;
+      pdf.setFontSize(10);
+      const monthName = new Intl.DateTimeFormat('en-IN', { month: 'long' }).format(new Date(this.attendanceYear, this.attendanceMonth - 1, 1));
+      const rows = [
+        ['Member', this.attendanceReport.person.name],
+        ['Member ID', this.attendanceReport.person.publicId],
+        ['Phone', this.attendanceReport.person.contactNumber],
+        ['Trainer', this.attendanceReport.trainerName],
+        ['Period', `${monthName} ${this.attendanceYear}`],
+        ['Present Days', String(this.attendanceReport.summary.presentDays)],
+        ['Absent Days', String(this.attendanceReport.summary.absentDays)],
+        ['Total Attendance', String(this.attendanceReport.summary.totalAttendanceRecords)],
+        ['Attendance %', `${this.attendanceReport.summary.attendancePercentage}%`],
+        ['Working Hours', this.attendanceReport.summary.totalWorkingHours ?? 'Unavailable']
+      ];
+      rows.forEach(([label, value]) => {
+        pdf.setFont('helvetica', 'bold');
+        pdf.text(String(label), 16, y);
+        pdf.setFont('helvetica', 'normal');
+        pdf.text(String(value), 55, y);
+        y += 7;
+      });
+      y += 4;
+      pdf.setFont('helvetica', 'bold');
+      pdf.text('Date', 16, y);
+      pdf.text('Check-in', 48, y);
+      pdf.text('Check-out', 78, y);
+      pdf.text('Status', 112, y);
+      pdf.text('Duration', 150, y);
+      y += 6;
+      pdf.setFont('helvetica', 'normal');
+      for (const record of this.attendanceReport.daily || []) {
+        if (y > 280) { pdf.addPage(); y = 18; }
+        pdf.text(record.date, 16, y);
+        pdf.text(record.checkIn ? new Date(record.checkIn).toLocaleTimeString('en-IN') : '-', 48, y);
+        pdf.text(record.checkOut ? new Date(record.checkOut).toLocaleTimeString('en-IN') : '-', 78, y);
+        pdf.text(record.status, 112, y);
+        pdf.text(record.workingMinutes ? `${record.workingMinutes} min` : '-', 150, y);
+        y += 5;
+      }
+      pdf.save(`Attendance-${this.attendanceReport.person.publicId}-${this.attendanceYear}-${String(this.attendanceMonth).padStart(2, '0')}.pdf`);
+    } catch {
+      this.attendanceError = 'Unable to load the PDF generator. Please retry.';
+    } finally {
+      this.attendancePdfLoading = false;
+    }
   }
 
   printAttendanceReport(): void {

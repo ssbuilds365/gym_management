@@ -1,6 +1,45 @@
 <section class="pt-expiring">
-  <header><div><span>NEXT 5 DAYS</span><h2>Expiring Training Plans</h2></div></header>
+  <header><div><span>PERSONAL TRAINING</span><h2>Personal Training Plans Expiring Soon</h2><p>Dates use Asia/Kolkata.</p></div></header>
+  <div class="expiring-summary" *ngIf="summary">
+    <article><span>Expiring in Next 5 Days</span><strong>{{ summary.expiringInNext5Days }}</strong></article>
+    <article><span>Expiring Today</span><strong>{{ summary.expiringToday }}</strong></article>
+    <article><span>Already Expired</span><strong>{{ summary.alreadyExpired }}</strong></article>
+  </div>
   <p class="error" *ngIf="error">{{ error }}</p>
-  <input type="search" [(ngModel)]="search" placeholder="Search client, phone or plan">
-  <div class="table"><table><thead><tr><th>Client</th><th>Client ID</th><th>Phone</th><th>Plan</th><th>Expiry</th><th>Remaining</th></tr></thead><tbody><tr *ngFor="let plan of filteredPlans"><td>{{ plan.member?.fullName }}</td><td>{{ plan.member?.memberId || plan.member?._id }}</td><td>{{ plan.member?.phone || '—' }}</td><td>{{ plan.packageName }}</td><td>{{ plan.expiryDate | date:'mediumDate' }}</td><td>{{ plan.remainingDays <= 0 ? 'Expires Today' : (plan.remainingDays + ' Days Left') }}</td></tr><tr *ngIf="!loading && !filteredPlans.length"><td colspan="6" class="empty">No active training plans expire in the next 5 days.</td></tr></tbody></table></div>
+  <div class="expiring-controls">
+    <input type="search" [(ngModel)]="search" (ngModelChange)="onFilterChange()" placeholder="Search client, phone or plan">
+    <select [(ngModel)]="status" (ngModelChange)="onFilterChange()" aria-label="Status">
+      <option value="">All statuses</option>
+      <option value="Active">Active</option>
+      <option value="Expired">Expired</option>
+    </select>
+    <input type="date" [(ngModel)]="expiry" (ngModelChange)="onFilterChange()" aria-label="Expiry date">
+  </div>
+  <div class="table">
+    <table>
+      <thead><tr><th>Client</th><th>Client ID</th><th>Phone</th><th>Plan</th><th>Expiry</th><th>Remaining</th><th>Agreed Fee</th><th>Payment Status</th><th>Actions</th></tr></thead>
+      <tbody>
+        <tr *ngFor="let plan of plans">
+          <td>{{ plan.member?.fullName }}</td>
+          <td>{{ plan.member?.memberId || plan.member?._id }}</td>
+          <td>{{ plan.member?.phone || '—' }}</td>
+          <td>{{ plan.packageName }}</td>
+          <td>{{ plan.expiryDate | date:'mediumDate' }}</td>
+          <td>{{ plan.remainingDays <= 0 ? 'Expires Today' : (plan.remainingDays + ' Days Left') }}</td>
+          <td>{{ plan.agreedFee | currency:'INR':'symbol':'1.0-2' }}</td>
+          <td>{{ plan.paymentStatus }}</td>
+          <td class="expiring-actions">
+            <button type="button" (click)="renewPlan(plan.member?._id)">Renew Plan</button>
+            <a *ngIf="whatsAppUrl(plan)" [href]="whatsAppUrl(plan)" target="_blank" rel="noopener">WhatsApp</a>
+          </td>
+        </tr>
+        <tr *ngIf="!loading && !plans.length"><td colspan="9" class="empty">No relevant Personal Training plans found.</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="pagination" *ngIf="totalPages > 1">
+    <button type="button" (click)="changePage(page - 1)" [disabled]="page === 1">Previous</button>
+    <span>Page {{ page }} of {{ totalPages }}</span>
+    <button type="button" (click)="changePage(page + 1)" [disabled]="page === totalPages">Next</button>
+  </div>
 </section>

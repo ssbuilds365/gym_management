@@ -1,5 +1,6 @@
 const mongoose = require('mongoose');
 const crypto = require('crypto');
+const Business = require('../models/Business');
 const Member = require('../models/Member');
 const TrainerStaff = require('../models/TrainerStaff');
 const TrainerAssignment = require('../models/TrainerAssignment');
@@ -7,6 +8,7 @@ const TrainerPTPackage = require('../models/TrainerPTPackage');
 const TrainerPTPayment = require('../models/TrainerPTPayment');
 const { toMinorUnits, fromMinorUnits } = require('../utils/currency');
 const { netPaymentMinor, packageBalance } = require('../utils/trainerFinance');
+const { createPTReceiptSnapshot } = require('../utils/trainerPTReceipt');
 
 const validId = id => mongoose.Types.ObjectId.isValid(id);
 const paymentMethods = ['Cash', 'UPI', 'Card', 'Bank Transfer', 'Other'];
@@ -242,7 +244,6 @@ exports.recordTrainerPTPayment = async (req, res) => {
       amountMinor,
       paymentMethod,
       transactionReference: externalReference,
-      receiptNumber: `SS-PT-${crypto.randomBytes(5).toString('hex').toUpperCase()}`,
       paymentDate: date,
       notes: paymentNotes
     };
@@ -300,6 +301,68 @@ exports.recordTrainerPTPayment = async (req, res) => {
         throw error;
       }
 
+      const businessDetails = await Business.findById(req.tenantId)
+        .select('businessType businessName phone email address logoUrl')
+        .session(session)
+        .lean();
+      let receiptNumber;
+      let receiptSnapshot;
+      const paymentId = new mongoose.Types.ObjectId();
+      if (businessDetails?.businessType === 'Personal Trainer') {
+        const [member, previousPayments] = await Promise.all([
+          Member.findOne({
+            _id: ptPackage.memberId,
+            tenantId: req.tenantId,
+            businessId: req.owner.businessId
+          }).select('_id fullName phone legacyMemberId').session(session).lean(),
+          TrainerPTPayment.find({
+            tenantId: req.tenantId,
+            businessId: req.owner.businessId,
+            packageId: ptPackage._id,
+            status: { $in: ['Success', 'Refunded'] }
+          }).select('amountMinor refunds').session(session).lean()
+        ]);
+        if (!member) {
+          const error = new Error('PT package client was not found');
+          error.statusCode = 404;
+          throw error;
+        }
+        const previousPaidMinor = previousPayments.reduce(
+          (total, payment) => total + netPaymentMinor(payment),
+          0
+        );
+        receiptNumber = `SS-PT-${crypto.randomBytes(5).toString('hex').toUpperCase()}`;
+        receiptSnapshot = createPTReceiptSnapshot({
+          receiptNumber,
+          paymentTransactionId: paymentId,
+          receiptDate: date,
+          business: {
+            businessName: businessDetails.businessName || 'Personal Trainer',
+            phone: businessDetails.phone || '',
+            email: businessDetails.email || '',
+            address: businessDetails.address || '',
+            logoUrl: businessDetails.logoUrl || ''
+          },
+          trainerName: req.owner.name || 'Personal Trainer',
+          member: {
+            id: String(member._id),
+            memberId: member.legacyMemberId || member.memberId || String(member._id),
+            fullName: member.fullName || '',
+            phone: member.phone || ''
+          },
+          plan: {
+            id: String(ptPackage._id),
+            name: ptPackage.packageName,
+            agreedFeeMinor: ptPackage.totalFeeMinor
+          },
+          previousPaidMinor,
+          currentPaymentMinor: amountMinor,
+          paymentMethod,
+          transactionReference: externalReference,
+          paymentDate: date,
+          notes: paymentNotes
+        });
+      }
       [created] = await TrainerPTPayment.create([{
         tenantId: req.tenantId,
         businessId: req.owner.businessId,
@@ -310,6 +373,7 @@ exports.recordTrainerPTPayment = async (req, res) => {
         amountMinor,
         paymentMethod,
         transactionReference: externalReference,
+        ...(receiptSnapshot ? { _id: paymentId, receiptNumber, receiptSnapshot } : {}),
         requestId: normalizedRequestId,
         paymentDate: date,
         status: 'Success',

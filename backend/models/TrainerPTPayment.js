@@ -51,6 +51,7 @@ const trainerPTPaymentSchema = new mongoose.Schema({
   },
   transactionReference: { type: String, trim: true, maxlength: 120, default: '' },
   receiptNumber: { type: String, trim: true, unique: true, sparse: true },
+  receiptSnapshot: { type: mongoose.Schema.Types.Mixed, default: undefined },
   requestId: { type: String, trim: true, maxlength: 120, default: '' },
   paymentDate: { type: Date, required: true },
   status: {

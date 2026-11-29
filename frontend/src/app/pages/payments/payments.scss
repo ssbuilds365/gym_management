@@ -205,6 +205,16 @@ table {
     color: #586477;
     background: #edf0f4;
   }
+
+  &.partial {
+    color: #a15c00;
+    background: #fff4df;
+  }
+
+  &.fully-paid {
+    color: #16834b;
+    background: #e8f7ef;
+  }
 }
 
 .loading-state,
@@ -505,4 +515,42 @@ table {
 .receipt-btn.secondary-receipt-btn {
   border-color: #ddd;
   color: #444;
+}
+
+.pt-payment-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.pt-payment-history-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.pt-payment-history-controls input {
+  min-width: 220px;
+  min-height: 40px;
+  padding: 0 11px;
+  border: 1px solid #dedede;
+  border-radius: 8px;
+  font-size: 12px;
+}
+
+@media (max-width: 650px) {
+  .pt-payment-heading {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .pt-payment-history-controls {
+    width: 100%;
+  }
+
+  .pt-payment-history-controls input {
+    min-width: 0;
+    flex: 1;
+  }
 }

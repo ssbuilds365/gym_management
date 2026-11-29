@@ -1,7 +1,87 @@
 
 import { Routes } from '@angular/router';
+import { personalTrainerGuard } from './guards/personal-trainer.guard';
 
 export const routes: Routes = [
+  {
+    path: 'trainer',
+    canActivate: [personalTrainerGuard],
+    loadComponent: () => import('./pages/personal-trainer-shell/personal-trainer-shell')
+      .then(module => module.PersonalTrainerShell),
+    children: [
+      { path: '', pathMatch: 'full', redirectTo: 'dashboard' },
+      {
+        path: 'dashboard',
+        loadComponent: () => import('./pages/personal-trainer-dashboard/personal-trainer-dashboard')
+          .then(module => module.PersonalTrainerDashboard),
+        data: { trainerName: 'Personal Trainer' }
+      },
+      {
+        path: 'members',
+        loadComponent: () => import('./pages/members/members').then(module => module.Members),
+        data: { active: true, businessType: 'Personal Trainer' }
+      },
+      {
+        path: 'attendance',
+        loadComponent: () => import('./pages/attendance/attendance').then(module => module.Attendance),
+        data: { active: true }
+      },
+      {
+        path: 'payments',
+        loadComponent: () => import('./pages/payments/payments').then(module => module.Payments),
+        data: { active: true, businessType: 'Personal Trainer' }
+      },
+      {
+        path: 'expenses',
+        loadComponent: () => import('./pages/expenses/expense-tracker').then(module => module.ExpenseTracker)
+      },
+      {
+        path: 'enquiries',
+        loadComponent: () => import('./pages/enquiries/enquiries').then(module => module.Enquiries),
+        data: { active: true }
+      },
+      {
+        path: 'messages',
+        loadComponent: () => import('./pages/global-message/global-message').then(module => module.GlobalMessage),
+        data: { active: true }
+      },
+      {
+        path: 'sessions',
+        loadComponent: () => import('./pages/personal-trainer-sessions/personal-trainer-sessions')
+          .then(module => module.PersonalTrainerSessions)
+      },
+      {
+        path: 'expiring-plans',
+        loadComponent: () => import('./pages/personal-trainer-expiring-plans/personal-trainer-expiring-plans')
+          .then(module => module.PersonalTrainerExpiringPlans)
+      },
+      {
+        path: 'feedback',
+        loadComponent: () => import('./pages/personal-trainer-feedback/personal-trainer-feedback')
+          .then(module => module.PersonalTrainerFeedback)
+      },
+      {
+        path: 'notes',
+        loadComponent: () => import('./pages/personal-trainer-notes/personal-trainer-notes')
+          .then(module => module.PersonalTrainerNotes)
+      },
+      {
+        path: 'reports',
+        loadComponent: () => import('./pages/reports/reports').then(module => module.Reports),
+        data: { businessType: 'Personal Trainer' }
+      },
+      {
+        path: 'settings',
+        loadComponent: () => import('./pages/settings/settings').then(module => module.BusinessSettings)
+      },
+      {
+        path: 'database-storage',
+        loadComponent: () => import('./pages/database-storage/database-storage')
+          .then(module => module.DatabaseStorage)
+      },
+      { path: '**', redirectTo: 'dashboard' }
+    ]
+  },
   {
     path: 'attendance-kiosk',
     pathMatch: 'full',

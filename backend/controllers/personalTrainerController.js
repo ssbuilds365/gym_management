@@ -20,6 +20,11 @@ const { getExpiringPTWindow, getRemainingDays } = require('../utils/expiringPTCl
 const config = require('../config/env');
 const { toMinorUnits, fromMinorUnits } = require('../utils/currency');
 const { netPaymentMinor } = require('../utils/trainerFinance');
+const {
+  createPTReceiptSnapshot,
+  serializePTReceiptSnapshot,
+  sumNetSuccessfulPTPayments
+} = require('../utils/trainerPTReceipt');
 
 const validId = id => mongoose.Types.ObjectId.isValid(String(id));
 
@@ -102,6 +107,80 @@ const serializeSession = session => {
       memberId: member.memberId
     } : null
   };
+};
+
+const getPTPendingBalanceMinor = async (tenantId, businessId) => {
+  const [result] = await TrainerPTPackage.aggregate([
+    {
+      $match: {
+        tenantId,
+        businessId,
+        status: { $ne: 'Cancelled' }
+      }
+    },
+    {
+      $lookup: {
+        from: TrainerPTPayment.collection.name,
+        let: { packageId: '$_id' },
+        pipeline: [
+          {
+            $match: {
+              tenantId,
+              businessId,
+              status: { $in: ['Success', 'Refunded'] },
+              $expr: { $eq: ['$packageId', '$$packageId'] }
+            }
+          },
+          {
+            $addFields: {
+              netAmountMinor: {
+                $max: [
+                  0,
+                  {
+                    $subtract: [
+                      '$amountMinor',
+                      { $sum: { $ifNull: ['$refunds.amountMinor', []] } }
+                    ]
+                  }
+                ]
+              }
+            }
+          },
+          { $group: { _id: null, paidMinor: { $sum: '$netAmountMinor' } } }
+        ],
+        as: 'paymentSummary'
+      }
+    },
+    {
+      $addFields: {
+        netPaidMinor: {
+          $max: [
+            0,
+            {
+              $arrayElemAt: [
+                { $ifNull: ['$paymentSummary.paidMinor', [0]] },
+                0
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      $group: {
+        _id: null,
+        pendingMinor: {
+          $sum: {
+            $max: [
+              0,
+              { $subtract: [{ $ifNull: ['$totalFeeMinor', 0] }, '$netPaidMinor'] }
+            ]
+          }
+        }
+      }
+    }
+  ]);
+  return result?.pendingMinor || 0;
 };
 
 exports.searchPTMembersForAttendance = async (req, res) => {
@@ -330,17 +409,52 @@ exports.getDashboardSummary = async (req, res) => {
     try {
       const business = await ensurePersonalTrainer(req, res);
       if (!business) return;
-      const memberCounts = await Member.aggregate([
-        { $match: { tenantId: req.tenantId, businessId: req.owner.businessId, deletedAt: null } },
-        { $group: { _id: null, total: { $sum: 1 }, active: { $sum: { $cond: [{ $eq: ['$status', 'Active'] }, 1, 0] } } } }
+      const timeZone = isValidTimeZone(business.timeZone) ? business.timeZone : DEFAULT_TIME_ZONE;
+      const periods = getDashboardPeriods(new Date(), timeZone);
+      const ptWindow = getExpiringPTWindow(new Date(), timeZone);
+
+      const [
+        memberCounts,
+        activePackages,
+        expiringPackages,
+        todayAttendance
+      ] = await Promise.all([
+        Member.aggregate([
+          { $match: { tenantId: req.tenantId, businessId: req.owner.businessId, deletedAt: null } },
+          { $group: { _id: null, total: { $sum: 1 }, active: { $sum: { $cond: [{ $eq: ['$status', 'Active'] }, 1, 0] } } } }
+        ]),
+        TrainerPTPackage.aggregate([
+          { $match: { tenantId: req.tenantId, businessId: req.owner.businessId, status: 'Active', endDate: { $gte: new Date() } } },
+          { $group: { _id: '$memberId' } },
+          { $count: 'active' }
+        ]),
+        TrainerPTPackage.countDocuments({
+          tenantId: req.tenantId,
+          businessId: req.owner.businessId,
+          status: 'Active',
+          endDate: { $gte: ptWindow.start, $lt: ptWindow.endExclusive }
+        }),
+        Attendance.aggregate([
+          { $match: {
+            tenantId: req.tenantId,
+            businessId: req.owner.businessId,
+            subjectType: 'Member',
+            memberId: { $ne: null },
+            attendanceDate: { $gte: periods.todayStart, $lt: periods.tomorrowStart }
+          } },
+          { $group: { _id: '$memberId' } },
+          { $count: 'checkedIn' }
+        ])
       ]);
       const result = memberCounts[0] || { total: 0, active: 0 };
       return res.json({
         success: true,
         summary: {
           totalMembers: result.total,
-          activeMembers: result.active,
-          inactiveMembers: Math.max(0, result.total - result.active)
+          activeMembers: activePackages[0]?.active || 0,
+          inactiveMembers: Math.max(0, result.total - (activePackages[0]?.active || 0)),
+          expiringPTClients: expiringPackages,
+          todayAttendance: todayAttendance[0]?.checkedIn || 0
         }
       });
     } catch (error) {
@@ -363,30 +477,127 @@ exports.getDashboardFinancials = async (req, res) => {
       if (!period) return res.status(400).json({ success: false, message: 'Invalid revenue date range' });
 
       const periods = getDashboardPeriods(new Date(), timeZone);
-      const [selectedPayments, todayPayments, weekPayments, monthPayments, expenseTotals, packages, refunds] = await Promise.all([
-        TrainerPTPayment.find({
-          tenantId: req.tenantId,
-          businessId: req.owner.businessId,
-          paymentDate: { $gte: period.from, $lt: period.toExclusive }
-        }).select('amountMinor status refunds').lean(),
-        TrainerPTPayment.find({
-          tenantId: req.tenantId,
-          businessId: req.owner.businessId,
-          status: 'Success',
-          paymentDate: { $gte: periods.todayStart, $lt: periods.tomorrowStart }
-        }).select('amountMinor refunds').lean(),
-        TrainerPTPayment.find({
-          tenantId: req.tenantId,
-          businessId: req.owner.businessId,
-          status: 'Success',
-          paymentDate: { $gte: periods.weekStart, $lt: periods.tomorrowStart }
-        }).select('amountMinor refunds').lean(),
-        TrainerPTPayment.find({
-          tenantId: req.tenantId,
-          businessId: req.owner.businessId,
-          status: 'Success',
-          paymentDate: { $gte: periods.monthStart, $lt: periods.tomorrowStart }
-        }).select('amountMinor refunds').lean(),
+      const paymentFrom = new Date(Math.min(
+        period.from.getTime(),
+        periods.todayStart.getTime(),
+        periods.weekStart.getTime(),
+        periods.monthStart.getTime()
+      ));
+      const paymentTo = new Date(Math.max(period.toExclusive.getTime(), periods.tomorrowStart.getTime()));
+      const [paymentTotals, expenseTotals, pendingMinor] = await Promise.all([
+        TrainerPTPayment.aggregate([
+          { $match: {
+            tenantId: req.tenantId,
+            businessId: req.owner.businessId,
+            status: { $in: ['Success', 'Refunded'] },
+            paymentDate: { $gte: paymentFrom, $lt: paymentTo }
+          } },
+          {
+            $addFields: {
+              netAmountMinor: {
+                $max: [
+                  0,
+                  { $subtract: ['$amountMinor', { $sum: { $ifNull: ['$refunds.amountMinor', []] } }] }
+                ]
+              }
+            }
+          },
+          {
+            $group: {
+              _id: null,
+              selectedCollectedMinor: {
+                $sum: {
+                  $cond: [
+                    {
+                      $and: [
+                        { $eq: ['$status', 'Success'] },
+                        { $gte: ['$paymentDate', period.from] },
+                        { $lt: ['$paymentDate', period.toExclusive] }
+                      ]
+                    },
+                    '$netAmountMinor',
+                    0
+                  ]
+                }
+              },
+              selectedRefundedMinor: {
+                $sum: {
+                  $cond: [
+                    {
+                      $and: [
+                        { $eq: ['$status', 'Refunded'] },
+                        { $gte: ['$paymentDate', period.from] },
+                        { $lt: ['$paymentDate', period.toExclusive] }
+                      ]
+                    },
+                    '$netAmountMinor',
+                    0
+                  ]
+                }
+              },
+              selectedTransactionCount: {
+                $sum: {
+                  $cond: [
+                    {
+                      $and: [
+                        { $eq: ['$status', 'Success'] },
+                        { $gte: ['$paymentDate', period.from] },
+                        { $lt: ['$paymentDate', period.toExclusive] }
+                      ]
+                    },
+                    1,
+                    0
+                  ]
+                }
+              },
+              todayMinor: {
+                $sum: {
+                  $cond: [
+                    {
+                      $and: [
+                        { $eq: ['$status', 'Success'] },
+                        { $gte: ['$paymentDate', periods.todayStart] },
+                        { $lt: ['$paymentDate', periods.tomorrowStart] }
+                      ]
+                    },
+                    '$netAmountMinor',
+                    0
+                  ]
+                }
+              },
+              weekMinor: {
+                $sum: {
+                  $cond: [
+                    {
+                      $and: [
+                        { $eq: ['$status', 'Success'] },
+                        { $gte: ['$paymentDate', periods.weekStart] },
+                        { $lt: ['$paymentDate', periods.tomorrowStart] }
+                      ]
+                    },
+                    '$netAmountMinor',
+                    0
+                  ]
+                }
+              },
+              monthMinor: {
+                $sum: {
+                  $cond: [
+                    {
+                      $and: [
+                        { $eq: ['$status', 'Success'] },
+                        { $gte: ['$paymentDate', periods.monthStart] },
+                        { $lt: ['$paymentDate', periods.tomorrowStart] }
+                      ]
+                    },
+                    '$netAmountMinor',
+                    0
+                  ]
+                }
+              }
+            }
+          }
+        ]),
         Expense.aggregate([
           { $match: {
             tenantId: req.tenantId,
@@ -397,56 +608,25 @@ exports.getDashboardFinancials = async (req, res) => {
           } },
           { $group: { _id: null, totalMinor: { $sum: '$amountMinor' } } }
         ]),
-        TrainerPTPackage.find({
-          tenantId: req.tenantId,
-          businessId: req.owner.businessId,
-          status: 'Active'
-        }).select('_id totalFeeMinor').lean(),
-        TrainerPTPayment.aggregate([
-          { $match: { tenantId: req.tenantId, businessId: req.owner.businessId, 'refunds.0': { $exists: true } } },
-          { $unwind: '$refunds' },
-          { $group: { _id: '$packageId', refundedMinor: { $sum: '$refunds.amountMinor' } } }
-        ])
+        getPTPendingBalanceMinor(req.tenantId, req.owner.businessId)
       ]);
-      const netMinor = payments => payments
-        .filter(payment => payment.status === 'Success')
-        .reduce((sum, payment) => sum + netPaymentMinor(payment), 0);
-      const todayMinor = todayPayments.reduce((sum, payment) => sum + netPaymentMinor(payment), 0);
-      const weekMinor = weekPayments.reduce((sum, payment) => sum + netPaymentMinor(payment), 0);
-      const monthMinor = monthPayments.reduce((sum, payment) => sum + netPaymentMinor(payment), 0);
-      const selectedMinor = netMinor(selectedPayments);
-      const refundedMinor = selectedPayments
-        .filter(payment => payment.status === 'Refunded')
-        .reduce((sum, payment) => sum + netPaymentMinor(payment), 0);
-      const packageIds = packages.map(pkg => pkg._id);
-      const collected = packageIds.length
-        ? await TrainerPTPayment.aggregate([
-            { $match: { tenantId: req.tenantId, businessId: req.owner.businessId, packageId: { $in: packageIds }, status: 'Success' } },
-            { $group: { _id: '$packageId', collectedMinor: { $sum: '$amountMinor' } } }
-          ])
-        : [];
-      const collectedMap = new Map(collected.map(row => [String(row._id), row.collectedMinor]));
-      const refundMap = new Map(refunds.map(row => [String(row._id), row.refundedMinor]));
-      const pendingMinor = packages.reduce((sum, pkg) => {
-        const net = Math.max(0, (collectedMap.get(String(pkg._id)) || 0) - (refundMap.get(String(pkg._id)) || 0));
-        return sum + Math.max(0, (pkg.totalFeeMinor || 0) - net);
-      }, 0);
+      const totals = paymentTotals[0] || {};
       const expenses = (expenseTotals[0]?.totalMinor || 0) / 100;
       return res.json({
         success: true,
         timeZone,
         period: { from: period.from, to: period.to, period: period.period },
         financials: {
-          monthlyRevenue: fromMinorUnits(selectedMinor),
+          monthlyRevenue: fromMinorUnits(totals.selectedCollectedMinor || 0),
           monthlyExpenses: expenses,
-          monthlyProfit: fromMinorUnits(selectedMinor) - expenses,
+          monthlyProfit: fromMinorUnits(totals.selectedCollectedMinor || 0) - expenses,
           pendingPayments: fromMinorUnits(pendingMinor),
           pendingAmount: fromMinorUnits(pendingMinor),
-          refundedPayments: fromMinorUnits(refundedMinor),
-          successfulTransactionCount: selectedPayments.filter(payment => payment.status === 'Success').length,
-          todayCollection: fromMinorUnits(todayMinor),
-          weeklyCollection: fromMinorUnits(weekMinor),
-          monthlyCollection: fromMinorUnits(monthMinor),
+          refundedPayments: fromMinorUnits(totals.selectedRefundedMinor || 0),
+          successfulTransactionCount: totals.selectedTransactionCount || 0,
+          todayCollection: fromMinorUnits(totals.todayMinor || 0),
+          weeklyCollection: fromMinorUnits(totals.weekMinor || 0),
+          monthlyCollection: fromMinorUnits(totals.monthMinor || 0),
           weekStart: periods.weekStart,
           todayStart: periods.todayStart,
           monthStart: periods.monthStart
@@ -487,33 +667,304 @@ exports.getDashboardExpiringPlans = async (req, res) => {
       if (!business) return;
       const timeZone = isValidTimeZone(business.timeZone) ? business.timeZone : DEFAULT_TIME_ZONE;
       const ptWindow = getExpiringPTWindow(new Date(), timeZone);
-      const packages = await TrainerPTPackage.find({
+      const now = new Date();
+      const todayStart = getLocalDateParts(now, timeZone);
+      const todayUtc = localDateTimeToUtc({ year: todayStart.year, month: todayStart.month, day: todayStart.day }, timeZone);
+      const tomorrowUtc = addUtcDays(todayUtc, 1);
+      const isViewAll = String(req.query.viewAll || '').toLowerCase() === 'true';
+      const statusFilter = String(req.query.status || '').trim();
+      const expiryFilter = String(req.query.expiry || '').trim();
+      const search = String(req.query.search || '').trim().slice(0, 100);
+      const page = Math.max(1, Number.parseInt(req.query.page, 10) || 1);
+      const limit = Math.min(50, Math.max(1, Number.parseInt(req.query.limit, 10) || 10));
+
+      const packageFilter = {
         tenantId: req.tenantId,
         businessId: req.owner.businessId,
-        status: 'Active',
-        endDate: { $gte: ptWindow.start, $lt: ptWindow.endExclusive }
-      })
-        .select('memberId packageName endDate')
-        .populate('memberId', 'fullName phone memberId')
+        status: { $ne: 'Cancelled' }
+      };
+      if (!isViewAll) {
+        packageFilter.status = 'Active';
+        packageFilter.endDate = { $gte: ptWindow.start, $lt: ptWindow.endExclusive };
+      } else if (statusFilter && ['Active', 'Expired'].includes(statusFilter)) {
+        packageFilter.status = statusFilter;
+      }
+      if (isViewAll && expiryFilter) {
+        const parts = parseDateParts(expiryFilter);
+        if (!parts) return res.status(400).json({ success: false, message: 'Select a valid expiry date' });
+        const from = localDateTimeToUtc(parts, timeZone);
+        packageFilter.endDate = { $gte: from, $lt: addUtcDays(from, 1) };
+      }
+
+      if (isViewAll) {
+        const escaped = search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        const [planResult, summaryResult] = await Promise.all([
+          TrainerPTPackage.aggregate([
+            { $match: packageFilter },
+            {
+              $lookup: {
+                from: Member.collection.name,
+                let: { memberId: '$memberId' },
+                pipeline: [
+                  {
+                    $match: {
+                      tenantId: req.tenantId,
+                      businessId: req.owner.businessId,
+                      deletedAt: null,
+                      $expr: { $eq: ['$_id', '$$memberId'] }
+                    }
+                  },
+                  { $project: { fullName: 1, phone: 1, legacyMemberId: 1 } }
+                ],
+                as: 'member'
+              }
+            },
+            { $unwind: '$member' },
+            ...(search ? [{
+              $match: {
+                $or: [
+                  { 'member.fullName': { $regex: escaped, $options: 'i' } },
+                  { 'member.phone': { $regex: escaped, $options: 'i' } },
+                  { 'member.legacyMemberId': { $regex: escaped, $options: 'i' } },
+                  { packageName: { $regex: escaped, $options: 'i' } }
+                ]
+              }
+            }] : []),
+            {
+              $facet: {
+                data: [
+                  { $sort: { endDate: 1, _id: 1 } },
+                  { $skip: (page - 1) * limit },
+                  { $limit: limit },
+                  {
+                    $lookup: {
+                      from: TrainerPTPayment.collection.name,
+                      let: { packageId: '$_id' },
+                      pipeline: [
+                        {
+                          $match: {
+                            tenantId: req.tenantId,
+                            businessId: req.owner.businessId,
+                            status: { $in: ['Success', 'Refunded'] },
+                            $expr: { $eq: ['$packageId', '$$packageId'] }
+                          }
+                        },
+                        {
+                          $addFields: {
+                            netAmountMinor: {
+                              $max: [
+                                0,
+                                {
+                                  $subtract: [
+                                    '$amountMinor',
+                                    { $sum: { $ifNull: ['$refunds.amountMinor', []] } }
+                                  ]
+                                }
+                              ]
+                            }
+                          }
+                        },
+                        { $group: { _id: null, paidMinor: { $sum: '$netAmountMinor' } } }
+                      ],
+                      as: 'paymentSummary'
+                    }
+                  },
+                  {
+                    $project: {
+                      packageName: 1,
+                      endDate: 1,
+                      totalFeeMinor: 1,
+                      status: 1,
+                      member: 1,
+                      paidMinor: {
+                        $ifNull: [{ $arrayElemAt: ['$paymentSummary.paidMinor', 0] }, 0]
+                      }
+                    }
+                  }
+                ],
+                metadata: [{ $count: 'total' }]
+              }
+            }
+          ]),
+          TrainerPTPackage.aggregate([
+            {
+              $match: {
+                tenantId: req.tenantId,
+                businessId: req.owner.businessId,
+                status: { $ne: 'Cancelled' }
+              }
+            },
+            {
+              $group: {
+                _id: null,
+                expiringInNext5Days: {
+                  $sum: {
+                    $cond: [
+                      {
+                        $and: [
+                          { $eq: ['$status', 'Active'] },
+                          { $gte: ['$endDate', ptWindow.start] },
+                          { $lt: ['$endDate', ptWindow.endExclusive] }
+                        ]
+                      },
+                      1,
+                      0
+                    ]
+                  }
+                },
+                expiringToday: {
+                  $sum: {
+                    $cond: [
+                      {
+                        $and: [
+                          { $eq: ['$status', 'Active'] },
+                          { $gte: ['$endDate', todayUtc] },
+                          { $lt: ['$endDate', tomorrowUtc] }
+                        ]
+                      },
+                      1,
+                      0
+                    ]
+                  }
+                },
+                alreadyExpired: {
+                  $sum: {
+                    $cond: [
+                      {
+                        $or: [
+                          { $ne: ['$status', 'Active'] },
+                          { $lt: ['$endDate', todayUtc] }
+                        ]
+                      },
+                      1,
+                      0
+                    ]
+                  }
+                }
+              }
+            }
+          ])
+        ]);
+        const data = planResult[0]?.data || [];
+        const total = planResult[0]?.metadata[0]?.total || 0;
+        const plans = data.map(plan => {
+          const paidMinor = plan.paidMinor || 0;
+          const totalFeeMinor = plan.totalFeeMinor || 0;
+          return {
+            packageId: plan._id,
+            member: {
+              _id: plan.member._id,
+              fullName: plan.member.fullName,
+              phone: plan.member.phone,
+              memberId: plan.member.legacyMemberId
+            },
+            packageName: plan.packageName,
+            expiryDate: plan.endDate,
+            remainingDays: getRemainingDays(plan.endDate, now, timeZone),
+            agreedFee: fromMinorUnits(totalFeeMinor),
+            paymentStatus: paidMinor <= 0 ? 'Unpaid' : paidMinor >= totalFeeMinor ? 'Paid' : 'Partially Paid',
+            status: plan.status
+          };
+        });
+        const counts = summaryResult[0] || {};
+        return res.json({
+          success: true,
+          expiringPlans: plans,
+          summary: {
+            expiringInNext5Days: counts.expiringInNext5Days || 0,
+            expiringToday: counts.expiringToday || 0,
+            alreadyExpired: counts.alreadyExpired || 0
+          },
+          pagination: { page, limit, total, totalPages: Math.max(1, Math.ceil(total / limit)) }
+        });
+      }
+
+      const packages = await TrainerPTPackage.find(packageFilter)
+        .select('memberId packageName endDate totalFeeMinor status')
+        .populate('memberId', 'fullName phone legacyMemberId')
         .sort({ endDate: 1 })
-        .limit(100)
+        .limit(5)
         .lean();
       const byMember = new Map();
       for (const pkg of packages) {
         if (!pkg.memberId) continue;
         const key = String(pkg.memberId._id);
+        if (search) {
+          const haystack = [pkg.memberId.fullName, pkg.memberId.phone, pkg.memberId.memberId, pkg.packageName]
+            .map(value => String(value || '').toLowerCase())
+            .join(' ');
+          if (!haystack.includes(search.toLowerCase())) continue;
+        }
         if (!byMember.has(key)) {
           byMember.set(key, {
             member: pkg.memberId,
             packageName: pkg.packageName,
             expiryDate: pkg.endDate,
-            remainingDays: getRemainingDays(pkg.endDate, new Date(), timeZone),
-            status: 'Active'
+            remainingDays: getRemainingDays(pkg.endDate, now, timeZone),
+            agreedFee: fromMinorUnits(pkg.totalFeeMinor || 0),
+            paymentStatus: 'Pending',
+            status: pkg.status
           });
         }
       }
-      const expiringPlans = Array.from(byMember.values()).sort((a, b) => a.remainingDays - b.remainingDays);
-      return res.json({ success: true, expiringPlans });
+      const expiringPlans = Array.from(byMember.values()).sort((a, b) => new Date(a.expiryDate) - new Date(b.expiryDate));
+      const packageIds = packages.map(pkg => pkg._id);
+      const paymentRows = packageIds.length ? await TrainerPTPayment.aggregate([
+        {
+          $match: {
+            tenantId: req.tenantId,
+            businessId: req.owner.businessId,
+            packageId: { $in: packageIds },
+            status: { $in: ['Success', 'Refunded'] }
+          }
+        },
+        {
+          $addFields: {
+            netAmountMinor: {
+              $max: [
+                0,
+                { $subtract: ['$amountMinor', { $sum: { $ifNull: ['$refunds.amountMinor', []] } }] }
+              ]
+            }
+          }
+        },
+        { $group: {
+          _id: '$packageId',
+          totalFeePaidMinor: { $sum: '$netAmountMinor' }
+        } }
+      ]) : [];
+      const paymentMap = new Map(paymentRows.map(row => [String(row._id), row]));
+      for (const plan of expiringPlans) {
+        const pkg = packages.find(item => item.memberId && String(item.memberId._id) === String(plan.member._id));
+        if (!pkg) continue;
+        const payment = paymentMap.get(String(pkg._id));
+        const paid = payment?.totalFeePaidMinor || 0;
+        const fee = pkg.totalFeeMinor || 0;
+        plan.paymentStatus = paid <= 0 ? 'Unpaid' : paid >= fee ? 'Paid' : 'Partially Paid';
+      }
+
+      if (!isViewAll) {
+        return res.json({ success: true, expiringPlans: expiringPlans.slice(0, 5) });
+      }
+      const total = expiringPlans.length;
+      const start = (page - 1) * limit;
+      const pagedPlans = expiringPlans.slice(start, start + limit);
+      const allRelevant = await TrainerPTPackage.find({
+        tenantId: req.tenantId,
+        businessId: req.owner.businessId,
+        status: { $ne: 'Cancelled' }
+      }).select('_id status endDate').lean();
+      const summary = {
+        expiringInNext5Days: allRelevant.filter(pkg => pkg.status === 'Active' && pkg.endDate >= ptWindow.start && pkg.endDate < ptWindow.endExclusive).length,
+        expiringToday: allRelevant.filter(pkg => pkg.status === 'Active' && pkg.endDate >= todayUtc && pkg.endDate < tomorrowUtc).length,
+        alreadyExpired: allRelevant.filter(pkg => pkg.status !== 'Active' || pkg.endDate < todayUtc).length
+      };
+      return res.json({
+        success: true,
+        expiringPlans: pagedPlans,
+        summary,
+        pagination: { page, limit, total, totalPages: Math.max(1, Math.ceil(total / limit)) }
+      });
     } catch (error) {
       console.error('Personal trainer expiring plans error:', error);
       return res.status(500).json({ success: false, message: 'Unable to load expiring training plans' });
@@ -1105,7 +1556,14 @@ exports.renewMemberPlan = async (req, res) => {
     if (paymentOption === 'Partial Payment') receivedMinor = toMinorUnits(amountReceived);
     if (receivedMinor !== null && receivedMinor > 0) {
       if (receivedMinor > feeMinor) return res.status(400).json({ success: false, message: 'Amount received cannot exceed the agreed fee' });
-      await TrainerPTPayment.create({
+      const paymentDate = new Date();
+      const receiptNumber = makePTReceiptNumber();
+      const paymentId = new mongoose.Types.ObjectId();
+      const businessDetails = await Business.findById(req.tenantId)
+        .select('businessName phone email address logoUrl')
+        .lean();
+      const payment = new TrainerPTPayment({
+        _id: paymentId,
         tenantId: req.tenantId,
         businessId: req.owner.businessId,
         packageId: pkg._id,
@@ -1114,13 +1572,44 @@ exports.renewMemberPlan = async (req, res) => {
         amountMinor: receivedMinor,
         paymentMethod: ['Cash', 'UPI', 'Card', 'Bank Transfer', 'Other'].includes(paymentMethod) ? paymentMethod : 'Cash',
         transactionReference: String(transactionReference).trim().slice(0, 120),
-        receiptNumber: makePTReceiptNumber(),
+        receiptNumber,
         requestId: String(requestId).trim().slice(0, 120),
-        paymentDate: new Date(),
+        paymentDate,
         status: 'Success',
         notes: String(notes).trim().slice(0, 1000),
         createdBy: req.owner._id
       });
+      payment.receiptSnapshot = createPTReceiptSnapshot({
+        receiptNumber,
+        paymentTransactionId: paymentId,
+        receiptDate: paymentDate,
+        business: {
+          businessName: businessDetails?.businessName || business.businessName || 'Personal Trainer',
+          phone: businessDetails?.phone || '',
+          email: businessDetails?.email || '',
+          address: businessDetails?.address || '',
+          logoUrl: businessDetails?.logoUrl || ''
+        },
+        trainerName: req.owner.name || 'Personal Trainer',
+        member: {
+          id: String(member._id),
+          memberId: member.legacyMemberId || member.memberId || String(member._id),
+          fullName: member.fullName || '',
+          phone: member.phone || ''
+        },
+        plan: {
+          id: String(pkg._id),
+          name: pkg.packageName,
+          agreedFeeMinor: feeMinor
+        },
+        previousPaidMinor: 0,
+        currentPaymentMinor: receivedMinor,
+        paymentMethod: payment.paymentMethod,
+        transactionReference: payment.transactionReference,
+        paymentDate,
+        notes: payment.notes
+      });
+      await payment.save();
     }
     pkg.collectedAmountMinor = receivedMinor;
     await pkg.save();
@@ -1178,7 +1667,7 @@ exports.getPTReportOverview = async (req, res) => {
     const paymentRecords = payments.map(payment => ({
       _id: payment._id,
       memberName: payment.memberId?.fullName || '',
-      memberId: payment.memberId?.memberId || '',
+      memberId: payment.memberId?.legacyMemberId || payment.memberId?.memberId || '',
       phone: payment.memberId?.phone || '',
       planName: payment.packageId?.packageName || '',
       amount: fromMinorUnits(payment.amountMinor),
@@ -1215,72 +1704,285 @@ exports.getPTReportOverview = async (req, res) => {
   }
 };
 
+const createReceiptSnapshotFromPayment = ({
+  payment,
+  business,
+  trainerName,
+  previousPaidMinor,
+  receiptNumber = payment.receiptNumber || makePTReceiptNumber()
+}) => {
+  const member = payment.memberId && typeof payment.memberId === 'object'
+    ? payment.memberId
+    : null;
+  const ptPackage = payment.packageId && typeof payment.packageId === 'object'
+    ? payment.packageId
+    : null;
+  if (!member || !ptPackage) return null;
+  return createPTReceiptSnapshot({
+    receiptNumber,
+    paymentTransactionId: payment._id,
+    receiptDate: payment.createdAt || payment.paymentDate,
+    business: {
+      businessName: business?.businessName || 'Personal Trainer',
+      phone: business?.phone || '',
+      email: business?.email || '',
+      address: business?.address || '',
+      logoUrl: business?.logoUrl || ''
+    },
+    trainerName: trainerName || 'Personal Trainer',
+    member: {
+      id: String(member._id),
+      memberId: member.legacyMemberId || member.memberId || String(member._id),
+      fullName: member.fullName || '',
+      phone: member.phone || ''
+    },
+    plan: {
+      id: String(ptPackage._id),
+      name: ptPackage.packageName || 'Personal Training',
+      agreedFeeMinor: ptPackage.totalFeeMinor || 0
+    },
+    previousPaidMinor,
+    currentPaymentMinor: payment.amountMinor,
+    paymentMethod: payment.paymentMethod,
+    transactionReference: payment.transactionReference || '',
+    paymentDate: payment.paymentDate,
+    notes: payment.notes || ''
+  });
+};
+
 exports.getPTPaymentOverview = async (req, res) => {
   try {
     const business = await ensurePersonalTrainer(req, res);
     if (!business) return;
     const timeZone = isValidTimeZone(business.timeZone) ? business.timeZone : DEFAULT_TIME_ZONE;
-    const period = resolveReportPeriod({
-      period: req.query.period || 'month',
+    const requestedPeriod = String(req.query.period || 'month');
+    const period = requestedPeriod === 'all' ? null : resolveReportPeriod({
+      period: requestedPeriod,
       from: req.query.from,
       to: req.query.to,
       timezone: timeZone
     });
-    if (!period) return res.status(400).json({ success: false, message: 'Invalid payment date range' });
+    if (requestedPeriod !== 'all' && !period) {
+      return res.status(400).json({ success: false, message: 'Invalid payment date range' });
+    }
 
     const scoped = { tenantId: req.tenantId, businessId: req.owner.businessId };
-    const [payments, packages] = await Promise.all([
-      TrainerPTPayment.find({
+    const page = Math.max(1, Number.parseInt(req.query.page, 10) || 1);
+    const limit = Math.min(100, Math.max(1, Number.parseInt(req.query.limit, 10) || 25));
+    const historyFilter = { ...scoped };
+    if (period) historyFilter.paymentDate = { $gte: period.from, $lt: period.toExclusive };
+    const paymentFilter = { ...historyFilter };
+
+    const search = String(req.query.search || '').trim().slice(0, 100);
+    if (search) {
+      const escaped = search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const matchingMembers = await Member.find({
         ...scoped,
-        paymentDate: { $gte: period.from, $lt: period.toExclusive }
-      }).populate('memberId', 'fullName phone memberId').populate('packageId', 'packageName').sort({ paymentDate: -1 }).lean(),
+        $or: [
+          { fullName: { $regex: escaped, $options: 'i' } },
+          { phone: { $regex: escaped, $options: 'i' } },
+          { legacyMemberId: { $regex: escaped, $options: 'i' } }
+        ]
+      }).select('_id').lean();
+      const searchConditions = [
+        { memberId: { $in: matchingMembers.map(member => member._id) } },
+        { receiptNumber: { $regex: escaped, $options: 'i' } },
+        { transactionReference: { $regex: escaped, $options: 'i' } }
+      ];
+      if (validId(search)) searchConditions.push({ _id: search });
+      paymentFilter.$or = searchConditions;
+    }
+
+    const [payments, filteredTransactions, totalTransactions, pendingCount, paymentTotals, packages] = await Promise.all([
+      TrainerPTPayment.find(paymentFilter)
+        .populate('memberId', 'fullName phone legacyMemberId')
+        .populate('packageId', 'packageName totalFeeMinor')
+        .sort({ paymentDate: -1, createdAt: -1, _id: -1 })
+        .skip((page - 1) * limit)
+        .limit(limit)
+        .lean(),
+      TrainerPTPayment.countDocuments(paymentFilter),
+      TrainerPTPayment.countDocuments(historyFilter),
+      TrainerPTPayment.countDocuments({ ...historyFilter, status: 'Pending' }),
+      TrainerPTPayment.aggregate([
+        { $match: { ...scoped, status: { $in: ['Success', 'Refunded'] }, ...(period ? { paymentDate: paymentFilter.paymentDate } : {}) } },
+        {
+          $addFields: {
+            netAmountMinor: {
+              $max: [
+                0,
+                { $subtract: ['$amountMinor', { $sum: { $ifNull: ['$refunds.amountMinor', []] } }] }
+              ]
+            }
+          }
+        },
+        {
+          $group: {
+            _id: null,
+            collectionMinor: {
+              $sum: {
+                $cond: [{ $eq: ['$status', 'Success'] }, '$netAmountMinor', 0]
+              }
+            }
+          }
+        }
+      ]),
       TrainerPTPackage.find({ ...scoped, status: { $ne: 'Cancelled' } })
-        .select('_id memberId packageName totalFeeMinor collectedAmountMinor status')
+        .select('_id memberId packageName totalFeeMinor status')
         .lean()
     ]);
+
     const packageIds = packages.map(pkg => pkg._id);
-    const allSuccessful = packageIds.length
+    const packagePaid = packageIds.length
       ? await TrainerPTPayment.aggregate([
-          { $match: { ...scoped, packageId: { $in: packageIds }, status: 'Success' } },
-          { $group: { _id: '$packageId', collectedMinor: { $sum: '$amountMinor' } } }
+          {
+            $match: {
+              ...scoped,
+              packageId: { $in: packageIds },
+              status: { $in: ['Success', 'Refunded'] }
+            }
+          },
+          {
+            $addFields: {
+              netAmountMinor: {
+                $max: [
+                  0,
+                  { $subtract: ['$amountMinor', { $sum: { $ifNull: ['$refunds.amountMinor', []] } }] }
+                ]
+              }
+            }
+          },
+          { $group: { _id: '$packageId', collectedMinor: { $sum: '$netAmountMinor' } } }
         ])
       : [];
-    const refunded = packageIds.length
-      ? await TrainerPTPayment.aggregate([
-          { $match: { ...scoped, packageId: { $in: packageIds }, 'refunds.0': { $exists: true } } },
-          { $unwind: '$refunds' },
-          { $group: { _id: '$packageId', refundedMinor: { $sum: '$refunds.amountMinor' } } }
-        ])
-      : [];
-    const collectedMap = new Map(allSuccessful.map(row => [String(row._id), row.collectedMinor]));
-    const refundMap = new Map(refunded.map(row => [String(row._id), row.refundedMinor]));
+    const collectedMap = new Map(packagePaid.map(row => [String(row._id), row.collectedMinor]));
     let outstandingMinor = 0;
     for (const pkg of packages) {
       if (pkg.status !== 'Active') continue;
-      const netMinor = Math.max(0, (collectedMap.get(String(pkg._id)) || 0) - (refundMap.get(String(pkg._id)) || 0));
-      outstandingMinor += Math.max(0, (pkg.totalFeeMinor || 0) - netMinor);
+      outstandingMinor += Math.max(
+        0,
+        (pkg.totalFeeMinor || 0) - (collectedMap.get(String(pkg._id)) || 0)
+      );
     }
-    const successMinor = payments
-      .filter(payment => payment.status === 'Success')
-      .reduce((sum, payment) => sum + netPaymentMinor(payment), 0);
-    const pendingCount = payments.filter(payment => payment.status === 'Pending').length;
+
+    const legacyPayments = payments.filter(payment =>
+      ['Success', 'Refunded'].includes(payment.status) && !payment.receiptSnapshot
+    );
+    if (legacyPayments.length) {
+      const legacyIds = legacyPayments.map(payment => payment._id);
+      const legacyPackageIds = [...new Map(
+        legacyPayments
+          .filter(payment => payment.packageId?._id)
+          .map(payment => [String(payment.packageId._id), payment.packageId._id])
+      ).values()];
+      const receiptSequence = legacyPackageIds.length
+        ? await TrainerPTPayment.aggregate([
+            {
+              $match: {
+                ...scoped,
+                packageId: { $in: legacyPackageIds },
+                status: { $in: ['Success', 'Refunded'] }
+              }
+            },
+            {
+              $setWindowFields: {
+                partitionBy: '$packageId',
+                sortBy: { createdAt: 1, _id: 1 },
+                output: {
+                  cumulativePaidMinor: {
+                    $sum: '$amountMinor',
+                    window: { documents: ['unbounded', 'current'] }
+                  }
+                }
+              }
+            },
+            { $match: { _id: { $in: legacyIds } } },
+            { $project: { _id: 1, cumulativePaidMinor: 1 } }
+          ])
+        : [];
+      const sequenceById = new Map(receiptSequence.map(row => [
+        String(row._id),
+        row.cumulativePaidMinor
+      ]));
+      const businessDetails = await Business.findById(req.tenantId)
+        .select('businessName phone email address logoUrl')
+        .lean();
+      const operations = [];
+      const snapshotsById = new Map();
+      for (const payment of legacyPayments) {
+        const cumulativePaidMinor = sequenceById.get(String(payment._id));
+        if (cumulativePaidMinor === undefined) continue;
+        const receiptNumber = payment.receiptNumber || makePTReceiptNumber();
+        const snapshot = createReceiptSnapshotFromPayment({
+          payment,
+          business: businessDetails,
+          trainerName: req.owner.name,
+          previousPaidMinor: cumulativePaidMinor - payment.amountMinor,
+          receiptNumber
+        });
+        if (!snapshot) continue;
+        snapshotsById.set(String(payment._id), snapshot);
+        operations.push({
+          updateOne: {
+            filter: {
+              ...scoped,
+              _id: payment._id,
+              $or: [
+                { receiptSnapshot: { $exists: false } },
+                { receiptSnapshot: null }
+              ]
+            },
+            update: { $set: { receiptNumber, receiptSnapshot: snapshot } }
+          }
+        });
+      }
+      if (operations.length) {
+        await TrainerPTPayment.bulkWrite(operations, { ordered: true });
+        const stored = await TrainerPTPayment.find({ _id: { $in: legacyIds }, ...scoped })
+          .select('_id receiptNumber receiptSnapshot')
+          .lean();
+        const storedById = new Map(stored.map(payment => [String(payment._id), payment]));
+        for (const payment of legacyPayments) {
+          const canonical = storedById.get(String(payment._id));
+          if (canonical?.receiptSnapshot) {
+            payment.receiptNumber = canonical.receiptNumber;
+            payment.receiptSnapshot = canonical.receiptSnapshot;
+          } else {
+            payment.receiptSnapshot = snapshotsById.get(String(payment._id));
+          }
+        }
+      }
+    }
+
+    const totalPages = Math.ceil(filteredTransactions / limit);
     return res.json({
       success: true,
-      period: { from: period.from, to: period.to, period: period.period },
+      period: period
+        ? { from: period.from, to: period.to, period: period.period }
+        : { from: null, to: null, period: 'all' },
       summary: {
-        personalTrainingCollection: fromMinorUnits(successMinor),
-        totalTransactions: payments.length,
+        personalTrainingCollection: fromMinorUnits(paymentTotals[0]?.collectionMinor || 0),
+        totalTransactions,
         pendingTransactions: pendingCount,
         outstandingFees: fromMinorUnits(outstandingMinor)
       },
-      payments: payments.map(payment => ({
-        ...payment,
-        amount: fromMinorUnits(payment.amountMinor),
-        refundedAmount: fromMinorUnits((payment.refunds || []).reduce((sum, refund) => sum + (refund.amountMinor || 0), 0)),
-        memberName: payment.memberId?.fullName || 'Member unavailable',
-        memberPhone: payment.memberId?.phone || '',
-        planName: payment.packageId?.packageName || 'Personal Training'
-      }))
+      pagination: { page, limit, total: filteredTransactions, totalPages },
+      payments: payments.map(payment => {
+        const snapshot = payment.receiptSnapshot;
+        return {
+          ...payment,
+          amount: fromMinorUnits(payment.amountMinor),
+          refundedAmount: fromMinorUnits((payment.refunds || []).reduce((sum, refund) => sum + (refund.amountMinor || 0), 0)),
+          memberName: payment.memberId?.fullName || 'Member unavailable',
+          memberPhone: payment.memberId?.phone || '',
+          planName: payment.packageId?.packageName || 'Personal Training',
+          agreedFee: snapshot ? fromMinorUnits(snapshot.plan.agreedFeeMinor) : null,
+          previousPaidAmount: snapshot ? fromMinorUnits(snapshot.payment.previousPaidMinor) : null,
+          totalPaid: snapshot ? fromMinorUnits(snapshot.payment.totalPaidMinor) : null,
+          remainingBalance: snapshot ? fromMinorUnits(snapshot.payment.remainingBalanceMinor) : null,
+          paymentStatus: snapshot?.payment?.paymentStatus || ''
+        };
+      })
     });
   } catch (error) {
     console.error('PT payment overview error:', error);
@@ -1292,57 +1994,79 @@ exports.getPTPaymentReceipt = async (req, res) => {
   try {
     const business = await ensurePersonalTrainer(req, res);
     if (!business) return;
-    if (!validId(req.params.paymentId)) return res.status(400).json({ success: false, message: 'Invalid payment ID' });
+    if (!validId(req.params.paymentId)) {
+      return res.status(400).json({ success: false, message: 'Invalid payment ID' });
+    }
+    const scoped = { tenantId: req.tenantId, businessId: req.owner.businessId };
     const payment = await TrainerPTPayment.findOne({
       _id: req.params.paymentId,
-      tenantId: req.tenantId,
-      businessId: req.owner.businessId,
+      ...scoped,
       status: { $in: ['Success', 'Refunded'] }
-    }).populate('memberId', 'fullName phone memberId').populate('packageId', 'packageName totalFeeMinor').lean();
-    if (!payment) return res.status(404).json({ success: false, message: 'Personal Training receipt not found' });
-    const allPayments = await TrainerPTPayment.find({
-      tenantId: req.tenantId,
-      businessId: req.owner.businessId,
-      packageId: payment.packageId._id,
-      status: 'Success'
-    }).select('amountMinor refunds').lean();
-    const collectedMinor = allPayments.reduce((sum, record) => sum + netPaymentMinor(record), 0);
-    const agreedMinor = payment.packageId.totalFeeMinor || 0;
-    const receiptNumber = payment.receiptNumber || makePTReceiptNumber();
-    if (!payment.receiptNumber) {
-      await TrainerPTPayment.updateOne({ _id: payment._id }, { $set: { receiptNumber } });
+    }).populate('memberId', 'fullName phone legacyMemberId')
+      .populate('packageId', 'packageName totalFeeMinor')
+      .lean();
+    if (!payment) {
+      return res.status(404).json({ success: false, message: 'Personal Training receipt not found' });
     }
-    const businessDetails = await Business.findById(req.tenantId).select('businessName phone email address logoUrl').lean();
-    return res.json({
-      success: true,
-      receipt: {
-        receiptNumber,
-        receiptDate: payment.createdAt || payment.paymentDate,
-        business: businessDetails || {},
-        trainerName: req.owner.name || 'Personal Trainer',
-        member: payment.memberId ? {
-          id: String(payment.memberId._id),
-          memberId: payment.memberId.memberId || '',
-          fullName: payment.memberId.fullName,
-          phone: payment.memberId.phone
-        } : null,
-        plan: {
-          id: String(payment.packageId._id),
-          name: payment.packageId.packageName,
-          agreedFee: fromMinorUnits(agreedMinor)
-        },
-        payment: {
-          transactionId: payment.transactionReference || '',
-          amountReceived: fromMinorUnits(payment.amountMinor),
-          totalCollected: fromMinorUnits(collectedMinor),
-          remainingBalance: fromMinorUnits(Math.max(0, agreedMinor - collectedMinor)),
-          paymentMethod: payment.paymentMethod,
-          paymentDate: payment.paymentDate,
-          status: payment.status,
-          notes: payment.notes || ''
-        }
+
+    let snapshot = payment.receiptSnapshot;
+    if (!snapshot) {
+      const packageId = payment.packageId?._id;
+      if (!packageId || !payment.memberId) {
+        return res.status(409).json({ success: false, message: 'Receipt details are unavailable for this legacy payment' });
       }
-    });
+      const sortDate = payment.createdAt || payment.paymentDate;
+      const previousPayments = await TrainerPTPayment.find({
+        ...scoped,
+        packageId,
+        status: { $in: ['Success', 'Refunded'] },
+        $or: [
+          { createdAt: { $lt: sortDate } },
+          { createdAt: sortDate, _id: { $lt: payment._id } }
+        ]
+      }).select('amountMinor').lean();
+      const previousPaidMinor = previousPayments.reduce(
+        (total, previous) => total + previous.amountMinor,
+        0
+      );
+      const businessDetails = await Business.findById(req.tenantId)
+        .select('businessName phone email address logoUrl')
+        .lean();
+      snapshot = createReceiptSnapshotFromPayment({
+        payment,
+        business: businessDetails,
+        trainerName: req.owner.name,
+        previousPaidMinor
+      });
+      if (!snapshot) {
+        return res.status(409).json({ success: false, message: 'Receipt details are unavailable for this legacy payment' });
+      }
+      const stored = await TrainerPTPayment.findOneAndUpdate({
+        ...scoped,
+        _id: payment._id,
+        $or: [
+          { receiptSnapshot: { $exists: false } },
+          { receiptSnapshot: null }
+        ]
+      }, {
+        $set: {
+          receiptNumber: snapshot.receiptNumber,
+          receiptSnapshot: snapshot
+        }
+      }, { new: true }).select('receiptNumber receiptSnapshot').lean();
+      if (stored?.receiptSnapshot) {
+        snapshot = stored.receiptSnapshot;
+      } else {
+        const existing = await TrainerPTPayment.findOne({ ...scoped, _id: payment._id })
+          .select('receiptSnapshot')
+          .lean();
+        if (!existing?.receiptSnapshot) {
+          return res.status(409).json({ success: false, message: 'Receipt snapshot could not be saved' });
+        }
+        snapshot = existing.receiptSnapshot;
+      }
+    }
+    return res.json({ success: true, receipt: serializePTReceiptSnapshot(snapshot) });
   } catch (error) {
     console.error('Get PT payment receipt error:', error);
     return res.status(500).json({ success: false, message: 'Unable to load Personal Training receipt' });

@@ -16,8 +16,11 @@ export class PersonalTrainerService {
     return this.http.get(`${this.apiUrl}/dashboard`, { params });
   }
 
-  getDashboardSummary(): Observable<any> {
-    return this.http.get(`${this.apiUrl}/dashboard/summary`);
+  getDashboardSummary(period = 'month', from = '', to = ''): Observable<any> {
+    let params = new HttpParams().set('period', period);
+    if (from) params = params.set('from', from);
+    if (to) params = params.set('to', to);
+    return this.http.get(`${this.apiUrl}/dashboard/summary`, { params });
   }
 
   getDashboardFinancials(period = 'month', from = '', to = ''): Observable<any> {
@@ -31,8 +34,22 @@ export class PersonalTrainerService {
     return this.http.get(`${this.apiUrl}/dashboard/sessions`);
   }
 
-  getDashboardExpiringPlans(): Observable<any> {
-    return this.http.get(`${this.apiUrl}/dashboard/expiring-plans`);
+  getDashboardExpiringPlans(options: {
+    viewAll?: boolean;
+    status?: string;
+    expiry?: string;
+    search?: string;
+    page?: number;
+    limit?: number;
+  } = {}): Observable<any> {
+    let params = new HttpParams();
+    if (options.viewAll) params = params.set('viewAll', 'true');
+    if (options.status) params = params.set('status', options.status);
+    if (options.expiry) params = params.set('expiry', options.expiry);
+    if (options.search) params = params.set('search', options.search);
+    if (options.page) params = params.set('page', options.page);
+    if (options.limit) params = params.set('limit', options.limit);
+    return this.http.get(`${this.apiUrl}/dashboard/expiring-plans`, { params });
   }
 
   listSessions(date = '', status = '', search = ''): Observable<any> {
@@ -119,10 +136,19 @@ export class PersonalTrainerService {
     return this.http.post(`${this.apiUrl}/members/${encodeURIComponent(memberId)}/renew`, data);
   }
 
-  getPTPaymentOverview(period = 'month', from = '', to = ''): Observable<any> {
+  getPTPaymentOverview(
+    period = 'month',
+    from = '',
+    to = '',
+    page = 1,
+    limit = 25,
+    search = ''
+  ): Observable<any> {
     let params = new HttpParams().set('period', period);
     if (from) params = params.set('from', from);
     if (to) params = params.set('to', to);
+    params = params.set('page', page).set('limit', limit);
+    if (search.trim()) params = params.set('search', search.trim());
     return this.http.get(`${this.apiUrl}/payments/overview`, { params });
   }
 

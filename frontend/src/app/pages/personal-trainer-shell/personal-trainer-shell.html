@@ -1,0 +1,47 @@
+<div class="trainer-layout">
+  <div class="trainer-mobile-overlay" *ngIf="mobileMenuOpen" (click)="toggleMenu()"></div>
+  <aside class="trainer-sidebar" [class.open]="mobileMenuOpen">
+    <div class="trainer-brand">
+      <span class="trainer-logo">SS</span>
+      <div><strong>SS FITNESS</strong><small>MANAGER PRO</small></div>
+      <button type="button" class="trainer-close" (click)="toggleMenu()" aria-label="Close navigation">×</button>
+    </div>
+    <div class="trainer-business">
+      <span class="trainer-business-icon">
+        <img *ngIf="businessLogoUrl; else defaultTrainerBusinessIcon" [src]="businessLogoUrl" alt="">
+        <ng-template #defaultTrainerBusinessIcon>SS</ng-template>
+      </span>
+      <span class="trainer-business-info"><strong>{{ businessName }}</strong><small>Business Account</small></span>
+      <span class="trainer-business-arrow" aria-hidden="true">⌄</span>
+    </div>
+    <nav aria-label="Personal Trainer navigation">
+      <a *ngFor="let item of items"
+        [routerLink]="['/trainer', item.path]"
+        routerLinkActive="active"
+        [routerLinkActiveOptions]="{ exact: true }"
+        (click)="mobileMenuOpen = false">
+        <span>{{ item.icon }}</span>{{ item.label }}
+      </a>
+    </nav>
+    <footer><strong>SS Fitness Manager</strong><small>Version {{ appVersion }}</small><small>© 2026 SS Builds365</small></footer>
+  </aside>
+
+  <main class="trainer-main">
+    <header class="trainer-topbar">
+      <button type="button" class="trainer-menu-toggle" (click)="toggleMenu()" aria-label="Open navigation">☰</button>
+      <div><h1>{{ currentTitle }}</h1><p>Welcome back, {{ ownerName }}.</p></div>
+      <div class="trainer-profile"><span>{{ ownerName.charAt(0).toUpperCase() }}</span><strong>{{ ownerName }}</strong></div>
+      <button type="button" class="trainer-logout" (click)="logout()">Log Out</button>
+    </header>
+    <section class="trainer-feature">
+      <section class="trainer-module-skeleton" *ngIf="routeLoading" role="status" aria-live="polite">
+        <strong>Loading {{ loadingTitle }}…</strong>
+        <span></span><span></span><div></div>
+      </section>
+      <router-outlet (activate)="onFeatureActivate($event)"></router-outlet>
+    </section>
+    <div class="trainer-load-error" *ngIf="featureError" role="alert">
+      <span>{{ featureError }}</span><button type="button" (click)="retryFeature()">Retry</button>
+    </div>
+  </main>
+</div>

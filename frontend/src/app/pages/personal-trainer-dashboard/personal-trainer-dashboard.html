@@ -1,6 +1,10 @@
 <section class="pt-dashboard">
   <header class="pt-heading">
-    <div><span>BUSINESS OVERVIEW</span><h2>Personal Trainer Dashboard</h2></div>
+    <div><span>BUSINESS OVERVIEW</span><h2>Your Personal Training Business at a Glance</h2><p>Monitor your clients, personal training revenue and daily operations.</p></div>
+    <button type="button" class="pt-add-member" (click)="navigate.emit('Members')">+ Add New Member</button>
+  </header>
+  <div class="pt-financial-filter">
+    <label>Collection period</label>
     <select [(ngModel)]="period" (ngModelChange)="loadFinancials()" aria-label="Revenue period">
       <option value="month">This Month</option>
       <option value="lastMonth">Previous Month</option>
@@ -9,42 +13,35 @@
     </select>
     <input *ngIf="period === 'custom'" type="date" [(ngModel)]="fromDate" (change)="loadFinancials()" aria-label="From date">
     <input *ngIf="period === 'custom'" type="date" [(ngModel)]="toDate" (change)="loadFinancials()" aria-label="To date">
-  </header>
+  </div>
   <div class="summary-grid">
-    <article *ngFor="let title of ['Total Members','Active Members','Inactive Members']">
+    <article *ngFor="let title of ['Total Members','Active Members','Total Collected','Pending Fees','Expiring Personal Training Clients']">
       <span>{{ title }}</span>
-      <strong *ngIf="!summaryLoading">{{ title === 'Total Members' ? summary?.totalMembers : (title === 'Active Members' ? summary?.activeMembers : summary?.inactiveMembers) }}</strong>
-      <div class="card-skeleton" *ngIf="summaryLoading" aria-label="Loading member summary"></div>
+      <strong *ngIf="!summaryLoading && (title === 'Total Members' || title === 'Active Members' || title === 'Expiring Personal Training Clients')">
+        {{ title === 'Total Members' ? summary?.totalMembers :
+           title === 'Active Members' ? summary?.activeMembers : summary?.expiringPTClients }}
+      </strong>
+      <strong *ngIf="!financialLoading && title === 'Total Collected'">{{ currency(financials?.monthlyRevenue) }}</strong>
+      <strong *ngIf="!financialLoading && title === 'Pending Fees'">{{ currency(financials?.pendingAmount) }}</strong>
+      <div class="card-skeleton" *ngIf="(summaryLoading && title !== 'Total Collected' && title !== 'Pending Fees') || (financialLoading && (title === 'Total Collected' || title === 'Pending Fees'))"></div>
+      <button type="button" class="summary-action" *ngIf="title === 'Expiring Personal Training Clients'" (click)="navigate.emit('Expiring Training Plans')">View All</button>
       <button type="button" class="section-retry" *ngIf="summaryError" (click)="loadSummary()">Retry</button>
       <small class="error" *ngIf="summaryError">{{ summaryError }}</small>
     </article>
-    <article *ngFor="let title of ['Monthly Revenue','Monthly Expenses','Monthly Profit']">
+  </div>
+  <div class="financial-grid">
+    <article *ngFor="let title of ['Today Collection','Weekly Collection','Monthly Collection','Monthly Expenses','Monthly Profit','Pending Amount']">
       <span>{{ title }}</span>
-      <strong *ngIf="!financialLoading">{{ title === 'Monthly Revenue' ? currency(financials?.monthlyRevenue) : (title === 'Monthly Expenses' ? currency(financials?.monthlyExpenses) : currency(financials?.monthlyProfit)) }}</strong>
-      <div class="card-skeleton" *ngIf="financialLoading" aria-label="Loading financial summary"></div>
-      <button type="button" class="section-retry" *ngIf="financialError" (click)="loadFinancials()">Retry</button>
-      <small class="error" *ngIf="financialError">{{ financialError }}</small>
-    </article>
-    <article>
-      <span>Pending Amount</span>
-      <strong *ngIf="!financialLoading">{{ currency(financials?.pendingAmount) }}</strong>
+      <strong *ngIf="!financialLoading">
+        {{ title === 'Today Collection' ? currency(financials?.todayCollection) :
+           title === 'Weekly Collection' ? currency(financials?.weeklyCollection) :
+           title === 'Monthly Collection' ? currency(financials?.monthlyCollection) :
+           title === 'Monthly Expenses' ? currency(financials?.monthlyExpenses) :
+           title === 'Monthly Profit' ? currency(financials?.monthlyProfit) :
+           currency(financials?.pendingAmount) }}
+      </strong>
       <div class="card-skeleton" *ngIf="financialLoading"></div>
       <button type="button" class="section-retry" *ngIf="financialError" (click)="loadFinancials()">Retry</button>
-    </article>
-    <article>
-      <span>Today's Collection</span>
-      <strong *ngIf="!financialLoading">{{ currency(financials?.todayCollection) }}</strong>
-      <div class="card-skeleton" *ngIf="financialLoading"></div>
-    </article>
-    <article>
-      <span>Weekly Collection</span>
-      <strong *ngIf="!financialLoading">{{ currency(financials?.weeklyCollection) }}</strong>
-      <div class="card-skeleton" *ngIf="financialLoading"></div>
-    </article>
-    <article>
-      <span>Monthly Collection</span>
-      <strong *ngIf="!financialLoading">{{ currency(financials?.monthlyCollection) }}</strong>
-      <div class="card-skeleton" *ngIf="financialLoading"></div>
     </article>
   </div>
     <div class="pt-columns">
@@ -61,8 +58,18 @@
         </div>
         <p class="empty" *ngIf="!sessionsLoading && !sessionsError && !upcomingSessions.length">No upcoming sessions.</p>
       </section>
+      <section class="panel attendance-today-card">
+        <div class="panel-heading"><div><span class="live-indicator">LIVE DATA</span><h3>Today's Attendance</h3></div></div>
+        <p>Personal Training client check-in overview.</p>
+        <div class="attendance-today-total">
+          <strong>{{ summary?.todayAttendance || 0 }}</strong>
+          <span>Members checked in today</span>
+        </div>
+        <div class="attendance-today-count"><span>Checked In Today</span><b>{{ summary?.todayAttendance || 0 }}</b></div>
+        <button type="button" class="attendance-view" (click)="navigate.emit('Attendance')">View Attendance →</button>
+      </section>
       <section class="panel">
-        <div class="panel-heading"><div><span>NEXT 5 DAYS</span><h3>Expiring Training Plans</h3></div><button type="button" (click)="navigate.emit('Expiring Training Plans')">View All</button></div>
+        <div class="panel-heading"><div><span>NEXT 5 DAYS</span><h3>Personal Training Plans Expiring Soon</h3></div><button type="button" (click)="navigate.emit('Expiring Training Plans')">View All →</button></div>
         <div class="section-skeleton" *ngIf="plansLoading">Loading expiring training plans…</div>
         <button type="button" class="section-retry" *ngIf="plansError" (click)="loadExpiringPlans()">Retry</button>
         <p class="error" *ngIf="plansError">{{ plansError }}</p>
@@ -86,8 +93,12 @@
         <span>{{ member.phone }}</span>
         <span>{{ member.dateOfBirth | date:'dd MMM yyyy' }}</span>
         <b>{{ member.age === null ? 'Age unavailable' : (member.age + ' years') }}</b>
-        <a *ngIf="birthdayWhatsApp(member)" class="birthday-whatsapp" [href]="birthdayWhatsApp(member)" target="_blank" rel="noopener" title="Send birthday wish on WhatsApp" aria-label="Send birthday wish on WhatsApp">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.52 3.48A11.85 11.85 0 0 0 12.08 0C5.55 0 .23 5.32.23 11.85c0 2.09.55 4.13 1.59 5.93L0 24l6.39-1.68a11.8 11.8 0 0 0 5.68 1.45h.01c6.53 0 11.85-5.32 11.85-11.85a11.8 11.8 0 0 0-3.41-8.44ZM12.08 21.75a9.9 9.9 0 0 1-5.04-1.38l-.36-.21-3.79 1 1.01-3.69-.23-.38a9.85 9.85 0 1 1 8.41 4.66Z"/></svg>
+        <a *ngIf="birthdayWhatsApp(member)" class="birthday-whatsapp" [href]="birthdayWhatsApp(member)" target="_blank" rel="noopener" title="Send birthday wishes on WhatsApp" aria-label="Send birthday wishes on WhatsApp">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M20.52 3.48A11.85 11.85 0 0 0 12.08 0C5.55 0 .23 5.32.23 11.85c0 2.09.55 4.13 1.59 5.93L0 24l6.39-1.68a11.8 11.8 0 0 0 5.68 1.45h.01c6.53 0 11.85-5.32 11.85-11.85a11.8 11.8 0 0 0-3.41-8.44ZM12.08 21.75a9.9 9.9 0 0 1-5.04-1.38l-.36-.21-3.79 1 1.01-3.69-.23-.38a9.85 9.85 0 1 1 8.41 4.66Z"/>
+            <path d="M17.03 14.35c-.27-.14-1.6-.79-1.85-.88-.25-.09-.43-.14-.61.14-.18.27-.7.88-.86 1.06-.16.18-.32.2-.59.07a7.47 7.47 0 0 1-2.19-1.35 8.2 8.2 0 0 1-1.52-1.89c-.16-.27-.02-.42.12-.56.12-.12.27-.32.41-.48.14-.16.18-.27.27-.45.09-.18.05-.34-.02-.48-.07-.14-.61-1.47-.84-2.02-.22-.53-.45-.46-.61-.47h-.52c-.18 0-.48.07-.73.34-.25.27-.95.93-.95 2.26s.98 2.62 1.11 2.8c.14.18 1.92 2.93 4.65 4.1.65.28 1.15.45 1.54.57.65.21 1.24.18 1.71.11.52-.08 1.6-.66 1.83-1.3.23-.64.23-1.18.16-1.3-.07-.11-.25-.18-.52-.32Z"/>
+          </svg>
+          <span>Send birthday wishes</span>
         </a>
       </div>
       <p class="empty" *ngIf="!birthdaysLoading && !birthdaysError && !birthdays.length">No birthdays today.</p>
@@ -130,6 +141,26 @@
         <article><span>Total Attendance</span><strong>{{ attendanceReport.summary.totalAttendanceRecords }}</strong></article>
         <article><span>Attendance %</span><strong>{{ attendanceReport.summary.attendancePercentage }}%</strong></article>
       </div>
+      <div class="attendance-calendar" *ngIf="attendanceReport?.daily?.length">
+        <div class="attendance-weekday" *ngFor="let weekday of attendanceWeekdays">{{ weekday }}</div>
+        <button type="button"
+          class="attendance-day"
+          [class.present]="record?.status === 'Present'"
+          [class.absent]="record?.status === 'Absent'"
+          [class.half-day]="record?.status === 'Half Day'"
+          [class.no-record]="record && record.status !== 'Present' && record.status !== 'Absent' && record.status !== 'Half Day'"
+          *ngFor="let record of attendanceCalendar"
+          [disabled]="!record"
+          (click)="selectAttendanceDate(record)">
+          <span *ngIf="record">{{ record.date | date:'d':'UTC' }}</span>
+          <small *ngIf="record">{{ record.status }}</small>
+        </button>
+      </div>
+      <div class="attendance-selected-date" *ngIf="attendanceSelectedDate">
+        <strong>{{ attendanceSelectedDate.date | date:'mediumDate':'UTC' }}</strong>
+        <span>Check-in: {{ attendanceSelectedDate.checkIn ? (attendanceSelectedDate.checkIn | date:'shortTime') : '—' }}</span>
+        <span>Check-out: {{ attendanceSelectedDate.checkOut ? (attendanceSelectedDate.checkOut | date:'shortTime') : '—' }}</span>
+      </div>
       <p class="empty" *ngIf="attendanceReport && !attendanceReport.daily?.length">No attendance records found for this period.</p>
       <div class="attendance-table-wrap" *ngIf="attendanceReport?.daily?.length">
         <table class="attendance-table">
@@ -145,7 +176,9 @@
       </div>
       <div class="attendance-actions" *ngIf="attendanceReport">
         <button type="button" (click)="loadAttendance()">View Report</button>
-        <button type="button" (click)="downloadAttendancePdf()">Download PDF</button>
+        <button type="button" (click)="downloadAttendancePdf()" [disabled]="attendancePdfLoading">
+          {{ attendancePdfLoading ? 'Preparing PDF…' : 'Download PDF' }}
+        </button>
         <button type="button" (click)="printAttendanceReport()">Print</button>
         <button type="button" class="whatsapp-action" (click)="sendAttendanceReportWhatsApp()">Send Report to Member</button>
       </div>

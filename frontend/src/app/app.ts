@@ -4,7 +4,6 @@ import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { Router, RouterOutlet, NavigationEnd } from '@angular/router';
 import { filter, finalize, Subscription } from 'rxjs';
-import { jsPDF } from 'jspdf';
 
 import { AuthService } from './services/auth';
 import { DashboardService } from './services/dashboard';
@@ -23,12 +22,6 @@ import { Enquiries } from './pages/enquiries/enquiries';
 import { GlobalMessage } from './pages/global-message/global-message';
 import { DatabaseStorage } from './pages/database-storage/database-storage';
 import { SessionActivityService } from './services/session-activity';
-import { PersonalTrainerDashboard } from './pages/personal-trainer-dashboard/personal-trainer-dashboard';
-import { PersonalTrainerSessions } from './pages/personal-trainer-sessions/personal-trainer-sessions';
-import { PersonalTrainerNotes } from './pages/personal-trainer-notes/personal-trainer-notes';
-import { PersonalTrainerFeedback } from './pages/personal-trainer-feedback/personal-trainer-feedback';
-import { PersonalTrainerExpiringPlans } from './pages/personal-trainer-expiring-plans/personal-trainer-expiring-plans';
-
 import { environment } from '../environments/environment';
 
 export const isAttendanceKioskUrl = (url: string): boolean =>
@@ -52,12 +45,7 @@ export const isAttendanceKioskUrl = (url: string): boolean =>
     ExpenseTracker,
     Enquiries,
     GlobalMessage,
-    DatabaseStorage,
-    PersonalTrainerDashboard,
-    PersonalTrainerSessions,
-    PersonalTrainerNotes,
-    PersonalTrainerFeedback,
-    PersonalTrainerExpiringPlans
+    DatabaseStorage
   ],
   templateUrl: './app.html',
   styleUrl: './app.scss'
@@ -126,6 +114,7 @@ export class App implements OnInit, OnDestroy {
 
   private sessionVerificationStarted = false;
   private routerSubscription?: Subscription;
+  private routeComponentSubscription?: Subscription;
   private dashboardRefreshSubscription?: Subscription;
   private birthdaysRequest?: Subscription;
   private sessionWarningSubscription?: Subscription;
@@ -292,6 +281,7 @@ export class App implements OnInit, OnDestroy {
 
   ngOnDestroy(): void {
     this.routerSubscription?.unsubscribe();
+    this.routeComponentSubscription?.unsubscribe();
     this.dashboardRefreshSubscription?.unsubscribe();
     this.birthdaysRequest?.unsubscribe();
     this.sessionWarningSubscription?.unsubscribe();
@@ -299,6 +289,11 @@ export class App implements OnInit, OnDestroy {
     this.sessionExpiredSubscription?.unsubscribe();
     this.sessionActivity.stop();
     window.removeEventListener('storage', this.sessionReferenceHandler);
+  }
+
+  onRouteActivate(component: any): void {
+    this.routeComponentSubscription?.unsubscribe();
+    this.routeComponentSubscription = component?.loggedOut?.subscribe(() => this.logout());
   }
 
   // SESSION VERIFICATION
@@ -369,7 +364,14 @@ export class App implements OnInit, OnDestroy {
             this.businessLogoUrl = response.business.logoUrl || '';
             this.configureNavigation(response.business.businessType || 'Gym');
             this.selectedMenu = currentUrl.startsWith('/members') ? 'Members' : 'Dashboard';
-            if (this.businessType !== 'Personal Trainer') this.loadDashboardData();
+            if (this.businessType === 'Personal Trainer') {
+              if (!currentUrl.startsWith('/trainer/')) {
+                const trainerPath = currentUrl.startsWith('/members') ? 'members' : 'dashboard';
+                void this.router.navigate(['/trainer', trainerPath], { replaceUrl: true });
+              }
+            } else {
+              this.loadDashboardData();
+            }
           } else {
             this.handleInvalidSession('revoked');
           }
@@ -868,6 +870,7 @@ Stay Fit. Stay Strong. ❤️
 
   private async generatePremiumAttendancePdf(): Promise<void> {
     if (!this.attendanceReport || !this.attendanceSelectedPerson) return;
+    const { jsPDF } = await import('jspdf');
     const report = this.attendanceReport;
     const summary = report.summary;
     const person = report.person;
@@ -1151,8 +1154,14 @@ Stay Fit. Stay Strong. ❤️
     if (!this.attendanceSelectedPerson || this.attendanceExportLoading) return;
     this.attendanceExportLoading = true;
     if (format === 'pdf') {
-      this.generatePremiumAttendancePdf();
-      this.attendanceExportLoading = false;
+      this.generatePremiumAttendancePdf()
+        .catch(() => {
+          this.attendanceReportError = 'Unable to generate the attendance PDF. Please retry.';
+        })
+        .finally(() => {
+          this.attendanceExportLoading = false;
+          this.changeDetector.markForCheck();
+        });
       return;
     }
     this.attendanceService.getMonthlyReportDownload(

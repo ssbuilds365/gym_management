@@ -1,4 +1,4 @@
-<router-outlet></router-outlet>
+<router-outlet (activate)="onRouteActivate($event)"></router-outlet>
 
 <div class="session-loading" *ngIf="sessionChecking && !isAuthRoute">
   <div class="verification-glow"></div>
@@ -46,7 +46,7 @@
   </section>
 </div>
 
-<div class="app-layout" *ngIf="!isAuthRoute && isAuthenticated">
+<div class="app-layout" *ngIf="!isAuthRoute && isAuthenticated && businessType !== 'Personal Trainer'">
 
   <!-- Mobile Overlay -->
   <div class="mobile-overlay" *ngIf="mobileMenuOpen" (click)="toggleMobileMenu()"></div>
@@ -141,12 +141,6 @@
 
     <!-- Dashboard -->
     <section *ngIf="selectedMenu === 'Dashboard'" class="dashboard-content">
-      <app-personal-trainer-dashboard
-        *ngIf="businessType === 'Personal Trainer'"
-        [trainerName]="ownerName"
-        (navigate)="selectMenu($event)">
-      </app-personal-trainer-dashboard>
-
       <ng-container *ngIf="businessType !== 'Personal Trainer'">
 
       <div class="welcome-section">
@@ -704,22 +698,6 @@
       } @error {
         <p class="module-load-error">Unable to load Global Message.</p>
       }
-    </div>
-
-    <div [hidden]="selectedMenu !== 'Upcoming Sessions'">
-      <app-personal-trainer-sessions></app-personal-trainer-sessions>
-    </div>
-
-    <div [hidden]="selectedMenu !== 'Expiring Training Plans'">
-      <app-personal-trainer-expiring-plans></app-personal-trainer-expiring-plans>
-    </div>
-
-    <div [hidden]="selectedMenu !== 'Notes'">
-      <app-personal-trainer-notes></app-personal-trainer-notes>
-    </div>
-
-    <div [hidden]="selectedMenu !== 'Feedback Receive'">
-      <app-personal-trainer-feedback></app-personal-trainer-feedback>
     </div>
 
     <div [hidden]="selectedMenu !== 'Reports & Analytics'">

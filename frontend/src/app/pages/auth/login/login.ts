@@ -75,7 +75,9 @@ export class Login {
       next: (response) => {
         if (response.success && response.session?.id) {
           this.successMessage = 'Login successful!';
-          this.router.navigate(['/dashboard']);
+          this.router.navigate([
+            response.business?.businessType === 'Personal Trainer' ? '/trainer/dashboard' : '/dashboard'
+          ]);
         } else {
           this.errorMessage = response.message || 'Login failed.';
         }
