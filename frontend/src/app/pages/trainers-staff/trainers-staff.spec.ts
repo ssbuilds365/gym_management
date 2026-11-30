@@ -18,6 +18,7 @@ describe('TrainersStaff', () => {
     createTrainerPTPackage: ReturnType<typeof vi.fn>;
     searchAssignableMembers: ReturnType<typeof vi.fn>;
     assignMemberToTrainer: ReturnType<typeof vi.fn>;
+    getExpiringPTClients: ReturnType<typeof vi.fn>;
   };
 
   beforeEach(async () => {
@@ -67,7 +68,8 @@ describe('TrainersStaff', () => {
         members: [],
         pagination: { hasMore: false }
       })),
-      assignMemberToTrainer: vi.fn().mockReturnValue(of({ success: true }))
+      assignMemberToTrainer: vi.fn().mockReturnValue(of({ success: true })),
+      getExpiringPTClients: vi.fn().mockReturnValue(of({ members: [] }))
     };
 
     await TestBed.configureTestingModule({

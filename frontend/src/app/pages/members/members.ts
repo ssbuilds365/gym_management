@@ -1823,11 +1823,14 @@ totalDueAmount = 0;
     this.selectedRenewalMember = member;
     this.renewalError = '';
     this.renewalSuccess = '';
+    const today = new Date();
+    const end = new Date(today);
+    end.setMonth(end.getMonth() + 1);
     this.renewalForm = {
       packageName: member?.membership?.planName || '',
       packageType: 'Monthly',
-      startDate: new Date().toISOString().slice(0, 10),
-      endDate: '',
+      startDate: today.toISOString().slice(0, 10),
+      endDate: end.toISOString().slice(0, 10),
       agreedFee: member?.membership?.planPrice ?? null,
       paymentOption: 'Pay Later',
       amountReceived: null,
@@ -1837,6 +1840,22 @@ totalDueAmount = 0;
       requestId: `renew-${member._id}-${Date.now()}`
     };
     this.showRenewal = true;
+    if (this.businessType === 'Personal Trainer') {
+      this.personalTrainerService.getMemberPlanHistory(member._id).subscribe({
+        next: response => {
+          const plans = Array.isArray(response?.plans) ? response.plans : [];
+          if (plans.length === 0) return;
+          const latest = plans[0];
+          if (this.renewalForm.agreedFee === null || this.renewalForm.agreedFee === undefined) {
+            this.renewalForm.agreedFee = latest.agreedFee ?? null;
+          }
+          if (!this.renewalForm.packageName) {
+            this.renewalForm.packageName = latest.packageName || '';
+          }
+          if (latest.packageType) this.renewalForm.packageType = latest.packageType;
+        }
+      });
+    }
   }
 
   closeRenewal(): void {

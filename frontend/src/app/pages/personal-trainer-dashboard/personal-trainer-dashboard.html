@@ -9,23 +9,47 @@
       <option value="month">This Month</option>
       <option value="lastMonth">Previous Month</option>
       <option value="last3Months">Last 3 Months</option>
-      <option value="custom">Custom</option>
+      <option value="custom">Custom Date Range</option>
     </select>
     <input *ngIf="period === 'custom'" type="date" [(ngModel)]="fromDate" (change)="loadFinancials()" aria-label="From date">
     <input *ngIf="period === 'custom'" type="date" [(ngModel)]="toDate" (change)="loadFinancials()" aria-label="To date">
   </div>
   <div class="summary-grid">
-    <article *ngFor="let title of ['Total Members','Active Members','Total Collected','Pending Fees']">
-      <span>{{ title }}</span>
-      <strong *ngIf="!summaryLoading && (title === 'Total Members' || title === 'Active Members')">
-        {{ title === 'Total Members' ? summary?.totalMembers :
-           summary?.activeMembers }}
-      </strong>
-      <strong *ngIf="!financialLoading && title === 'Total Collected'">{{ currency(financials?.monthlyRevenue) }}</strong>
-      <strong *ngIf="!financialLoading && title === 'Pending Fees'">{{ currency(financials?.pendingAmount) }}</strong>
-      <div class="card-skeleton" *ngIf="(summaryLoading && title !== 'Total Collected' && title !== 'Pending Fees') || (financialLoading && (title === 'Total Collected' || title === 'Pending Fees'))"></div>
-      <button type="button" class="section-retry" *ngIf="summaryError" (click)="loadSummary()">Retry</button>
-      <small class="error" *ngIf="summaryError">{{ summaryError }}</small>
+    <article>
+      <span>Total Members</span>
+      <strong *ngIf="!summaryLoading && !summaryError && summary">{{ summary.totalMembers }}</strong>
+      <div class="card-skeleton" *ngIf="summaryLoading" role="status" aria-label="Loading total members"></div>
+      <div class="overview-error" *ngIf="summaryError">
+        <small class="error">{{ summaryError }}</small>
+        <button type="button" class="section-retry" (click)="loadSummary()">Retry</button>
+      </div>
+    </article>
+    <article>
+      <span>Active Members</span>
+      <strong *ngIf="!summaryLoading && !summaryError && summary">{{ summary.activeMembers }}</strong>
+      <div class="card-skeleton" *ngIf="summaryLoading" role="status" aria-label="Loading active members"></div>
+      <div class="overview-error" *ngIf="summaryError">
+        <small class="error">{{ summaryError }}</small>
+        <button type="button" class="section-retry" (click)="loadSummary()">Retry</button>
+      </div>
+    </article>
+    <article>
+      <span>Total Collected</span>
+      <strong *ngIf="!financialLoading && !financialError && financials">{{ currency(financials.monthlyRevenue) }}</strong>
+      <div class="card-skeleton" *ngIf="financialLoading" role="status" aria-label="Loading total collected"></div>
+      <div class="overview-error" *ngIf="financialError">
+        <small class="error">{{ financialError }}</small>
+        <button type="button" class="section-retry" (click)="loadFinancials()">Retry</button>
+      </div>
+    </article>
+    <article>
+      <span>Pending Fees</span>
+      <strong *ngIf="!pendingLoading && !pendingError && pendingSummary">{{ currency(pendingSummary.totalOutstanding) }}</strong>
+      <div class="card-skeleton" *ngIf="pendingLoading" role="status" aria-label="Loading pending fees"></div>
+      <div class="overview-error" *ngIf="pendingError">
+        <small class="error">{{ pendingError }}</small>
+        <button type="button" class="section-retry" (click)="loadPendingPayments()">Retry</button>
+      </div>
     </article>
   </div>
   <div class="pt-action-grid">
@@ -73,16 +97,22 @@
   <div class="financial-grid">
     <article *ngFor="let title of ['Today Collection','Weekly Collection','Monthly Collection','Monthly Expenses','Monthly Profit','Pending Amount']">
       <span>{{ title }}</span>
-      <strong *ngIf="!financialLoading">
+      <strong *ngIf="title === 'Pending Amount' && !pendingLoading && !pendingError && pendingSummary">
+        {{ currency(pendingSummary.totalOutstanding) }}
+      </strong>
+      <strong *ngIf="title !== 'Pending Amount' && !financialLoading && !financialError && financials">
         {{ title === 'Today Collection' ? currency(financials?.todayCollection) :
            title === 'Weekly Collection' ? currency(financials?.weeklyCollection) :
            title === 'Monthly Collection' ? currency(financials?.monthlyCollection) :
            title === 'Monthly Expenses' ? currency(financials?.monthlyExpenses) :
-           title === 'Monthly Profit' ? currency(financials?.monthlyProfit) :
-           currency(financials?.pendingAmount) }}
+           currency(financials?.monthlyProfit) }}
       </strong>
-      <div class="card-skeleton" *ngIf="financialLoading"></div>
-      <button type="button" class="section-retry" *ngIf="financialError" (click)="loadFinancials()">Retry</button>
+      <div class="card-skeleton" *ngIf="title === 'Pending Amount' && pendingLoading"></div>
+      <div class="card-skeleton" *ngIf="title !== 'Pending Amount' && financialLoading"></div>
+      <button type="button" class="section-retry" *ngIf="title === 'Pending Amount' && pendingError" (click)="loadPendingPayments()">Retry</button>
+      <button type="button" class="section-retry" *ngIf="title !== 'Pending Amount' && financialError" (click)="loadFinancials()">Retry</button>
+      <small class="error" *ngIf="title === 'Pending Amount' && pendingError">{{ pendingError }}</small>
+      <small class="error" *ngIf="title !== 'Pending Amount' && financialError">{{ financialError }}</small>
     </article>
   </div>
     <div class="pt-columns">
@@ -103,10 +133,13 @@
         <div class="panel-heading"><div><span class="live-indicator">LIVE DATA</span><h3>Today's Attendance</h3></div></div>
         <p>Personal Training client check-in overview.</p>
         <div class="attendance-today-total">
-          <strong>{{ summary?.todayAttendance || 0 }}</strong>
+          <strong *ngIf="!attendanceSummaryLoading && !attendanceSummaryError && attendanceSummary !== null">{{ attendanceSummary }}</strong>
+          <div class="card-skeleton" *ngIf="attendanceSummaryLoading" role="status" aria-label="Loading attendance summary"></div>
+          <span *ngIf="attendanceSummaryError" class="error">{{ attendanceSummaryError }}</span>
           <span>Members checked in today</span>
         </div>
-        <div class="attendance-today-count"><span>Checked In Today</span><b>{{ summary?.todayAttendance || 0 }}</b></div>
+        <div class="attendance-today-count" *ngIf="!attendanceSummaryLoading && !attendanceSummaryError && attendanceSummary !== null"><span>Checked In Today</span><b>{{ attendanceSummary }}</b></div>
+        <button type="button" class="attendance-view" *ngIf="attendanceSummaryError" (click)="loadAttendanceSummary()">Retry attendance summary</button>
         <button type="button" class="attendance-view" (click)="navigate.emit('Attendance')">View Attendance →</button>
       </section>
     </div>

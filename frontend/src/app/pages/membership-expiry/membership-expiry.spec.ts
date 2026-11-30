@@ -121,12 +121,13 @@ describe('MembershipExpiry', () => {
     component.selectedPlanId = 'plan-1';
     component.renewMembership();
 
-    expect(membershipPlans.assignMembership).toHaveBeenCalledWith({
+    expect(membershipPlans.assignMembership).toHaveBeenCalledWith(expect.objectContaining({
       memberId: 'member-1',
       planId: 'plan-1',
       startDate: '2026-03-03',
-      paidAmount: 0
-    });
+      paidAmount: 0,
+      agreedPrice: null
+    }));
     expect(dashboard.requestRefresh).toHaveBeenCalledOnce();
     expect(component.successMessage).toContain('Membership assigned successfully');
 

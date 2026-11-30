@@ -24,6 +24,7 @@ export interface ExpiringMember {
   endDateLocal: string;
   remainingDays: number;
   status: 'expiringSoon' | 'today' | 'expired';
+  planPrice?: number;
 }
 
 interface MembershipPlan {
@@ -70,6 +71,9 @@ export class MembershipExpiry implements OnInit, OnDestroy {
   renewalPlans: MembershipPlan[] = [];
   selectedPlanId = '';
   renewalStartDate = '';
+  renewalAgreedPrice: number | null = null;
+  renewalPaidAmount: number | null = null;
+  renewalRequestId = '';
   plansLoading = false;
   renewalLoading = false;
   renewalError = '';
@@ -242,6 +246,9 @@ export class MembershipExpiry implements OnInit, OnDestroy {
     this.renewalStartDate = member.remainingDays >= 0
       ? this.shiftDate(member.endDateLocal, 1)
       : this.todayDate;
+    this.renewalAgreedPrice = typeof member.planPrice === 'number' ? member.planPrice : null;
+    this.renewalPaidAmount = 0;
+    this.renewalRequestId = `renew-${member.memberId}-${Date.now()}`;
     this.renewalError = '';
     this.showRenewal = true;
     this.plansLoading = true;
@@ -291,7 +298,9 @@ export class MembershipExpiry implements OnInit, OnDestroy {
       memberId: this.selectedMember.memberId,
       planId: this.selectedPlanId,
       startDate: this.renewalStartDate,
-      paidAmount: 0
+      agreedPrice: this.renewalAgreedPrice,
+      paidAmount: this.renewalPaidAmount || 0,
+      requestId: this.renewalRequestId
     }).pipe(finalize(() => {
       this.renewalLoading = false;
       this.changeDetector.markForCheck();

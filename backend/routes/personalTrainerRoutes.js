@@ -11,6 +11,7 @@ const {
   updateNote,
   deleteNote,
   getDashboardSummary,
+  getDashboardAttendanceSummary,
   getDashboardFinancials,
   getDashboardSessions,
   getDashboardExpiringPlans,
@@ -29,8 +30,9 @@ const {
   getPTReportOverview,
   searchPTMembersForAttendance,
   getPTMemberAttendanceReport,
-  getPTBirthdays
-  , generatePersonalTrainerMonthlyDues,
+  getPTBirthdays,
+  generatePersonalTrainerMonthlyDues,
+  getPersonalTrainerPendingDueSummary,
   listPersonalTrainerPendingDues,
   collectPersonalTrainerDuePayment
 } = require('../controllers/personalTrainerController');
@@ -40,6 +42,7 @@ router.use(protectOwner);
 
 router.get('/dashboard', getDashboard);
 router.get('/dashboard/summary', getDashboardSummary);
+router.get('/dashboard/attendance-summary', getDashboardAttendanceSummary);
 router.get('/dashboard/financials', getDashboardFinancials);
 router.get('/dashboard/sessions', getDashboardSessions);
 router.get('/dashboard/expiring-plans', getDashboardExpiringPlans);
@@ -57,6 +60,7 @@ router.get('/payments/eligible-members', getPTEligibleMembers);
 router.get('/payments/:paymentId/receipt', getPTPaymentReceipt);
 router.get('/reports', getPTReportOverview);
 router.post('/dues/generate', generatePersonalTrainerMonthlyDues);
+router.get('/dues/pending/summary', getPersonalTrainerPendingDueSummary);
 router.get('/dues/pending', listPersonalTrainerPendingDues);
 router.post('/dues/collect', collectPersonalTrainerDuePayment);
 router.get('/sessions', listSessions);

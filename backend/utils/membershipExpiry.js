@@ -178,6 +178,7 @@ const createMembershipExpiryPipeline = ({
         planId: 1,
         startDate: 1,
         endDate: 1,
+        planPrice: 1,
         createdAt: 1,
         status: 1
       }
@@ -315,6 +316,7 @@ const createMembershipExpiryPipeline = ({
               planId: 1,
               startDate: 1,
               endDate: 1,
+              planPrice: 1,
               endDateLocal: 1,
               status: '$expiryCategory'
             }

@@ -60,6 +60,12 @@ const memberMembershipSchema = new mongoose.Schema(
       enum: ['Pending', 'Partial', 'Paid'],
       default: 'Pending'
     },
+    requestId: {
+      type: String,
+      trim: true,
+      maxlength: 120,
+      default: ''
+    },
 
     gstSnapshot: {
       type: mongoose.Schema.Types.Mixed,
@@ -113,6 +119,10 @@ memberMembershipSchema.index({ tenantId: 1, attributedTrainerId: 1, status: 1, s
 memberMembershipSchema.index(
   { businessId: 1, invoiceNumber: 1 },
   { unique: true, partialFilterExpression: { invoiceNumber: { $type: 'string' } } }
+);
+memberMembershipSchema.index(
+  { businessId: 1, requestId: 1 },
+  { unique: true, partialFilterExpression: { requestId: { $type: 'string', $gt: '' } } }
 );
 
 module.exports = mongoose.model(

@@ -57,6 +57,12 @@ const paymentSchema = new mongoose.Schema(
       trim: true,
       default: ''
     },
+    requestId: {
+      type: String,
+      trim: true,
+      maxlength: 120,
+      default: ''
+    },
 
     paymentDate: {
       type: Date,
@@ -132,5 +138,9 @@ paymentSchema.index({ tenantId: 1, status: 1 });
 paymentSchema.index({ tenantId: 1, paymentDate: -1 });
 paymentSchema.index({ tenantId: 1, attributedTrainerId: 1, status: 1, paymentDate: -1 });
 paymentSchema.index({ tenantId: 1, businessId: 1, status: 1, paymentDate: -1 });
+paymentSchema.index(
+  { businessId: 1, requestId: 1 },
+  { unique: true, partialFilterExpression: { requestId: { $type: 'string', $gt: '' } } }
+);
 
 module.exports = mongoose.model('Payment', paymentSchema);

@@ -41,6 +41,7 @@ const trainerPTPackageSchema = new mongoose.Schema({
   endDate: { type: Date, required: true },
   totalFeeMinor: { type: Number, required: true, min: 0 },
   collectedAmountMinor: { type: Number, required: true, min: 0, default: 0 },
+  requestId: { type: String, trim: true, maxlength: 120, default: '' },
   paymentFrequency: {
     type: String,
     enum: ['One-Time', 'Monthly', 'Quarterly', 'Custom'],
@@ -62,5 +63,9 @@ const trainerPTPackageSchema = new mongoose.Schema({
 trainerPTPackageSchema.index({ tenantId: 1, memberId: 1, startDate: -1 });
 trainerPTPackageSchema.index({ tenantId: 1, trainerId: 1, status: 1, endDate: 1 });
 trainerPTPackageSchema.index({ tenantId: 1, businessId: 1, startDate: -1 });
+trainerPTPackageSchema.index(
+  { businessId: 1, requestId: 1 },
+  { unique: true, partialFilterExpression: { requestId: { $type: 'string', $gt: '' } } }
+);
 
 module.exports = mongoose.model('TrainerPTPackage', trainerPTPackageSchema);

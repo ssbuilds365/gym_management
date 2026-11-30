@@ -2,6 +2,7 @@ import { Injectable } from '@angular/core';
 import { HttpClient, HttpParams } from '@angular/common/http';
 import { Observable, Subject } from 'rxjs';
 import { environment } from '../../environments/environment';
+import { PersonalTrainerService } from './personal-trainer';
 
 @Injectable({
   providedIn: 'root'
@@ -12,7 +13,10 @@ export class DashboardService {
   private readonly refreshSubject = new Subject<void>();
   readonly refreshRequested$ = this.refreshSubject.asObservable();
 
-  constructor(private http: HttpClient) {}
+  constructor(
+    private http: HttpClient,
+    private readonly personalTrainerService: PersonalTrainerService
+  ) {}
 
   getDashboardStats(): Observable<any> {
     return this.http.get(
@@ -50,6 +54,7 @@ export class DashboardService {
   }
 
   requestRefresh(): void {
+    this.personalTrainerService.invalidateDashboardCache();
     this.refreshSubject.next();
   }
 }

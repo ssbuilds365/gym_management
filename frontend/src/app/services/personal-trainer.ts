@@ -1,17 +1,26 @@
 import { HttpClient, HttpParams } from '@angular/common/http';
 import { Injectable } from '@angular/core';
 import { environment } from '../../environments/environment';
-import { Observable, shareReplay } from 'rxjs';
+import { finalize, Observable, shareReplay, tap } from 'rxjs';
+import { AuthService } from './auth';
 
 @Injectable({ providedIn: 'root' })
 export class PersonalTrainerService {
   private readonly apiUrl = `${environment.apiUrl}/personal-trainer`;
   private readonly dashboardCache = new Map<string, Observable<any>>();
+  private readonly summaryCache = new Map<string, { request: Observable<any>; expiresAt: number }>();
+  private readonly financialRequests = new Map<string, Observable<any>>();
+  private readonly planHistoryCache = new Map<string, Observable<any>>();
 
-  constructor(private readonly http: HttpClient) {}
+  constructor(
+    private readonly http: HttpClient,
+    private readonly authService: AuthService
+  ) {}
 
   invalidateDashboardCache(): void {
     this.dashboardCache.clear();
+    this.summaryCache.clear();
+    this.financialRequests.clear();
   }
 
   generateMonthlyDues(): Observable<any> {
@@ -26,16 +35,25 @@ export class PersonalTrainerService {
     year?: number | string;
     status?: string;
     overdue?: boolean;
+    sync?: boolean;
+    includeSummary?: boolean;
   } = {}): Observable<any> {
     let params = new HttpParams();
     Object.entries(filters).forEach(([key, value]) => {
-      if (value !== undefined && value !== '' && value !== false) params = params.set(key, String(value));
+      if (value !== undefined && value !== '' && (value !== false || key === 'sync' || key === 'includeSummary')) {
+        params = params.set(key, String(value));
+      }
     });
     return this.http.get(`${this.apiUrl}/dues/pending`, { params });
   }
 
+  getPendingDueSummary(): Observable<any> {
+    return this.http.get(`${this.apiUrl}/dues/pending/summary`);
+  }
+
   collectDuePayment(data: object): Observable<any> {
-    return this.http.post(`${this.apiUrl}/dues/collect`, data);
+    return this.http.post(`${this.apiUrl}/dues/collect`, data)
+      .pipe(tap(() => this.invalidateDashboardCache()));
   }
 
   getDashboard(period = 'month', from = '', to = ''): Observable<any> {
@@ -46,28 +64,42 @@ export class PersonalTrainerService {
   }
 
   getDashboardSummary(period = 'month', from = '', to = ''): Observable<any> {
-    const key = `summary:${period}:${from}:${to}`;
-    const cached = this.dashboardCache.get(key);
-    if (cached) return cached;
+    const key = `${this.authService.getSessionReference()}:summary:${period}:${from}:${to}`;
+    const cached = this.summaryCache.get(key);
+    if (cached && cached.expiresAt > Date.now()) return cached.request;
+    if (cached) this.summaryCache.delete(key);
     let params = new HttpParams().set('period', period);
     if (from) params = params.set('from', from);
     if (to) params = params.set('to', to);
     const request = this.http.get(`${this.apiUrl}/dashboard/summary`, { params })
-      .pipe(shareReplay({ bufferSize: 1, refCount: false }));
-    this.dashboardCache.set(key, request);
+      .pipe(
+        tap({ error: () => this.summaryCache.delete(key) }),
+        shareReplay({ bufferSize: 1, refCount: true })
+      );
+    this.summaryCache.set(key, { request, expiresAt: Date.now() + 15000 });
     return request;
   }
 
-  getDashboardFinancials(period = 'month', from = '', to = ''): Observable<any> {
-    const key = `financials:${period}:${from}:${to}`;
-    const cached = this.dashboardCache.get(key);
+  getDashboardAttendanceSummary(): Observable<any> {
+    return this.http.get(`${this.apiUrl}/dashboard/attendance-summary`);
+  }
+
+  getDashboardFinancials(period = 'month', from = '', to = '', includePending = true): Observable<any> {
+    const key = `${this.authService.getSessionReference()}:financials:${period}:${from}:${to}:${includePending}`;
+    const cached = this.financialRequests.get(key);
     if (cached) return cached;
     let params = new HttpParams().set('period', period);
     if (from) params = params.set('from', from);
     if (to) params = params.set('to', to);
+    if (!includePending) params = params.set('includePending', 'false');
     const request = this.http.get(`${this.apiUrl}/dashboard/financials`, { params })
-      .pipe(shareReplay({ bufferSize: 1, refCount: false }));
-    this.dashboardCache.set(key, request);
+      .pipe(
+        finalize(() => {
+          if (this.financialRequests.get(key) === request) this.financialRequests.delete(key);
+        }),
+        shareReplay({ bufferSize: 1, refCount: true })
+      );
+    this.financialRequests.set(key, request);
     return request;
   }
 
@@ -176,10 +208,18 @@ export class PersonalTrainerService {
   }
 
   getMemberPlanHistory(memberId: string): Observable<any> {
-    return this.http.get(`${this.apiUrl}/members/${encodeURIComponent(memberId)}/history`);
+    const key = memberId;
+    const cached = this.planHistoryCache.get(key);
+    if (cached) return cached;
+    const request = this.http.get(`${this.apiUrl}/members/${encodeURIComponent(memberId)}/history`)
+      .pipe(shareReplay({ bufferSize: 1, refCount: false }));
+    this.planHistoryCache.set(key, request);
+    return request;
   }
 
   renewMemberPlan(memberId: string, data: object): Observable<any> {
+    this.planHistoryCache.delete(memberId);
+    this.invalidateDashboardCache();
     return this.http.post(`${this.apiUrl}/members/${encodeURIComponent(memberId)}/renew`, data);
   }
 

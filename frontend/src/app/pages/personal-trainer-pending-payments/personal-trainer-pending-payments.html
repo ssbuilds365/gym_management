@@ -7,10 +7,12 @@
     <article><span>Overdue Dues</span><strong>{{ summary.overdueCount }}</strong></article>
     <article><span>Members Pending</span><strong>{{ summary.memberCount }}</strong></article>
   </div>
-  <p class="error" *ngIf="error" role="alert">{{ error }}</p>
+  <p class="summary-loading" *ngIf="summaryLoading && !summary" aria-live="polite">Loading payment summary…</p>
+  <p class="error" *ngIf="summaryError" role="alert">{{ summaryError }} <button type="button" (click)="retrySummary()">Retry summary</button></p>
+  <p class="error" *ngIf="error" role="alert">{{ error }} <button type="button" (click)="retry()">Retry</button></p>
   <p class="success" *ngIf="success">{{ success }}</p>
   <div class="pending-controls">
-    <input type="search" [(ngModel)]="search" (ngModelChange)="onFilterChange()" placeholder="Name, phone or member ID">
+    <input type="search" [(ngModel)]="search" (ngModelChange)="onSearchChange()" placeholder="Name, phone or member ID">
     <input type="number" [(ngModel)]="month" (ngModelChange)="onFilterChange()" min="1" max="12" placeholder="Month">
     <input type="number" [(ngModel)]="year" (ngModelChange)="onFilterChange()" placeholder="Year">
     <select [(ngModel)]="status" (ngModelChange)="onFilterChange()">
@@ -23,19 +25,20 @@
     <table>
       <thead><tr><th>Member</th><th>Member ID</th><th>Phone</th><th>Billing Month</th><th>Due Date</th><th>Agreed Fee</th><th>Paid</th><th>Pending</th><th>Status</th><th>Actions</th></tr></thead>
       <tbody>
-        <tr *ngFor="let due of dues">
+        <tr *ngIf="loading && !dues.length"><td colspan="10" class="table-loading" aria-live="polite">Loading pending payments…</td></tr>
+        <tr *ngFor="let due of dues; trackBy: trackDue">
           <td data-label="Member">{{ due.memberId?.fullName || 'Member' }}</td>
           <td data-label="Member ID">{{ due.memberId?.legacyMemberId || due.memberId?._id }}</td>
           <td data-label="Phone">{{ due.memberId?.phone || '—' }}</td>
           <td data-label="Billing Month">{{ due.billingMonth }}/{{ due.billingYear }}</td>
           <td data-label="Due Date">{{ due.dueDate | date:'mediumDate':'UTC' }}</td>
-          <td data-label="Agreed Fee">{{ currency(due.agreedFeeMinor) }}</td>
-          <td data-label="Paid">{{ currency(due.confirmedPaidMinor) }}</td>
-          <td data-label="Pending">{{ currency(due.remainingMinor) }}</td>
+          <td data-label="Agreed Fee">{{ due.agreedFeeDisplay }}</td>
+          <td data-label="Paid">{{ due.confirmedPaidDisplay }}</td>
+          <td data-label="Pending">{{ due.remainingDisplay }}</td>
           <td data-label="Status"><span class="status-badge" [class.overdue]="due.status === 'OVERDUE'" [class.partial]="due.status === 'PARTIALLY PAID'">{{ due.status }}</span></td>
-          <td data-label="Actions" class="pending-actions"><button type="button" (click)="viewDetails(due)">View Details</button><button type="button" (click)="collect(due)">Collect Payment</button><a *ngIf="whatsapp(due)" [href]="whatsapp(due)" target="_blank" rel="noopener">WhatsApp</a></td>
+          <td data-label="Actions" class="pending-actions"><button type="button" (click)="viewDetails(due)">View Details</button><button type="button" (click)="collect(due)">Collect Payment</button><a *ngIf="due.whatsappUrl" [href]="due.whatsappUrl" target="_blank" rel="noopener">WhatsApp</a></td>
         </tr>
-        <tr *ngIf="!loading && !dues.length"><td colspan="10" class="empty">No outstanding monthly dues.</td></tr>
+        <tr *ngIf="!loading && !error && !dues.length"><td colspan="10" class="empty">No outstanding monthly dues.</td></tr>
       </tbody>
     </table>
   </div>
@@ -48,13 +51,13 @@
     <section (click)="$event.stopPropagation()">
       <header><div><span>{{ viewOnly ? 'DUE DETAILS' : 'CONFIRM PAYMENT' }}</span><h3>{{ viewOnly ? 'Monthly Due Details' : 'Confirm Payment' }}</h3></div><button type="button" (click)="selectedDue = null">×</button></header>
       <p>{{ selectedDue.memberId?.fullName }} · {{ selectedDue.billingMonth }}/{{ selectedDue.billingYear }}</p>
-      <div class="due-detail-grid"><div><span>Agreed Fee</span><strong>{{ currency(selectedDue.agreedFeeMinor) }}</strong></div><div><span>Previously Paid</span><strong>{{ currency(selectedDue.confirmedPaidMinor) }}</strong></div><div><span>Remaining Balance</span><strong>{{ currency(selectedDue.remainingMinor) }}</strong></div></div>
+      <div class="due-detail-grid"><div><span>Agreed Fee</span><strong>{{ selectedDue.agreedFeeDisplay }}</strong></div><div><span>Previously Paid</span><strong>{{ selectedDue.confirmedPaidDisplay }}</strong></div><div><span>Remaining Balance</span><strong>{{ selectedDue.remainingDisplay }}</strong></div></div>
       <ng-container *ngIf="!viewOnly">
         <label>Payment amount<input type="number" min="0.01" step="0.01" [(ngModel)]="paymentAmount"></label>
         <label>Payment method<select [(ngModel)]="paymentMethod"><option>Cash</option><option>UPI</option><option>Card</option><option>Bank Transfer</option><option>Other</option></select></label>
         <label>Payment date<input type="date" [(ngModel)]="paymentDate"></label>
         <label>Transaction reference<input [(ngModel)]="transactionReference"></label>
-        <button type="button" (click)="confirmPayment()" [disabled]="loading">Verify and Confirm</button>
+        <button type="button" (click)="confirmPayment()" [disabled]="savingPayment">Verify and Confirm</button>
       </ng-container>
     </section>
   </div>

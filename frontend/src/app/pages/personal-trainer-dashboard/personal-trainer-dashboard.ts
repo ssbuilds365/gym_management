@@ -34,6 +34,9 @@ export class PersonalTrainerDashboard implements OnInit, OnDestroy {
   pendingLoading = true;
   pendingError = '';
   summary: any = null;
+  attendanceSummary: any = null;
+  attendanceSummaryLoading = true;
+  attendanceSummaryError = '';
   financials: any = null;
   upcomingSessions: any[] = [];
   expiringPlans: any[] = [];
@@ -56,6 +59,7 @@ export class PersonalTrainerDashboard implements OnInit, OnDestroy {
   private attendanceReportRequest?: Subscription;
   private attendanceSearchSubscription?: Subscription;
   private summaryRequest?: Subscription;
+  private attendanceSummaryRequest?: Subscription;
   private financialRequest?: Subscription;
   private sessionsRequest?: Subscription;
   private plansRequest?: Subscription;
@@ -74,6 +78,7 @@ export class PersonalTrainerDashboard implements OnInit, OnDestroy {
       .subscribe(() => {
         this.service.invalidateDashboardCache();
         this.loadSummary();
+        this.loadAttendanceSummary();
         this.loadFinancials();
         this.loadPendingPayments();
         this.loadExpiringPlans();
@@ -86,6 +91,7 @@ export class PersonalTrainerDashboard implements OnInit, OnDestroy {
 
   ngOnDestroy(): void {
     this.summaryRequest?.unsubscribe();
+    this.attendanceSummaryRequest?.unsubscribe();
     this.financialRequest?.unsubscribe();
     this.sessionsRequest?.unsubscribe();
     this.plansRequest?.unsubscribe();
@@ -99,6 +105,7 @@ export class PersonalTrainerDashboard implements OnInit, OnDestroy {
 
   load(): void {
     this.loadSummary();
+    this.loadAttendanceSummary();
     this.loadFinancials();
     this.loadSessions();
     this.loadExpiringPlans();
@@ -110,10 +117,17 @@ export class PersonalTrainerDashboard implements OnInit, OnDestroy {
     this.summaryRequest?.unsubscribe();
     this.summaryLoading = true;
     this.summaryError = '';
+    this.summary = null;
     const request = this.service.getDashboardSummary()
       .pipe(timeout(12000), finalize(() => this.summaryLoading = false))
       .subscribe({
-        next: response => this.summary = response?.success ? response.summary : null,
+        next: response => {
+          if (response?.success && response.summary) {
+            this.summary = response.summary;
+          } else {
+            this.summaryError = response?.message || 'Unable to load member summary.';
+          }
+        },
         error: error => this.summaryError = error?.name === 'TimeoutError'
           ? 'Member summary timed out.'
           : error.error?.message || 'Unable to load member summary.'
@@ -121,19 +135,48 @@ export class PersonalTrainerDashboard implements OnInit, OnDestroy {
     this.summaryRequest = request;
   }
 
+  loadAttendanceSummary(): void {
+    this.attendanceSummaryRequest?.unsubscribe();
+    this.attendanceSummary = null;
+    this.attendanceSummaryLoading = true;
+    this.attendanceSummaryError = '';
+    this.attendanceSummaryRequest = this.service.getDashboardAttendanceSummary()
+      .pipe(timeout(12000), finalize(() => this.attendanceSummaryLoading = false))
+      .subscribe({
+        next: response => {
+          if (response?.success) {
+            this.attendanceSummary = response.todayAttendance;
+          } else {
+            this.attendanceSummaryError = response?.message || 'Unable to load attendance summary.';
+          }
+        },
+        error: error => this.attendanceSummaryError = error?.name === 'TimeoutError'
+          ? 'Attendance summary timed out.'
+          : error.error?.message || 'Unable to load attendance summary.'
+      });
+  }
+
   loadFinancials(): void {
     this.financialRequest?.unsubscribe();
     if (this.period === 'custom' && (!this.fromDate || !this.toDate)) {
+      this.financials = null;
       this.financialLoading = false;
       this.financialError = 'Select both custom date values';
       return;
     }
     this.financialLoading = true;
     this.financialError = '';
-    const request = this.service.getDashboardFinancials(this.period, this.fromDate, this.toDate)
+    this.financials = null;
+    const request = this.service.getDashboardFinancials(this.period, this.fromDate, this.toDate, false)
       .pipe(timeout(12000), finalize(() => this.financialLoading = false))
       .subscribe({
-        next: response => this.financials = response?.success ? response.financials : null,
+        next: response => {
+          if (response?.success && response.financials) {
+            this.financials = response.financials;
+          } else {
+            this.financialError = response?.message || 'Unable to load financial metrics.';
+          }
+        },
         error: error => this.financialError = error?.name === 'TimeoutError'
           ? 'Financial metrics timed out.'
           : error.error?.message || 'Unable to load financial metrics.'
@@ -176,6 +219,7 @@ export class PersonalTrainerDashboard implements OnInit, OnDestroy {
 
   loadPendingPayments(): void {
     this.pendingRequest?.unsubscribe();
+    this.pendingSummary = null;
     this.pendingLoading = true;
     this.pendingError = '';
     this.pendingRequest = this.service.getPendingDues({ limit: 1 })

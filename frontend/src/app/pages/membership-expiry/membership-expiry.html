@@ -134,6 +134,13 @@
       <label>New membership start date
         <input type="date" [(ngModel)]="renewalStartDate" [disabled]="renewalLoading" required>
       </label>
+      <label>New agreed price
+        <input type="number" min="0" step="0.01" [(ngModel)]="renewalAgreedPrice" [disabled]="renewalLoading"
+          placeholder="Leave blank to retain previous price">
+      </label>
+      <label>Amount received now
+        <input type="number" min="0" step="0.01" [(ngModel)]="renewalPaidAmount" [disabled]="renewalLoading">
+      </label>
       <small *ngIf="selectedMember && selectedMember.remainingDays >= 0">
         The suggested start date follows the current membership period.
       </small>

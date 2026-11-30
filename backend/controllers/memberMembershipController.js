@@ -17,7 +17,17 @@ const {
 // Assign membership to a member
 const assignMembership = async (req, res) => {
   try {
-    const { memberId, planId, startDate, paidAmount = 0 } = req.body;
+    const {
+      memberId,
+      planId,
+      startDate,
+      paidAmount = 0,
+      agreedPrice,
+      agreedFee,
+      paymentMethod = 'Cash',
+      transactionReference = '',
+      requestId = ''
+    } = req.body;
 
     if (!memberId || !planId || !startDate) {
       return res.status(400).json({
@@ -53,8 +63,34 @@ const assignMembership = async (req, res) => {
       });
     }
 
+    const previousMembership = await MemberMembership.findOne({
+      tenantId: req.tenantId,
+      businessId: req.owner.businessId,
+      memberId: member._id
+    }).sort({ startDate: -1, createdAt: -1 }).lean();
+    const resolvedRequestId = String(requestId).trim().slice(0, 120);
+    if (resolvedRequestId) {
+      const duplicateMembership = await MemberMembership.findOne({
+        businessId: req.owner.businessId,
+        requestId: resolvedRequestId
+      }).lean();
+      if (duplicateMembership) {
+        return res.status(409).json({
+          success: false,
+          code: 'DUPLICATE_RENEWAL',
+          message: 'This renewal has already been recorded'
+        });
+      }
+    }
+
     const amountPaidCents = toMinorUnits(paidAmount);
-    const planPriceCents = toMinorUnits(plan.price);
+    const explicitPrice = agreedPrice !== undefined
+      ? agreedPrice
+      : (agreedFee !== undefined ? agreedFee : null);
+    const resolvedPrice = explicitPrice !== null && explicitPrice !== undefined && explicitPrice !== ''
+      ? explicitPrice
+      : (previousMembership ? previousMembership.planPrice : plan.price);
+    const planPriceCents = toMinorUnits(resolvedPrice);
 
     if (
       amountPaidCents === null ||
@@ -67,7 +103,7 @@ const assignMembership = async (req, res) => {
         message: 'Invalid paid amount'
       });
     }
-    if (amountPaidCents > 0) {
+    if (amountPaidCents > 0 && !previousMembership) {
       return res.status(400).json({
         success: false,
         message: 'Record initial membership payments through Payments & Fees so the transaction and receipt are recorded.'
@@ -176,13 +212,46 @@ const assignMembership = async (req, res) => {
       paymentStatus: 'Pending',
       gstSnapshot,
       status: 'Active',
+      requestId: resolvedRequestId,
       createdBy: req.owner._id
     });
+
+    if (amountPaidCents > 0) {
+      await Payment.create({
+        tenantId: req.tenantId,
+        businessId: req.owner.businessId,
+        memberId: member._id,
+        membershipId: membership._id,
+        attributedTrainerId: membership.attributedTrainerId,
+        amount: fromMinorUnits(amountPaidCents),
+        paymentMethod: ['Cash', 'UPI', 'Card', 'Bank Transfer', 'Razorpay'].includes(paymentMethod)
+          ? paymentMethod
+          : 'Cash',
+        paymentType: 'Membership Fee',
+        transactionId: String(transactionReference).trim().slice(0, 120),
+        requestId: resolvedRequestId,
+        paymentDate: new Date(),
+        status: 'Success',
+        notes: 'Membership renewal collection',
+        createdBy: req.owner._id
+      });
+    }
 
     return res.status(201).json({
       success: true,
       message: 'Membership assigned successfully',
-      membership
+      membership,
+      renewal: {
+        previousAgreedPrice: previousMembership ? previousMembership.planPrice : null,
+        newAgreedPrice: fromMinorUnits(planPriceCents),
+        paidAmount: fromMinorUnits(amountPaidCents),
+        remainingBalance: fromMinorUnits(Math.max(0, planPriceCents - amountPaidCents)),
+        paymentStatus: amountPaidCents >= planPriceCents
+          ? 'FULLY PAID'
+          : amountPaidCents > 0
+            ? 'PARTIALLY PAID'
+            : 'UNPAID'
+      }
     });
 
   } catch (error) {

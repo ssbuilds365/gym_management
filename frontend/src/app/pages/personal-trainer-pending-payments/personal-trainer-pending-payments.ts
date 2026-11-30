@@ -1,21 +1,26 @@
 import { CommonModule } from '@angular/common';
-import { Component, OnInit } from '@angular/core';
+import { ChangeDetectionStrategy, ChangeDetectorRef, Component, OnDestroy, OnInit } from '@angular/core';
 import { FormsModule } from '@angular/forms';
+import { finalize, Subscription } from 'rxjs';
 import { PersonalTrainerService } from '../../services/personal-trainer';
-import { createWhatsAppUrl } from '../../utils/global-message';
+import { createWhatsAppUrl, normalizeIndianMobile } from '../../utils/global-message';
 
 @Component({
   selector: 'app-personal-trainer-pending-payments',
   standalone: true,
   imports: [CommonModule, FormsModule],
   templateUrl: './personal-trainer-pending-payments.html',
-  styleUrl: './personal-trainer-pending-payments.scss'
+  styleUrl: './personal-trainer-pending-payments.scss',
+  changeDetection: ChangeDetectionStrategy.OnPush
 })
-export class PersonalTrainerPendingPayments implements OnInit {
+export class PersonalTrainerPendingPayments implements OnInit, OnDestroy {
   dues: any[] = [];
   summary: any = null;
   loading = false;
+  summaryLoading = true;
+  savingPayment = false;
   error = '';
+  summaryError = '';
   success = '';
   search = '';
   month = '';
@@ -33,54 +38,134 @@ export class PersonalTrainerPendingPayments implements OnInit {
   requestId = '';
   viewOnly = false;
 
-  constructor(private readonly service: PersonalTrainerService) {}
+  private listRequest?: Subscription;
+  private summaryRequest?: Subscription;
+  private paymentRequest?: Subscription;
+  private searchDebounce?: ReturnType<typeof setTimeout>;
+  private listRequestSequence = 0;
+  private summaryRequestSequence = 0;
+  private readonly currencyFormatter = new Intl.NumberFormat('en-IN', {
+    style: 'currency',
+    currency: 'INR',
+    maximumFractionDigits: 2
+  });
+
+  constructor(
+    private readonly service: PersonalTrainerService,
+    private readonly changeDetector: ChangeDetectorRef
+  ) {}
 
   ngOnInit(): void {
-    this.generateAndLoad();
+    this.load(true, true);
   }
 
-  generateAndLoad(): void {
+  ngOnDestroy(): void {
+    this.clearSearchDebounce();
+    this.listRequest?.unsubscribe();
+    this.summaryRequest?.unsubscribe();
+    this.paymentRequest?.unsubscribe();
+  }
+
+  load(sync = false, loadSummary = this.summary === null): void {
+    this.clearSearchDebounce();
+    const requestSequence = ++this.listRequestSequence;
+    this.listRequest?.unsubscribe();
     this.loading = true;
     this.error = '';
-    this.service.generateMonthlyDues().subscribe({
-      next: () => this.load(),
-      error: () => this.load()
-    });
-  }
+    this.dues = [];
+    this.changeDetector.markForCheck();
 
-  load(): void {
-    this.loading = true;
-    this.service.getPendingDues({
+    this.listRequest = this.service.getPendingDues({
       page: this.page,
       limit: this.limit,
       search: this.search,
       month: this.month,
       year: this.year,
       status: this.status,
-      overdue: this.overdue
-    }).subscribe({
-      next: response => {
+      overdue: this.overdue,
+      sync,
+      includeSummary: false
+    }).pipe(finalize(() => {
+      if (requestSequence === this.listRequestSequence) {
         this.loading = false;
-        this.dues = response.dues || [];
-        this.summary = response.summary || null;
+        this.listRequest = undefined;
+        this.changeDetector.markForCheck();
+      }
+    })).subscribe({
+      next: response => {
+        if (requestSequence !== this.listRequestSequence) return;
+        this.dues = (response.dues || []).map((due: any) => ({
+          ...due,
+          agreedFeeDisplay: this.currency(due.agreedFeeMinor),
+          confirmedPaidDisplay: this.currency(due.confirmedPaidMinor),
+          remainingDisplay: this.currency(due.remainingMinor),
+          whatsappUrl: this.whatsapp(due)
+        }));
         this.totalPages = response.pagination?.totalPages || 1;
+        this.changeDetector.markForCheck();
+        if (loadSummary && this.summary === null && !this.summaryRequest) {
+          this.loadSummary();
+        }
       },
       error: error => {
-        this.loading = false;
+        if (requestSequence !== this.listRequestSequence) return;
         this.error = error.error?.message || 'Unable to load pending payments';
+        this.changeDetector.markForCheck();
       }
     });
   }
 
+  private loadSummary(): void {
+    const requestSequence = ++this.summaryRequestSequence;
+    this.summaryRequest?.unsubscribe();
+    this.summaryLoading = true;
+    this.summaryError = '';
+    this.changeDetector.markForCheck();
+    this.summaryRequest = this.service.getPendingDueSummary().pipe(finalize(() => {
+      if (requestSequence === this.summaryRequestSequence) {
+        this.summaryLoading = false;
+        this.summaryRequest = undefined;
+        this.changeDetector.markForCheck();
+      }
+    })).subscribe({
+      next: response => {
+        if (requestSequence !== this.summaryRequestSequence) return;
+        this.summary = response.summary || null;
+        this.changeDetector.markForCheck();
+      },
+      error: error => {
+        if (requestSequence !== this.summaryRequestSequence) return;
+        this.summaryError = error.error?.message || 'Unable to load payment summary';
+        this.changeDetector.markForCheck();
+      }
+    });
+  }
+
+  onSearchChange(): void {
+    this.page = 1;
+    ++this.listRequestSequence;
+    this.listRequest?.unsubscribe();
+    this.listRequest = undefined;
+    this.loading = true;
+    this.error = '';
+    this.dues = [];
+    this.clearSearchDebounce();
+    this.searchDebounce = setTimeout(() => {
+      this.searchDebounce = undefined;
+      this.load(false, this.summary === null);
+    }, 300);
+    this.changeDetector.markForCheck();
+  }
+
   onFilterChange(): void {
     this.page = 1;
-    this.load();
+    this.load(false, this.summary === null);
   }
 
   changePage(page: number): void {
     if (page < 1 || page > this.totalPages) return;
     this.page = page;
-    this.load();
+    this.load(false, false);
   }
 
   collect(due: any): void {
@@ -103,15 +188,15 @@ export class PersonalTrainerPendingPayments implements OnInit {
     this.status = '';
     this.overdue = false;
     this.page = 1;
-    this.load();
+    this.load(false, this.summary === null);
   }
 
   confirmPayment(): void {
-    if (!this.selectedDue) return;
+    if (!this.selectedDue || this.savingPayment) return;
     this.error = '';
     this.success = '';
-    this.loading = true;
-    this.service.collectDuePayment({
+    this.savingPayment = true;
+    this.paymentRequest = this.service.collectDuePayment({
       memberId: this.selectedDue.memberId?._id || this.selectedDue.memberId,
       paymentMethod: this.paymentMethod,
       paymentDate: this.paymentDate,
@@ -121,22 +206,30 @@ export class PersonalTrainerPendingPayments implements OnInit {
         dueId: this.selectedDue._id,
         amount: Number(this.paymentAmount)
       }]
-    }).subscribe({
+    }).pipe(finalize(() => {
+      this.savingPayment = false;
+      this.paymentRequest = undefined;
+      this.changeDetector.markForCheck();
+    })).subscribe({
       next: response => {
-        this.loading = false;
         this.success = response.message || 'Payment confirmed';
         this.selectedDue = null;
-        this.load();
+        this.summary = null;
+        this.summaryLoading = true;
+        this.load(false, false);
+        this.loadSummary();
+        this.changeDetector.markForCheck();
       },
       error: error => {
-        this.loading = false;
         this.error = error.error?.message || 'Unable to confirm payment';
+        this.changeDetector.markForCheck();
       }
     });
   }
 
   whatsapp(due: any): string {
-    const phone = String(due.memberId?.phone || '').replace(/\D/g, '');
+    const phone = String(due.memberId?.phone || '');
+    if (!normalizeIndianMobile(phone)) return '';
     const monthName = new Intl.DateTimeFormat('en-IN', { month: 'long', timeZone: 'UTC' })
       .format(new Date(Date.UTC(due.billingYear, due.billingMonth - 1, 1)));
     const message = `Hello ${due.memberId?.fullName || 'Client'},\n\nThis is a friendly reminder that your Personal Training fee for ${monthName} ${due.billingYear} is still pending.\n\nPending Amount: ${this.currency(due.remainingMinor)}.\n\nPlease let me know when you would be able to complete the payment.\n\nThank you.\n\nSS Fitness Manager`;
@@ -144,10 +237,25 @@ export class PersonalTrainerPendingPayments implements OnInit {
   }
 
   currency(minor: number): string {
-    return new Intl.NumberFormat('en-IN', {
-      style: 'currency',
-      currency: 'INR',
-      maximumFractionDigits: 2
-    }).format((Number(minor) || 0) / 100);
+    return this.currencyFormatter.format((Number(minor) || 0) / 100);
+  }
+
+  trackDue(_index: number, due: any): string {
+    return due._id;
+  }
+
+  retry(): void {
+    this.load(false, this.summary === null);
+  }
+
+  retrySummary(): void {
+    this.loadSummary();
+  }
+
+  private clearSearchDebounce(): void {
+    if (this.searchDebounce) {
+      clearTimeout(this.searchDebounce);
+      this.searchDebounce = undefined;
+    }
   }
 }
