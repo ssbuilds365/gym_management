@@ -88,6 +88,12 @@ export class MemberService {
     return this.http.get(`${environment.apiUrl}/biometric/credentials/status/${memberId}`);
   }
 
+  getFaceStatuses(memberIds: string[]): Observable<any> {
+    return this.http.get(`${environment.apiUrl}/biometric/credentials/status`, {
+      params: { memberIds: memberIds.join(',') }
+    });
+  }
+
   getFaceDuplicateReport(): Observable<any> {
     return this.http.get(`${environment.apiUrl}/biometric/duplicates`);
   }

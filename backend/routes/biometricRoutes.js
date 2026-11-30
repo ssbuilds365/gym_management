@@ -4,6 +4,7 @@ const router = express.Router();
 const { protectOwner } = require('../middleware/authMiddleware');
 const {
   getFaceStatus,
+  getFaceStatuses,
   getFaceDuplicateReport,
   registerFace,
   removeFace,
@@ -31,6 +32,7 @@ const biometricDiagnosticRateLimit = rateLimit({
 });
 
 router.use(protectOwner);
+router.get('/credentials/status', getFaceStatuses);
 router.get('/credentials/status/:id', getFaceStatus);
 router.get('/duplicates', biometricDiagnosticRateLimit, getFaceDuplicateReport);
 router.post('/credentials/member/:id/face', biometricEnrollmentRateLimit, registerFace);

@@ -1,19 +1,116 @@
 <section class="pt-page">
-  <header><div><span>CLIENT SCHEDULE</span><h2>Upcoming Sessions</h2></div><button type="button" class="primary" (click)="showForm = true">+ Add Session</button></header>
-  <p class="error" *ngIf="error">{{ error }}</p><p class="success" *ngIf="success">{{ success }}</p>
-  <form class="session-form" *ngIf="showForm" (ngSubmit)="save()">
-    <label>Client<select name="memberId" [(ngModel)]="form.memberId" required><option value="">Select client</option><option *ngFor="let client of clients" [value]="client._id">{{ client.fullName }} · {{ client.memberId }}</option></select></label>
-    <label>Session Title / Type<input name="title" [(ngModel)]="form.title" maxlength="120" required></label>
-    <label>Session Date<input name="date" type="date" [(ngModel)]="form.date" required></label>
-    <label>Start Time<input name="startTime" type="time" [(ngModel)]="form.startTime" required></label>
-    <label>End Time<input name="endTime" type="time" [(ngModel)]="form.endTime" required></label>
-    <label>Repeat<select name="repeat" [(ngModel)]="form.repeat"><option value="none">Does Not Repeat</option><option value="daily">Every Day</option><option value="weekly">Every Week</option><option value="custom">Custom Days of the Week</option></select></label>
-    <label *ngIf="form.repeat !== 'none'">End Date (optional)<input name="endDate" type="date" [(ngModel)]="form.endDate"></label>
-    <fieldset class="full" *ngIf="form.repeat === 'custom'"><legend>Selected Days</legend><label><input type="checkbox" [checked]="form.weekdays.includes(1)" (change)="$event.target.checked ? form.weekdays.push(1) : form.weekdays.splice(form.weekdays.indexOf(1),1)"> Monday</label><label><input type="checkbox" [checked]="form.weekdays.includes(2)" (change)="$event.target.checked ? form.weekdays.push(2) : form.weekdays.splice(form.weekdays.indexOf(2),1)"> Tuesday</label><label><input type="checkbox" [checked]="form.weekdays.includes(3)" (change)="$event.target.checked ? form.weekdays.push(3) : form.weekdays.splice(form.weekdays.indexOf(3),1)"> Wednesday</label><label><input type="checkbox" [checked]="form.weekdays.includes(4)" (change)="$event.target.checked ? form.weekdays.push(4) : form.weekdays.splice(form.weekdays.indexOf(4),1)"> Thursday</label><label><input type="checkbox" [checked]="form.weekdays.includes(5)" (change)="$event.target.checked ? form.weekdays.push(5) : form.weekdays.splice(form.weekdays.indexOf(5),1)"> Friday</label><label><input type="checkbox" [checked]="form.weekdays.includes(6)" (change)="$event.target.checked ? form.weekdays.push(6) : form.weekdays.splice(form.weekdays.indexOf(6),1)"> Saturday</label><label><input type="checkbox" [checked]="form.weekdays.includes(0)" (change)="$event.target.checked ? form.weekdays.push(0) : form.weekdays.splice(form.weekdays.indexOf(0),1)"> Sunday</label></fieldset>
-    <label class="full">Notes<textarea name="notes" [(ngModel)]="form.notes" maxlength="2000"></textarea></label>
-    <div class="form-actions"><button type="submit" class="primary">{{ editingId ? 'Save Changes' : 'Create Session' }}</button><button type="button" (click)="cancel()">Cancel</button></div>
+  <header>
+    <div><span>CLIENT SCHEDULE</span><h2>Upcoming Sessions</h2></div>
+    <button type="button" class="primary" (click)="showForm = true">+ Add Session</button>
+  </header>
+
+  <p class="error" *ngIf="error" role="alert">{{ error }}</p>
+  <p class="error" *ngIf="sessionError" role="alert">
+    {{ sessionError }} <button type="button" (click)="load()">Retry</button>
+  </p>
+  <p class="success" *ngIf="success" role="status">{{ success }}</p>
+
+  <form class="session-form" *ngIf="showForm" (ngSubmit)="save()" novalidate>
+    <p class="form-state" *ngIf="clientsLoading" role="status">Loading clients…</p>
+    <p class="error full" *ngIf="clientsError" role="alert">
+      {{ clientsError }} <button type="button" (click)="loadClients()">Retry</button>
+    </p>
+    <label>Client
+      <select name="memberId" [(ngModel)]="form.memberId" required [disabled]="saving || clientsLoading">
+        <option value="">Select client</option>
+        <option *ngFor="let client of clients" [value]="client._id">{{ client.fullName }} · {{ client.memberId || client.legacyMemberId }}</option>
+      </select>
+    </label>
+    <label>Session Title / Type
+      <input name="title" [(ngModel)]="form.title" maxlength="120" required [disabled]="saving">
+    </label>
+    <label>Session Date
+      <input name="date" type="date" [(ngModel)]="form.date" required [disabled]="saving">
+    </label>
+    <label>Start Time
+      <input name="startTime" type="time" [(ngModel)]="form.startTime" required [disabled]="saving">
+    </label>
+    <label>End Time
+      <input name="endTime" type="time" [(ngModel)]="form.endTime" required [disabled]="saving">
+    </label>
+    <label>Repeat
+      <select name="repeat" [(ngModel)]="form.repeat" [disabled]="saving">
+        <option value="none">Does Not Repeat</option>
+        <option value="daily">Every Day</option>
+        <option value="weekly">Every Week</option>
+        <option value="custom">Custom Days of the Week</option>
+      </select>
+    </label>
+    <label *ngIf="form.repeat !== 'none'">End Date (optional)
+      <input name="endDate" type="date" [(ngModel)]="form.endDate" [disabled]="saving">
+    </label>
+    <fieldset class="full" *ngIf="form.repeat === 'custom'" [disabled]="saving">
+      <legend>Selected Days</legend>
+      <label><input type="checkbox" [checked]="form.weekdays.includes(1)" (change)="$event.target.checked ? form.weekdays.push(1) : form.weekdays.splice(form.weekdays.indexOf(1),1)"> Monday</label>
+      <label><input type="checkbox" [checked]="form.weekdays.includes(2)" (change)="$event.target.checked ? form.weekdays.push(2) : form.weekdays.splice(form.weekdays.indexOf(2),1)"> Tuesday</label>
+      <label><input type="checkbox" [checked]="form.weekdays.includes(3)" (change)="$event.target.checked ? form.weekdays.push(3) : form.weekdays.splice(form.weekdays.indexOf(3),1)"> Wednesday</label>
+      <label><input type="checkbox" [checked]="form.weekdays.includes(4)" (change)="$event.target.checked ? form.weekdays.push(4) : form.weekdays.splice(form.weekdays.indexOf(4),1)"> Thursday</label>
+      <label><input type="checkbox" [checked]="form.weekdays.includes(5)" (change)="$event.target.checked ? form.weekdays.push(5) : form.weekdays.splice(form.weekdays.indexOf(5),1)"> Friday</label>
+      <label><input type="checkbox" [checked]="form.weekdays.includes(6)" (change)="$event.target.checked ? form.weekdays.push(6) : form.weekdays.splice(form.weekdays.indexOf(6),1)"> Saturday</label>
+      <label><input type="checkbox" [checked]="form.weekdays.includes(0)" (change)="$event.target.checked ? form.weekdays.push(0) : form.weekdays.splice(form.weekdays.indexOf(0),1)"> Sunday</label>
+    </fieldset>
+    <label class="full">Notes
+      <textarea name="notes" [(ngModel)]="form.notes" maxlength="2000" [disabled]="saving"></textarea>
+    </label>
+    <div class="form-actions">
+      <button type="submit" class="primary" [disabled]="saving || clientsLoading">
+        {{ saving ? 'Saving…' : editingId ? 'Save Changes' : 'Create Session' }}
+      </button>
+      <button type="button" (click)="cancel()" [disabled]="saving">Cancel</button>
+    </div>
   </form>
-  <div class="filters"><input type="search" [(ngModel)]="searchFilter" (ngModelChange)="load()" placeholder="Search client name or phone"><input type="date" [(ngModel)]="dateFilter" (change)="load()" aria-label="Filter date"><select [(ngModel)]="statusFilter" (change)="load()"><option value="">All statuses</option><option>Scheduled</option><option>Completed</option><option>Cancelled</option></select></div>
-  <div class="desktop-table"><table><thead><tr><th>Client</th><th>Date</th><th>Start</th><th>End</th><th>Type</th><th>Status</th><th>Actions</th></tr></thead><tbody><tr *ngFor="let session of sessions"><td>{{ session.client?.fullName }}</td><td>{{ session.startAt | date:'mediumDate' }}</td><td>{{ session.startAt | date:'shortTime' }}</td><td>{{ session.endAt | date:'shortTime' }}</td><td>{{ session.title }}</td><td>{{ session.status }}</td><td><button type="button" (click)="edit(session)">Edit</button><button type="button" *ngIf="session.scheduleId" (click)="pause(session)">Pause</button><button type="button" *ngIf="session.scheduleId" (click)="resume(session)">Resume</button><button type="button" *ngIf="session.scheduleId" class="danger" (click)="deleteSchedule(session)">Delete Schedule</button><button type="button" class="danger" (click)="delete(session)">Delete</button></td></tr></tbody></table></div>
-  <div class="mobile-cards"><article *ngFor="let session of sessions"><strong>{{ session.client?.fullName }}</strong><p>{{ session.startAt | date:'mediumDate' }} · {{ session.startAt | date:'shortTime' }}–{{ session.endAt | date:'shortTime' }}</p><p>{{ session.title }} · {{ session.status }}</p><div><button type="button" (click)="edit(session)">Edit</button><button type="button" (click)="delete(session)">Delete</button></div></article></div>
+
+  <div class="filters">
+    <input type="search" [(ngModel)]="searchFilter" (ngModelChange)="onSearchChange()" placeholder="Search client name or phone" aria-label="Search sessions">
+    <input type="date" [(ngModel)]="dateFilter" (change)="load()" aria-label="Filter date">
+    <select [(ngModel)]="statusFilter" (change)="load()" aria-label="Filter status">
+      <option value="">All statuses</option>
+      <option>Scheduled</option>
+      <option>Completed</option>
+      <option>Cancelled</option>
+    </select>
+    <button type="button" class="clear-filters" (click)="clearFilters()">Clear Filters</button>
+  </div>
+
+  <p class="loading-state" *ngIf="loading" role="status" aria-live="polite">Loading sessions…</p>
+  <div class="desktop-table" *ngIf="!loading && !sessionError">
+    <table>
+      <thead><tr><th>Client</th><th>Date</th><th>Start</th><th>End</th><th>Type</th><th>Status</th><th>Actions</th></tr></thead>
+      <tbody>
+        <tr *ngFor="let session of sessions; trackBy: trackBySession">
+          <td>{{ session.client?.fullName || '—' }}</td>
+          <td>{{ session.startAt | date:'mediumDate':timeZone }}</td>
+          <td>{{ session.startAt | date:'shortTime':timeZone }}</td>
+          <td>{{ session.endAt | date:'shortTime':timeZone }}</td>
+          <td>{{ session.title }}</td>
+          <td>{{ session.status }}</td>
+          <td>
+            <button type="button" (click)="edit(session)">Edit</button>
+            <button type="button" *ngIf="session.scheduleId" (click)="pause(session)">Pause</button>
+            <button type="button" *ngIf="session.scheduleId" (click)="resume(session)">Resume</button>
+            <button type="button" *ngIf="session.scheduleId" class="danger" (click)="deleteSchedule(session)">Delete Schedule</button>
+            <button type="button" class="danger" (click)="delete(session)">Delete</button>
+          </td>
+        </tr>
+        <tr *ngIf="!sessions.length"><td colspan="7" class="empty">No sessions found.</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="mobile-cards" *ngIf="!loading && !sessionError">
+    <article *ngFor="let session of sessions; trackBy: trackBySession">
+      <strong>{{ session.client?.fullName || '—' }}</strong>
+      <p>{{ session.startAt | date:'mediumDate':timeZone }} · {{ session.startAt | date:'shortTime':timeZone }}–{{ session.endAt | date:'shortTime':timeZone }}</p>
+      <p>{{ session.title }} · {{ session.status }}</p>
+      <div>
+        <button type="button" (click)="edit(session)">Edit</button>
+        <button type="button" (click)="delete(session)">Delete</button>
+      </div>
+    </article>
+    <p class="empty" *ngIf="!sessions.length">No sessions found.</p>
+  </div>
 </section>

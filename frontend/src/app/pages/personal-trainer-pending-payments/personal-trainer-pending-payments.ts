@@ -56,7 +56,7 @@ export class PersonalTrainerPendingPayments implements OnInit, OnDestroy {
   ) {}
 
   ngOnInit(): void {
-    this.load(true, true);
+    this.load(false, true);
   }
 
   ngOnDestroy(): void {

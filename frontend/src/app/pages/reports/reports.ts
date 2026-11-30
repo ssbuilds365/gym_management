@@ -2,7 +2,6 @@ import { CommonModule } from '@angular/common';
 import { ChangeDetectorRef, Component, Input, OnDestroy, OnInit } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { finalize, Subscription } from 'rxjs';
-import { jsPDF } from 'jspdf';
 import { ManagementService } from '../../services/management';
 import { MembershipPlanService } from '../../services/membership-plan';
 import { PersonalTrainerService } from '../../services/personal-trainer';
@@ -688,6 +687,7 @@ export class Reports implements OnInit, OnDestroy {
   }
 
   private async exportPdf(records: ReportRecord[]): Promise<void> {
+    const { jsPDF } = await import('jspdf');
     const pdf = new jsPDF({ orientation: 'landscape' });
     const title = this.reportTitle;
     const businessName = this.report?.business?.businessName || 'Business';

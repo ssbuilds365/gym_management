@@ -91,7 +91,6 @@ const startServer = async () => {
   try {
     await connectDB();
     await startAttendanceAutoCheckout();
-    await initializeFaceRecognition();
     if (!config.kioskTokenSecretConfigured) {
       console.warn(
         '[config] KIOSK_TOKEN_SECRET is missing or shorter than 32 characters; attendance kiosk authorization is disabled.'
@@ -105,6 +104,9 @@ const startServer = async () => {
 
     app.listen(config.port, () => {
       console.log(`Server running on port ${config.port}`);
+      initializeFaceRecognition().catch(error => {
+        console.error('[biometric] Deferred face model initialization failed:', error?.message || error);
+      });
     });
   } catch (error) {
     console.error('Server startup failed:', error.message);

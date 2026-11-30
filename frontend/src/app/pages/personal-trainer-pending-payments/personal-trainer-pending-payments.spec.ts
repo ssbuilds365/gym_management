@@ -50,7 +50,7 @@ describe('PersonalTrainerPendingPayments', () => {
     expect(text).toContain('Billing Month');
     expect(text).toContain('Loading pending payments');
     expect(getPendingDues).toHaveBeenCalledWith(expect.objectContaining({
-      sync: true,
+      sync: false,
       includeSummary: false
     }));
   });

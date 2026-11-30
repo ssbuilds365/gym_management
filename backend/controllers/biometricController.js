@@ -33,6 +33,73 @@ const requireGymAdministrator = (req, res) => {
   return true;
 };
 
+exports.getFaceStatuses = async (req, res) => {
+  const rawIds = String(req.query.memberIds || '').split(',')
+    .map(id => id.trim())
+    .filter(Boolean)
+    .slice(0, 100);
+  if (!rawIds.length) return res.json({ success: true, statuses: {} });
+
+  const memberIds = [...new Set(rawIds)].filter(id =>
+    mongoose.Types.ObjectId.isValid(id)
+  );
+  if (!memberIds.length) return res.status(400).json({
+    success: false,
+    message: 'Invalid member ID.'
+  });
+
+  const members = await Member.find({
+    _id: { $in: memberIds },
+    tenantId: req.tenantId,
+    businessId: req.owner.businessId,
+    deletedAt: null
+  }).select('_id').lean();
+  const authorizedIds = new Set(members.map(member => member._id.toString()));
+  const credentials = await BiometricCredential.find({
+    tenantId: req.tenantId,
+    businessId: req.owner.businessId,
+    memberId: { $in: [...authorizedIds] },
+    biometricType: 'Face',
+    registrationStatus: 'Active',
+    consentStatus: 'Granted'
+  }).sort({ memberId: 1, updatedAt: -1 })
+    .select('memberId registrationStatus modelVersion consentStatus consentAt consentTextVersion registeredAt updatedAt')
+    .lean();
+
+  const credentialsByMember = new Map();
+  for (const credential of credentials) {
+    const memberId = credential.memberId.toString();
+    if (!credentialsByMember.has(memberId)) credentialsByMember.set(memberId, credential);
+  }
+
+  const statuses = {};
+  for (const memberId of authorizedIds) {
+    const credential = credentialsByMember.get(memberId);
+    if (!credential) {
+      statuses[memberId] = { status: 'NotRegistered', registeredAt: null };
+      continue;
+    }
+    if (credential.modelVersion !== FACE_MODEL_VERSION) {
+      statuses[memberId] = {
+        status: 'MigrationRequired',
+        registeredAt: credential.registeredAt,
+        updatedAt: credential.updatedAt
+      };
+      continue;
+    }
+    statuses[memberId] = {
+      status: 'Registered',
+      registeredAt: credential.registeredAt,
+      updatedAt: credential.updatedAt,
+      consentStatus: credential.consentStatus,
+      consentAt: credential.consentAt,
+      consentTextVersion: credential.consentTextVersion
+    };
+  }
+
+  return res.json({ success: true, statuses });
+};
+
 exports.getFaceStatus = async (req, res) => {
   if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
     return res.status(400).json({ success: false, message: 'Invalid member ID.' });

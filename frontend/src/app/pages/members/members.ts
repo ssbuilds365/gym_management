@@ -22,7 +22,6 @@ import { DashboardService } from '../../services/dashboard';
 import { CameraService, CameraError } from '../../services/camera';
 import { FaceRecognitionError, FaceRecognitionService } from '../../services/face-recognition';
 import { PersonalTrainerService } from '../../services/personal-trainer';
-import { jsPDF } from 'jspdf';
 import { environment } from '../../../environments/environment';
 import {
   Subscription,
@@ -181,6 +180,7 @@ faceRemovingMemberId = '';
 private previousFaceCameraBodyOverflow: string | null = null;
 private faceStatusRequestSequence = 0;
 private readonly faceStatusRequestIds = new Map<string, number>();
+private faceStatusBatchRequest?: Subscription;
 
 // Financial Details
 showFinancialDetails = false;
@@ -280,11 +280,7 @@ totalDueAmount = 0;
       const response = result.response;
       this.members = response.members || [];
       this.faceStatusRequestIds.clear();
-      this.members.forEach(member => {
-        member.biometricStatusLoading = true;
-        member.biometricStatus = 'Loading';
-        this.requestFaceStatus(member._id, false);
-      });
+      this.loadFaceStatusesForPage();
       this.members.forEach(member => {
         if (this.selectedMemberRecords.has(member._id)) {
           this.selectedMemberRecords.set(member._id, member);
@@ -371,6 +367,7 @@ totalDueAmount = 0;
 
   ngOnDestroy(): void {
     this.stopFaceCamera();
+    this.faceStatusBatchRequest?.unsubscribe();
     this.memberQuerySubscription?.unsubscribe();
     this.memberQueries.complete();
     this.historySubscription?.unsubscribe();
@@ -814,12 +811,13 @@ totalDueAmount = 0;
       });
   }
 
-  private createPdf(
+  private async createPdf(
     headers: string[],
     records: string[][],
     context: { businessName: string; generatedAt: string },
     title: string
-  ): void {
+  ): Promise<void> {
+    const { jsPDF } = await import('jspdf');
     const pdf = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
     const margin = 10;
     const pageWidth = pdf.internal.pageSize.getWidth();
@@ -1251,6 +1249,54 @@ totalDueAmount = 0;
       },
       error: () => {
         this.faceDuplicateAuditError = 'Unable to audit face registrations. Please retry.';
+      }
+    });
+  }
+
+  private loadFaceStatusesForPage(): void {
+    const memberIds = this.members
+      .map(member => member._id)
+      .filter((id: string) => Boolean(id))
+      .slice(0, 100);
+    this.members.forEach(member => {
+      member.biometricStatusLoading = true;
+      member.biometricStatus = 'Loading';
+    });
+    this.faceStatusBatchRequest?.unsubscribe();
+    if (!memberIds.length) {
+      this.members.forEach(member => {
+        member.biometricStatusLoading = false;
+        member.biometricStatus = 'NotRegistered';
+      });
+      return;
+    }
+    if (typeof (this.memberService as any).getFaceStatuses !== 'function') {
+      this.members.forEach(member => this.requestFaceStatus(member._id, false));
+      return;
+    }
+    this.faceStatusBatchRequest = this.memberService.getFaceStatuses(memberIds).subscribe({
+      next: response => {
+        const statuses = response?.statuses || {};
+        this.members.forEach(member => {
+          const status = statuses[member._id];
+          member.biometricStatusLoading = false;
+          member.biometricStatus = status && ['Registered', 'NotRegistered', 'MigrationRequired'].includes(status.status)
+            ? status.status
+            : 'Unavailable';
+          member.biometricRegisteredAt = status?.registeredAt || null;
+          member.biometricStatusError = member.biometricStatus === 'Unavailable'
+            ? 'Unable to load face registration status.'
+            : '';
+        });
+        this.changeDetector.markForCheck();
+      },
+      error: () => {
+        this.members.forEach(member => {
+          member.biometricStatusLoading = false;
+          member.biometricStatus = 'Unavailable';
+          member.biometricStatusError = 'Unable to load face registration status.';
+        });
+        this.changeDetector.markForCheck();
       }
     });
   }

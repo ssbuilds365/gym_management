@@ -1,5 +1,5 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { of, Subject } from 'rxjs';
+import { of, Subject, throwError } from 'rxjs';
 import { vi } from 'vitest';
 import { DashboardService } from '../../services/dashboard';
 import { PersonalTrainerService } from '../../services/personal-trainer';
@@ -11,21 +11,39 @@ describe('PersonalTrainerDashboard overview', () => {
   let summaryResponse: Subject<any>;
   let financialResponse: Subject<any>;
   let pendingResponse: Subject<any>;
+  let attendanceReportResponse: Subject<any>;
   let financialRequest: ReturnType<typeof vi.fn>;
+  let attendanceReportRequest: ReturnType<typeof vi.fn>;
+  let dashboardSummaryRequest: ReturnType<typeof vi.fn>;
+  let attendanceSummaryRequest: ReturnType<typeof vi.fn>;
+  let sessionsRequest: ReturnType<typeof vi.fn>;
+  let expiringPlansRequest: ReturnType<typeof vi.fn>;
+  let birthdaysRequest: ReturnType<typeof vi.fn>;
+  let pendingDuesRequest: ReturnType<typeof vi.fn>;
 
   beforeEach(async () => {
     summaryResponse = new Subject<any>();
     financialResponse = new Subject<any>();
     pendingResponse = new Subject<any>();
+    attendanceReportResponse = new Subject<any>();
     financialRequest = vi.fn().mockReturnValue(financialResponse);
+    attendanceReportRequest = vi.fn().mockReturnValue(attendanceReportResponse);
+    dashboardSummaryRequest = vi.fn().mockReturnValue(summaryResponse);
+    attendanceSummaryRequest = vi.fn().mockReturnValue(of({ success: true, todayAttendance: 0 }));
+    sessionsRequest = vi.fn().mockReturnValue(of({ success: true, upcomingSessions: [] }));
+    expiringPlansRequest = vi.fn().mockReturnValue(of({ success: true, expiringPlans: [] }));
+    birthdaysRequest = vi.fn().mockReturnValue(of({ success: true, members: [] }));
+    pendingDuesRequest = vi.fn().mockReturnValue(pendingResponse);
     const service = {
-      getDashboardSummary: vi.fn().mockReturnValue(summaryResponse),
-      getDashboardAttendanceSummary: vi.fn().mockReturnValue(of({ success: true, todayAttendance: 0 })),
+      getDashboardSummary: dashboardSummaryRequest,
+      getDashboardAttendanceSummary: attendanceSummaryRequest,
       getDashboardFinancials: financialRequest,
-      getDashboardSessions: vi.fn().mockReturnValue(of({ success: true, upcomingSessions: [] })),
-      getDashboardExpiringPlans: vi.fn().mockReturnValue(of({ success: true, expiringPlans: [] })),
-      getTodaysBirthdays: vi.fn().mockReturnValue(of({ success: true, members: [] })),
-      getPendingDues: vi.fn().mockReturnValue(pendingResponse),
+      getDashboardSessions: sessionsRequest,
+      getDashboardExpiringPlans: expiringPlansRequest,
+      getTodaysBirthdays: birthdaysRequest,
+      getPendingDues: pendingDuesRequest,
+      searchPTAttendanceMembers: vi.fn().mockReturnValue(of({ success: true, members: [] })),
+      getPTMemberAttendance: attendanceReportRequest,
       invalidateDashboardCache: vi.fn()
     };
 
@@ -47,9 +65,21 @@ describe('PersonalTrainerDashboard overview', () => {
     expect(initialText).toContain('Your Personal Training Business at a Glance');
     expect(initialText).toContain('Collection period');
     expect(initialText).toContain('Add New Member');
+    expect(dashboardSummaryRequest).toHaveBeenCalledTimes(1);
+    expect(attendanceSummaryRequest).toHaveBeenCalledTimes(1);
+    expect(financialRequest).toHaveBeenCalledWith('month', '', '', false);
+    expect(sessionsRequest).toHaveBeenCalledTimes(1);
+    expect(expiringPlansRequest).toHaveBeenCalledTimes(1);
+    expect(birthdaysRequest).toHaveBeenCalledTimes(1);
+    expect(pendingDuesRequest).toHaveBeenCalledWith({ limit: 1 });
 
+    const changeDetector = (component as unknown as {
+      changeDetector: { markForCheck: () => void };
+    }).changeDetector;
+    const markForCheck = vi.spyOn(changeDetector, 'markForCheck');
     summaryResponse.next({ success: true, summary: { totalMembers: 8, activeMembers: 6 } });
     summaryResponse.complete();
+    expect(markForCheck).toHaveBeenCalled();
     fixture.detectChanges();
 
     const updatedText = (fixture.nativeElement as HTMLElement).textContent || '';
@@ -72,5 +102,95 @@ describe('PersonalTrainerDashboard overview', () => {
     expect(financialRequest).toHaveBeenLastCalledWith('lastMonth', '', '', false);
     expect(component.financialLoading).toBe(true);
     expect(component.financials).toBeNull();
+  });
+
+  it('finishes a failed card independently while other dashboard requests remain active', () => {
+    pendingDuesRequest.mockReturnValueOnce(throwError(() => ({
+      error: { message: 'Pending dues unavailable' }
+    })));
+    component.loadPendingPayments();
+
+    expect(component.pendingLoading).toBe(false);
+    expect(component.pendingError).toBe('Pending dues unavailable');
+    expect(component.summaryLoading).toBe(true);
+    expect(component.financialLoading).toBe(true);
+  });
+
+  it('renders actual attendance statuses and neutral cells for dates without records', () => {
+    component.selectAttendanceMember({
+      id: 'member-1',
+      name: 'Test Member',
+      publicId: 'PT-001',
+      contactNumber: '9876543210'
+    });
+    component.attendanceMonth = 1;
+    component.attendanceYear = 2020;
+    component.searchAttendance();
+
+    expect(attendanceReportRequest).toHaveBeenCalledWith('member-1', 1, 2020);
+    attendanceReportResponse.next({
+      success: true,
+      month: 1,
+      year: 2020,
+      timeZone: 'Asia/Kolkata',
+      person: { name: 'Test Member', publicId: 'PT-001', contactNumber: '9876543210' },
+      summary: {
+        presentDays: 1,
+        absentDays: 1,
+        totalAttendanceRecords: 2,
+        attendancePercentage: 50,
+        totalWorkingHours: 1
+      },
+      daily: [
+        { date: '2020-01-03', status: 'Present', checkIn: '2020-01-03T03:30:00Z', checkOut: null, workingMinutes: 0 },
+        { date: '2020-01-05', status: 'Absent', checkIn: '2020-01-05T03:30:00Z', checkOut: null, workingMinutes: 0 }
+      ]
+    });
+    attendanceReportResponse.complete();
+    fixture.detectChanges();
+
+    const root = fixture.nativeElement as HTMLElement;
+    expect(root.querySelector('.attendance-day.present')).not.toBeNull();
+    expect(root.querySelector('.attendance-day.absent')).not.toBeNull();
+    expect(root.querySelector('.attendance-day.no-record')).not.toBeNull();
+    expect(root.querySelector('.attendance-day.present small')?.textContent?.trim()).toBe('P');
+    expect(root.querySelector('.attendance-day.absent small')?.textContent?.trim()).toBe('A');
+    expect(root.querySelector('.attendance-status.present')?.textContent?.trim()).toBe('Present');
+    expect(root.querySelector('.attendance-status.absent')?.textContent?.trim()).toBe('Absent');
+    expect(root.textContent).not.toContain('Not Scheduled/Future');
+  });
+
+  it('shows the empty-month message without fabricating attendance records', () => {
+    component.selectAttendanceMember({
+      id: 'member-2',
+      name: 'No Attendance',
+      publicId: 'PT-002',
+      contactNumber: ''
+    });
+    component.attendanceMonth = 2;
+    component.attendanceYear = 2020;
+    component.searchAttendance();
+    attendanceReportResponse.next({
+      success: true,
+      month: 2,
+      year: 2020,
+      timeZone: 'Asia/Kolkata',
+      person: { name: 'No Attendance', publicId: 'PT-002', contactNumber: '' },
+      summary: {
+        presentDays: 0,
+        absentDays: 0,
+        totalAttendanceRecords: 0,
+        attendancePercentage: 0,
+        totalWorkingHours: null
+      },
+      daily: []
+    });
+    attendanceReportResponse.complete();
+    fixture.detectChanges();
+
+    const root = fixture.nativeElement as HTMLElement;
+    expect(root.textContent).toContain('No attendance records found for this month.');
+    expect(root.querySelectorAll('.attendance-day.present, .attendance-day.absent')).toHaveLength(0);
+    expect(root.querySelectorAll('.attendance-day.no-record')).toHaveLength(29);
   });
 });

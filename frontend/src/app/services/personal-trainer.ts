@@ -11,6 +11,7 @@ export class PersonalTrainerService {
   private readonly summaryCache = new Map<string, { request: Observable<any>; expiresAt: number }>();
   private readonly financialRequests = new Map<string, Observable<any>>();
   private readonly planHistoryCache = new Map<string, Observable<any>>();
+  private readonly attendanceReportCache = new Map<string, { request?: Observable<any>; expiresAt: number }>();
 
   constructor(
     private readonly http: HttpClient,
@@ -21,6 +22,14 @@ export class PersonalTrainerService {
     this.dashboardCache.clear();
     this.summaryCache.clear();
     this.financialRequests.clear();
+  }
+
+  invalidateDashboardSessionsCache(): void {
+    this.dashboardCache.delete(`${this.authService.getSessionReference()}:sessions`);
+  }
+
+  invalidateAttendanceReportCache(): void {
+    this.attendanceReportCache.clear();
   }
 
   generateMonthlyDues(): Observable<any> {
@@ -66,7 +75,7 @@ export class PersonalTrainerService {
   getDashboardSummary(period = 'month', from = '', to = ''): Observable<any> {
     const key = `${this.authService.getSessionReference()}:summary:${period}:${from}:${to}`;
     const cached = this.summaryCache.get(key);
-    if (cached && cached.expiresAt > Date.now()) return cached.request;
+    if (cached?.request && cached.expiresAt > Date.now()) return cached.request;
     if (cached) this.summaryCache.delete(key);
     let params = new HttpParams().set('period', period);
     if (from) params = params.set('from', from);
@@ -104,7 +113,7 @@ export class PersonalTrainerService {
   }
 
   getDashboardSessions(): Observable<any> {
-    const key = 'sessions';
+    const key = `${this.authService.getSessionReference()}:sessions`;
     const cached = this.dashboardCache.get(key);
     if (cached) return cached;
     const request = this.http.get(`${this.apiUrl}/dashboard/sessions`)
@@ -140,27 +149,33 @@ export class PersonalTrainerService {
   }
 
   createSession(data: object): Observable<any> {
-    return this.http.post(`${this.apiUrl}/sessions`, data);
+    return this.http.post(`${this.apiUrl}/sessions`, data)
+      .pipe(tap(() => this.invalidateDashboardSessionsCache()));
   }
 
   updateSession(id: string, data: object): Observable<any> {
-    return this.http.put(`${this.apiUrl}/sessions/${id}`, data);
+    return this.http.put(`${this.apiUrl}/sessions/${id}`, data)
+      .pipe(tap(() => this.invalidateDashboardSessionsCache()));
   }
 
   deleteSession(id: string): Observable<any> {
-    return this.http.delete(`${this.apiUrl}/sessions/${id}`);
+    return this.http.delete(`${this.apiUrl}/sessions/${id}`)
+      .pipe(tap(() => this.invalidateDashboardSessionsCache()));
   }
 
   pauseSessionSchedule(id: string): Observable<any> {
-    return this.http.post(`${this.apiUrl}/schedules/${id}/pause`, {});
+    return this.http.post(`${this.apiUrl}/schedules/${id}/pause`, {})
+      .pipe(tap(() => this.invalidateDashboardSessionsCache()));
   }
 
   resumeSessionSchedule(id: string): Observable<any> {
-    return this.http.post(`${this.apiUrl}/schedules/${id}/resume`, {});
+    return this.http.post(`${this.apiUrl}/schedules/${id}/resume`, {})
+      .pipe(tap(() => this.invalidateDashboardSessionsCache()));
   }
 
   deleteSessionSchedule(id: string): Observable<any> {
-    return this.http.delete(`${this.apiUrl}/schedules/${id}`);
+    return this.http.delete(`${this.apiUrl}/schedules/${id}`)
+      .pipe(tap(() => this.invalidateDashboardSessionsCache()));
   }
 
   listNotes(search = ''): Observable<any> {
@@ -246,7 +261,7 @@ export class PersonalTrainerService {
   }
 
   getTodaysBirthdays(): Observable<any> {
-    const key = 'birthdays';
+    const key = `${this.authService.getSessionReference()}:birthdays`;
     const cached = this.dashboardCache.get(key);
     if (cached) return cached;
     const request = this.http.get(`${this.apiUrl}/dashboard/birthdays`)
@@ -272,10 +287,32 @@ export class PersonalTrainerService {
   }
 
   getPTMemberAttendance(memberId: string, month: number, year: number): Observable<any> {
+    const key = `${this.authService.getSessionReference()}:${memberId}:${year}-${month}`;
+    const cached = this.attendanceReportCache.get(key);
+    if (cached?.request && cached.expiresAt > Date.now()) return cached.request;
+    if (cached) this.attendanceReportCache.delete(key);
     const params = new HttpParams()
       .set('memberId', memberId)
       .set('month', month)
       .set('year', year);
-    return this.http.get(`${this.apiUrl}/attendance/report`, { params });
+    const entry: { request?: Observable<any>; expiresAt: number } = {
+      expiresAt: Number.MAX_SAFE_INTEGER
+    };
+    const request = this.http.get<any>(`${this.apiUrl}/attendance/report`, { params }).pipe(
+      tap({
+        next: response => {
+          if (response?.success) entry.expiresAt = Date.now() + 15000;
+          else this.attendanceReportCache.delete(key);
+        },
+        error: () => this.attendanceReportCache.delete(key)
+      }),
+      finalize(() => {
+        if (entry.expiresAt === Number.MAX_SAFE_INTEGER) this.attendanceReportCache.delete(key);
+      }),
+      shareReplay({ bufferSize: 1, refCount: true })
+    );
+    entry.request = request;
+    this.attendanceReportCache.set(key, entry);
+    return request;
   }
 }

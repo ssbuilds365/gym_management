@@ -170,7 +170,7 @@
           <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="M16.5 16.5 21 21"></path></svg>
           <input type="search" [(ngModel)]="attendanceQuery" (ngModelChange)="onAttendanceSearchInput()" (keyup.enter)="searchAttendance()" placeholder="Search by name, Member ID or mobile number" autocomplete="off">
           <div class="attendance-suggestions" *ngIf="attendanceSearchOpen && attendanceSuggestions.length">
-            <button type="button" *ngFor="let member of attendanceSuggestions" (click)="selectAttendanceMember(member)">
+            <button type="button" *ngFor="let member of attendanceSuggestions; trackBy: trackAttendanceSuggestion" (click)="selectAttendanceMember(member)">
               <strong>{{ member.name }}</strong>
               <small>{{ member.publicId }} · {{ member.contactNumber }}</small>
             </button>
@@ -180,60 +180,72 @@
           <option [ngValue]="1">January</option><option [ngValue]="2">February</option><option [ngValue]="3">March</option><option [ngValue]="4">April</option><option [ngValue]="5">May</option><option [ngValue]="6">June</option><option [ngValue]="7">July</option><option [ngValue]="8">August</option><option [ngValue]="9">September</option><option [ngValue]="10">October</option><option [ngValue]="11">November</option><option [ngValue]="12">December</option>
         </select>
         <select [(ngModel)]="attendanceYear" (ngModelChange)="changeAttendancePeriod()" aria-label="Year">
-          <option [ngValue]="attendanceYear - 2">{{ attendanceYear - 2 }}</option>
-          <option [ngValue]="attendanceYear - 1">{{ attendanceYear - 1 }}</option>
-          <option [ngValue]="attendanceYear">{{ attendanceYear }}</option>
+          <option *ngFor="let year of attendanceYears" [ngValue]="year">{{ year }}</option>
         </select>
-        <button type="button" class="attendance-view-button" (click)="searchAttendance()" [disabled]="attendanceLoading">{{ attendanceLoading ? 'Loading...' : 'Search & View' }}</button>
+        <button type="button" class="attendance-view-button" (click)="searchAttendance()" [disabled]="attendanceLoading || attendanceSearchLoading">{{ attendanceSearchLoading ? 'Searching...' : attendanceLoading ? 'Loading...' : 'Search & View' }}</button>
       </div>
+      <small class="attendance-search-loading" *ngIf="attendanceSearchLoading" role="status">Searching members…</small>
       <div class="attendance-error" *ngIf="attendanceError" role="alert">
         <span>{{ attendanceError }}</span>
-        <button type="button" (click)="searchAttendance()">Retry</button>
+        <button type="button" (click)="attendancePerson ? loadAttendance() : searchAttendance()">Retry</button>
       </div>
       <div class="attendance-member-header" *ngIf="attendanceReport?.person">
         <div class="attendance-avatar">{{ attendanceReport.person.name.charAt(0).toUpperCase() }}</div>
         <div><strong>{{ attendanceReport.person.name }}</strong><span>{{ attendanceReport.person.publicId }} · {{ attendanceReport.person.contactNumber }}</span></div>
-        <span class="attendance-period">{{ attendanceMonth }}/{{ attendanceYear }}</span>
+        <span class="attendance-period">{{ attendanceReport.month }}/{{ attendanceReport.year }}</span>
       </div>
       <div class="attendance-summary" *ngIf="attendanceReport?.summary">
         <article><span>Present Days</span><strong>{{ attendanceReport.summary.presentDays }}</strong></article>
         <article><span>Absent Days</span><strong>{{ attendanceReport.summary.absentDays }}</strong></article>
         <article><span>Total Attendance</span><strong>{{ attendanceReport.summary.totalAttendanceRecords }}</strong></article>
         <article><span>Attendance %</span><strong>{{ attendanceReport.summary.attendancePercentage }}%</strong></article>
+        <article><span>Total Working Hours</span><strong>{{ attendanceReport.summary.totalWorkingHours === null ? '—' : (attendanceReport.summary.totalWorkingHours + ' hrs') }}</strong></article>
       </div>
-      <div class="attendance-calendar" *ngIf="attendanceReport?.daily?.length">
+      <div class="attendance-calendar-skeleton" *ngIf="attendanceCalendarLoading" role="status" aria-label="Loading attendance calendar"></div>
+      <div class="attendance-calendar" *ngIf="attendanceReport && !attendanceCalendarLoading">
         <div class="attendance-weekday" *ngFor="let weekday of attendanceWeekdays">{{ weekday }}</div>
         <button type="button"
           class="attendance-day"
-          [class.present]="record?.status === 'Present'"
-          [class.absent]="record?.status === 'Absent'"
-          [class.half-day]="record?.status === 'Half Day'"
-          [class.no-record]="record && record.status !== 'Present' && record.status !== 'Absent' && record.status !== 'Half Day'"
-          *ngFor="let record of attendanceCalendar"
-          [disabled]="!record"
-          (click)="selectAttendanceDate(record)">
-          <span *ngIf="record">{{ record.date | date:'d':'UTC' }}</span>
-          <small *ngIf="record">{{ record.status }}</small>
+          [class.present]="cell?.record?.status === 'Present' || cell?.record?.status === 'Late'"
+          [class.absent]="cell?.record?.status === 'Absent'"
+          [class.half-day]="cell?.record?.status === 'Half Day'"
+          [class.no-record]="cell?.day != null && !cell?.record"
+          [class.today]="cell?.isToday"
+          [class.calendar-spacer]="!cell?.day"
+          *ngFor="let cell of attendanceCalendar; trackBy: trackAttendanceCell"
+          [disabled]="!cell?.record"
+          [attr.aria-label]="cell?.record ? (cell?.date + ': ' + cell?.record?.status) : null"
+          (click)="selectAttendanceDate(cell?.record)">
+          <span *ngIf="cell?.day">{{ cell.day }}</span>
+          <small *ngIf="cell?.record?.status === 'Present'">P</small>
+          <small *ngIf="cell?.record?.status === 'Absent'">A</small>
+          <small *ngIf="cell?.record && cell?.record?.status !== 'Present' && cell?.record?.status !== 'Absent'">{{ cell.record.status }}</small>
         </button>
       </div>
       <div class="attendance-selected-date" *ngIf="attendanceSelectedDate">
         <strong>{{ attendanceSelectedDate.date | date:'mediumDate':'UTC' }}</strong>
-        <span>Check-in: {{ attendanceSelectedDate.checkIn ? (attendanceSelectedDate.checkIn | date:'shortTime') : '—' }}</span>
-        <span>Check-out: {{ attendanceSelectedDate.checkOut ? (attendanceSelectedDate.checkOut | date:'shortTime') : '—' }}</span>
+        <span>Check-in: {{ attendanceSelectedDate.checkIn ? (attendanceSelectedDate.checkIn | date:'shortTime':attendanceReport.timeZone) : '—' }}</span>
+        <span>Check-out: {{ attendanceSelectedDate.checkOut ? (attendanceSelectedDate.checkOut | date:'shortTime':attendanceReport.timeZone) : '—' }}</span>
       </div>
-      <p class="empty" *ngIf="attendanceReport && !attendanceReport.daily?.length">No attendance records found for this period.</p>
-      <div class="attendance-table-wrap" *ngIf="attendanceReport?.daily?.length">
+      <p class="empty" *ngIf="attendanceReport && !attendanceReport.daily?.length">No attendance records found for this month.</p>
+      <div class="attendance-details-heading" *ngIf="attendanceReport">
+        <h4>Attendance Details</h4>
+        <span *ngIf="attendanceDetailsLoading">Loading details…</span>
+      </div>
+      <div class="attendance-table-wrap" *ngIf="attendanceReport?.daily?.length && !attendanceDetailsLoading">
         <table class="attendance-table">
-          <thead><tr><th>Date</th><th>Check-in</th><th>Check-out</th><th>Status</th><th>Duration</th></tr></thead>
-          <tbody><tr *ngFor="let record of attendanceReport.daily">
+          <thead><tr><th>Date</th><th>Day</th><th>Check-in</th><th>Check-out</th><th>Total Hours</th><th>Status</th></tr></thead>
+          <tbody><tr *ngFor="let record of attendanceRows; trackBy: trackAttendanceRow">
             <td>{{ record.date }}</td>
-            <td>{{ record.checkIn ? (record.checkIn | date:'shortTime') : '—' }}</td>
-            <td>{{ record.checkOut ? (record.checkOut | date:'shortTime') : '—' }}</td>
-            <td><span class="attendance-status">{{ record.status }}</span></td>
-            <td>{{ record.workingMinutes ? (record.workingMinutes + ' min') : '—' }}</td>
+            <td>{{ record.dayName }}</td>
+            <td>{{ record.checkIn ? (record.checkIn | date:'shortTime':attendanceReport.timeZone) : '—' }}</td>
+            <td>{{ record.checkOut ? (record.checkOut | date:'shortTime':attendanceReport.timeZone) : '—' }}</td>
+            <td>{{ record.totalHoursLabel }}</td>
+            <td><span class="attendance-status" [class.present]="record.status === 'Present' || record.status === 'Late'" [class.absent]="record.status === 'Absent'">{{ record.status }}</span></td>
           </tr></tbody>
         </table>
       </div>
+      <div class="attendance-details-skeleton" *ngIf="attendanceDetailsLoading" role="status" aria-label="Loading attendance details"></div>
       <div class="attendance-actions" *ngIf="attendanceReport">
         <button type="button" (click)="loadAttendance()">View Report</button>
         <button type="button" (click)="downloadAttendancePdf()" [disabled]="attendancePdfLoading">

@@ -1,9 +1,9 @@
 import { CommonModule } from '@angular/common';
-import { Component, OnInit } from '@angular/core';
+import { ChangeDetectorRef, Component, OnDestroy, OnInit } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { Router } from '@angular/router';
+import { catchError, map, of, Subject, switchMap, takeUntil, timeout, timer } from 'rxjs';
 import { PersonalTrainerService } from '../../services/personal-trainer';
-import { timeout } from 'rxjs';
 
 @Component({
   selector: 'app-personal-trainer-expiring-plans',
@@ -12,7 +12,7 @@ import { timeout } from 'rxjs';
   templateUrl: './personal-trainer-expiring-plans.html',
   styleUrl: './personal-trainer-expiring-plans.scss'
 })
-export class PersonalTrainerExpiringPlans implements OnInit {
+export class PersonalTrainerExpiringPlans implements OnInit, OnDestroy {
   plans: any[] = [];
   search = '';
   status = '';
@@ -21,48 +21,94 @@ export class PersonalTrainerExpiringPlans implements OnInit {
   limit = 10;
   totalPages = 1;
   summary: any = null;
+  timeZone = 'Asia/Kolkata';
   loading = false;
   error = '';
 
-  constructor(private service: PersonalTrainerService, private router: Router) {}
+  private readonly requests = new Subject<{
+    options: {
+      viewAll: boolean;
+      status: string;
+      expiry: string;
+      search: string;
+      page: number;
+      limit: number;
+    };
+    debounce: boolean;
+  }>();
+  private readonly destroy$ = new Subject<void>();
 
-  ngOnInit(): void { this.load(); }
+  constructor(
+    private readonly service: PersonalTrainerService,
+    private readonly router: Router,
+    private readonly changeDetector: ChangeDetectorRef
+  ) {}
+
+  ngOnInit(): void {
+    this.requests.pipe(
+      switchMap(({ options, debounce }) => {
+        const delay = debounce ? timer(250) : of(0);
+        return delay.pipe(
+          switchMap(() => {
+            this.loading = true;
+            this.changeDetector.markForCheck();
+            return this.service.getDashboardExpiringPlans(options).pipe(
+              timeout(12000),
+              map(response => ({ response })),
+              catchError(error => of({ error }))
+            );
+          })
+        );
+      }),
+      takeUntil(this.destroy$)
+    ).subscribe(result => {
+      this.loading = false;
+      if ('error' in result) {
+        this.plans = [];
+        this.totalPages = 1;
+        this.error = result.error?.name === 'TimeoutError'
+          ? 'Expiring plans timed out. Please retry.'
+          : result.error?.error?.message || 'Unable to load expiring plans.';
+      } else if (!result.response?.success) {
+        this.plans = [];
+        this.totalPages = 1;
+        this.error = result.response?.message || 'Unable to load expiring plans.';
+      } else {
+        this.error = '';
+        this.plans = (result.response.expiringPlans || []).map((plan: any) => this.preparePlan(plan));
+        this.summary = result.response.summary || null;
+        this.timeZone = result.response.timeZone || 'Asia/Kolkata';
+        this.totalPages = result.response.pagination?.totalPages || 1;
+      }
+      this.changeDetector.markForCheck();
+    });
+
+    this.load();
+  }
+
+  ngOnDestroy(): void {
+    this.destroy$.next();
+    this.destroy$.complete();
+  }
 
   load(): void {
-    this.loading = true;
-    this.error = '';
-    this.service.getDashboardExpiringPlans({
-      viewAll: true,
-      status: this.status,
-      expiry: this.expiry,
-      search: this.search,
-      page: this.page,
-      limit: this.limit
-    }).pipe(timeout(12000)).subscribe({
-      next: response => {
-        this.loading = false;
-        this.plans = response.expiringPlans || [];
-        this.summary = response.summary || null;
-        this.totalPages = response.pagination?.totalPages || 1;
-      },
-      error: error => {
-        this.loading = false;
-        this.error = error?.name === 'TimeoutError'
-          ? 'Expiring plans timed out. Please retry.'
-          : error.error?.message || 'Unable to load expiring plans';
-      }
-    });
+    this.requestPlans(false);
   }
 
   changePage(page: number): void {
     if (page < 1 || page > this.totalPages) return;
     this.page = page;
-    this.load();
+    this.requestPlans(false);
   }
 
   onFilterChange(): void {
     this.page = 1;
-    this.load();
+    this.requestPlans(false);
+  }
+
+  onSearchChange(): void {
+    this.page = 1;
+    this.requestPlans(true);
   }
 
   clearFilters(): void {
@@ -71,6 +117,10 @@ export class PersonalTrainerExpiringPlans implements OnInit {
     this.expiry = '';
     this.page = 1;
     this.load();
+  }
+
+  trackByPlan(_index: number, plan: any): string {
+    return String(plan.packageId || plan._id || `${plan.member?._id}:${plan.expiryDate}`);
   }
 
   viewMember(memberId: string): void {
@@ -82,10 +132,76 @@ export class PersonalTrainerExpiringPlans implements OnInit {
     void this.router.navigate(['/trainer/members'], { queryParams: { renewMember: memberId } });
   }
 
-  whatsAppUrl(plan: any): string {
+  private requestPlans(debounce: boolean): void {
+    this.loading = false;
+    this.error = '';
+    this.plans = [];
+    this.totalPages = 1;
+    this.changeDetector.markForCheck();
+    this.requests.next({
+      options: {
+        viewAll: true,
+        status: this.status,
+        expiry: this.expiry,
+        search: this.search.trim(),
+        page: this.page,
+        limit: this.limit
+      },
+      debounce
+    });
+  }
+
+  private preparePlan(plan: any): any {
+    const remainingDays = plan.remainingDays === null || plan.remainingDays === undefined
+      ? null
+      : Number(plan.remainingDays);
+    const validRemainingDays = remainingDays !== null && Number.isFinite(remainingDays)
+      ? remainingDays
+      : null;
+    const alreadyExpired = validRemainingDays !== null &&
+      (plan.status === 'Expired' || validRemainingDays < 0);
+    let expiryLabel = '—';
+    let expiryCategory = 'No Expiry Date';
+    let expiryClass = 'unknown';
+    if (validRemainingDays !== null) {
+      if (alreadyExpired) {
+        expiryLabel = validRemainingDays < 0 ? `${Math.abs(validRemainingDays)} Days Overdue` : 'Expired';
+        expiryCategory = 'Already Expired';
+        expiryClass = 'expired';
+      } else if (validRemainingDays === 0) {
+        expiryLabel = 'Expires Today';
+        expiryCategory = 'Expiring Today';
+        expiryClass = 'today';
+      } else if (validRemainingDays <= 5) {
+        expiryLabel = `${validRemainingDays} Days Left`;
+        expiryCategory = 'Expiring Soon';
+        expiryClass = 'soon';
+      } else {
+        expiryLabel = `${validRemainingDays} Days Left`;
+        expiryCategory = 'Active / Not Expiring';
+        expiryClass = 'active';
+      }
+    }
+
+    return {
+      ...plan,
+      remainingDays: validRemainingDays,
+      expiryLabel,
+      expiryCategory,
+      expiryClass,
+      whatsappUrl: this.whatsAppUrl(plan)
+    };
+  }
+
+  private whatsAppUrl(plan: any): string {
     const phone = String(plan.member?.phone || '').replace(/\D/g, '');
-    if (!phone) return '';
-    const message = `Hello ${plan.member?.fullName || 'Client'}, this is a reminder that your ${plan.packageName || 'personal training'} plan expires on ${new Date(plan.expiryDate).toLocaleDateString('en-IN')}. Please renew it at your convenience.`;
+    if (!phone || !plan.expiryDate) return '';
+    const expiryDate = new Date(plan.expiryDate);
+    if (!Number.isFinite(expiryDate.getTime())) return '';
+    const dateLabel = new Intl.DateTimeFormat('en-IN', {
+      timeZone: 'Asia/Kolkata'
+    }).format(expiryDate);
+    const message = `Hello ${plan.member?.fullName || 'Client'}, this is a reminder that your ${plan.packageName || 'personal training'} plan expires on ${dateLabel}. Please renew it at your convenience.`;
     return `https://wa.me/${phone}?text=${encodeURIComponent(message)}`;
   }
 }

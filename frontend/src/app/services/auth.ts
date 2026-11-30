@@ -1,6 +1,6 @@
 import { Injectable } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
-import { Observable, finalize, shareReplay, tap } from 'rxjs';
+import { Observable, finalize, shareReplay, tap, timeout } from 'rxjs';
 import { environment } from '../../environments/environment';
 
 const SESSION_REFERENCE_KEY = 'ssfm_session_reference';
@@ -10,6 +10,8 @@ export class AuthService {
   private readonly apiUrl = `${environment.apiUrl}/auth`;
   private authenticated = false;
   private profileRequest?: Observable<any>;
+  private profileCache?: Observable<any>;
+  private profileCacheExpiresAt = 0;
 
   constructor(private readonly http: HttpClient) {}
 
@@ -24,16 +26,26 @@ export class AuthService {
   }
 
   getProfile(): Observable<any> {
+    if (this.profileCache && this.profileCacheExpiresAt > Date.now()) {
+      return this.profileCache;
+    }
+    if (this.profileCache && this.profileCacheExpiresAt <= Date.now()) {
+      this.profileCache = undefined;
+      this.profileCacheExpiresAt = 0;
+    }
     if (!this.profileRequest) {
       let request: Observable<any>;
       request = this.http.get<any>(`${this.apiUrl}/profile`, {
         params: { _cacheBust: Date.now() }
       }).pipe(
+        timeout(12000),
         tap(response => {
           if (response?.success && response?.session?.id) {
             this.authenticated = true;
             this.writeSessionReference(response.session.id);
             this.storeProfile(response);
+            this.profileCache = request;
+            this.profileCacheExpiresAt = Date.now() + 30000;
           }
         }),
         finalize(() => {
@@ -127,6 +139,8 @@ export class AuthService {
   clearLocalSession(): void {
     this.authenticated = false;
     this.profileRequest = undefined;
+    this.profileCache = undefined;
+    this.profileCacheExpiresAt = 0;
     localStorage.removeItem('token');
     localStorage.removeItem('owner');
     localStorage.removeItem('business');
@@ -137,6 +151,8 @@ export class AuthService {
     if (!response?.success || !response?.session?.id) return;
     this.authenticated = true;
     this.profileRequest = undefined;
+    this.profileCache = undefined;
+    this.profileCacheExpiresAt = 0;
     this.storeProfile(response);
     this.writeSessionReference(response.session.id);
     localStorage.removeItem('token');

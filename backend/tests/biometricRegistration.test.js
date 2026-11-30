@@ -11,6 +11,7 @@ const BiometricCredential = require('../models/BiometricCredential');
 const BiometricEnrollmentLock = require('../models/BiometricEnrollmentLock');
 const {
   getFaceStatus,
+  getFaceStatuses,
   getFaceDuplicateReport,
   registerFace,
   removeFace
@@ -53,6 +54,55 @@ const request = (body = {}) => ({
   tenantId,
   owner: { _id: ownerId, tenantId, businessId, role: 'owner' },
   body
+});
+
+test('batch face status rejects invalid IDs and is tenant and business scoped', async t => {
+  const originalMemberFind = Member.find;
+  const originalCredentialFind = BiometricCredential.find;
+  t.after(() => {
+    Member.find = originalMemberFind;
+    BiometricCredential.find = originalCredentialFind;
+  });
+
+  let memberFilter;
+  let credentialFilter;
+  Member.find = filter => {
+    memberFilter = filter;
+    return {
+      select: () => ({
+        lean: async () => [{ _id: memberId }]
+      })
+    };
+  };
+  BiometricCredential.find = filter => {
+    credentialFilter = filter;
+    return {
+      sort: () => ({
+        select: () => ({
+          lean: async () => []
+        })
+      })
+    };
+  };
+
+  const res = response();
+  await getFaceStatuses({
+    tenantId,
+    owner: { businessId, tenantId, role: 'owner' },
+    query: { memberIds: `${memberId},invalid` }
+  }, res);
+
+  assert.equal(res.statusCode, 200);
+  assert.deepEqual(res.body.statuses[memberId], {
+    status: 'NotRegistered',
+    registeredAt: null
+  });
+  assert.equal(memberFilter.tenantId, tenantId);
+  assert.equal(memberFilter.businessId, businessId);
+  assert.equal(memberFilter.deletedAt, null);
+  assert.equal(credentialFilter.tenantId, tenantId);
+  assert.equal(credentialFilter.businessId, businessId);
+  assert.equal(credentialFilter.memberId.$in[0], memberId);
 });
 
 test('face status is read only for a member in the owner tenant and business', async t => {

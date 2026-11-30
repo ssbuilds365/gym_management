@@ -6,9 +6,9 @@
     <article><span>Already Expired</span><strong>{{ summary.alreadyExpired }}</strong></article>
   </div>
   <p class="error" *ngIf="error" role="alert">{{ error }} <button type="button" (click)="load()">Retry</button></p>
-  <div class="loading-state" *ngIf="loading">Loading personal training plans…</div>
+  <div class="loading-state" *ngIf="loading" role="status" aria-live="polite">Loading personal training plans…</div>
   <div class="expiring-controls">
-    <input type="search" [(ngModel)]="search" (ngModelChange)="onFilterChange()" placeholder="Search client, phone or plan">
+    <input type="search" [(ngModel)]="search" (ngModelChange)="onSearchChange()" placeholder="Search client, phone or plan">
     <select [(ngModel)]="status" (ngModelChange)="onFilterChange()" aria-label="Status">
       <option value="">All statuses</option>
       <option value="Active">Active</option>
@@ -21,24 +21,24 @@
     <table>
       <thead><tr><th>Client</th><th>Client ID</th><th>Phone</th><th>Plan</th><th>Expiry</th><th>Remaining</th><th>Agreed Fee</th><th>Paid Amount</th><th>Pending Amount</th><th>Payment Status</th><th>Actions</th></tr></thead>
       <tbody>
-        <tr *ngFor="let plan of plans">
-          <td>{{ plan.member?.fullName }}</td>
-          <td>{{ plan.member?.memberId || plan.member?._id }}</td>
-          <td>{{ plan.member?.phone || '—' }}</td>
-          <td>{{ plan.packageName }}</td>
-          <td>{{ plan.expiryDate | date:'mediumDate' }}</td>
-          <td>{{ plan.remainingDays <= 0 ? 'Expires Today' : (plan.remainingDays + ' Days Left') }}</td>
-          <td>{{ plan.agreedFee | currency:'INR':'symbol':'1.0-2' }}</td>
-          <td>{{ plan.paidAmount | currency:'INR':'symbol':'1.0-2' }}</td>
-          <td>{{ plan.pendingAmount | currency:'INR':'symbol':'1.0-2' }}</td>
-          <td><span class="expiring-status" [class.partial]="plan.paymentStatus === 'Partially Paid'">{{ plan.paymentStatus }}</span></td>
-          <td class="expiring-actions">
+        <tr *ngFor="let plan of plans; trackBy: trackByPlan">
+          <td data-label="Client">{{ plan.member?.fullName }}</td>
+          <td data-label="Client ID">{{ plan.member?.memberId || plan.member?._id }}</td>
+          <td data-label="Phone">{{ plan.member?.phone || '—' }}</td>
+          <td data-label="Plan">{{ plan.packageName }}</td>
+          <td data-label="Expiry">{{ plan.expiryDate ? (plan.expiryDate | date:'mediumDate':timeZone) : '—' }}</td>
+          <td data-label="Remaining"><span class="expiry-label" [ngClass]="plan.expiryClass">{{ plan.expiryLabel }}</span><small>{{ plan.expiryCategory }}</small></td>
+          <td data-label="Agreed Fee">{{ plan.agreedFee | currency:'INR':'symbol':'1.0-2' }}</td>
+          <td data-label="Paid Amount">{{ plan.paidAmount | currency:'INR':'symbol':'1.0-2' }}</td>
+          <td data-label="Pending Amount">{{ plan.pendingAmount | currency:'INR':'symbol':'1.0-2' }}</td>
+          <td data-label="Payment Status"><span class="expiring-status" [class.partial]="plan.paymentStatus === 'Partially Paid'">{{ plan.paymentStatus }}</span></td>
+          <td data-label="Actions" class="expiring-actions">
             <button type="button" (click)="viewMember(plan.member?._id)">View Member</button>
             <button type="button" (click)="renewPlan(plan.member?._id)">Renew Plan</button>
-            <a *ngIf="whatsAppUrl(plan)" [href]="whatsAppUrl(plan)" target="_blank" rel="noopener">WhatsApp</a>
+            <a *ngIf="plan.whatsappUrl" [href]="plan.whatsappUrl" target="_blank" rel="noopener">WhatsApp</a>
           </td>
         </tr>
-        <tr *ngIf="!loading && !plans.length"><td colspan="11" class="empty">No personal training plans are expiring right now.</td></tr>
+        <tr *ngIf="!loading && !error && !plans.length"><td colspan="11" class="empty">No personal training plans found.</td></tr>
       </tbody>
     </table>
   </div>

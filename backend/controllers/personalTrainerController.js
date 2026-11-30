@@ -325,7 +325,9 @@ exports.getPTMemberAttendanceReport = async (req, res) => {
         { attendanceDate: { $exists: false }, checkIn: { $gte: monthStart, $lt: nextStart } },
         { attendanceDate: null, checkIn: { $gte: monthStart, $lt: nextStart } }
       ]
-    }).sort({ attendanceDate: 1, checkIn: 1 }).lean();
+    }).select('attendanceDate checkIn checkOut durationMinutes status attendanceType')
+      .sort({ attendanceDate: 1, checkIn: 1 })
+      .lean();
 
     const byDate = new Map();
     for (const row of attendance) {
@@ -334,16 +336,13 @@ exports.getPTMemberAttendanceReport = async (req, res) => {
       const parts = getLocalDateParts(new Date(reference), timeZone);
       const key = `${parts.year}-${String(parts.month).padStart(2, '0')}-${String(parts.day).padStart(2, '0')}`;
       const existing = byDate.get(key);
-      if (!existing || (row.checkIn && existing.checkIn && new Date(row.checkIn) < new Date(existing.checkIn))) {
+      if (!existing || (row.checkIn && (!existing.checkIn || new Date(row.checkIn) < new Date(existing.checkIn)))) {
         byDate.set(key, row);
       }
     }
 
     const nowParts = getLocalDateParts(new Date(), timeZone);
     const todayKey = `${nowParts.year}-${String(nowParts.month).padStart(2, '0')}-${String(nowParts.day).padStart(2, '0')}`;
-    const joiningParts = member.joiningDate ? getLocalDateParts(new Date(member.joiningDate), timeZone) : null;
-    const joiningKey = joiningParts ? `${joiningParts.year}-${String(joiningParts.month).padStart(2, '0')}-${String(joiningParts.day).padStart(2, '0')}` : null;
-    const daysInMonth = new Date(Date.UTC(year, month, 0)).getUTCDate();
     const daily = [];
     let presentDays = 0;
     let absentDays = 0;
@@ -353,21 +352,11 @@ exports.getPTMemberAttendanceReport = async (req, res) => {
     let totalWorkingMinutes = 0;
     let totalAttendanceRecords = 0;
 
-    for (let day = 1; day <= daysInMonth; day += 1) {
-      const key = `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
-      const record = byDate.get(key);
+    for (const [key, record] of byDate) {
       if (record) totalAttendanceRecords += 1;
       const future = key > todayKey;
-      const beforeJoining = joiningKey && key < joiningKey;
-      let status = future ? 'Not Scheduled/Future' : 'No Attendance Record';
-      if (record) {
-        status = record.status === 'Half Day' ? 'Half Day'
-          : record.status === 'Leave' ? 'Approved Leave'
-          : record.status === 'Absent' ? 'Absent'
-          : 'Present';
-      } else if (beforeJoining || future) {
-        status = 'Not Scheduled/Future';
-      }
+      const status = record.status || 'Present';
+      const summaryStatus = status === 'Late' ? 'Present' : status === 'Leave' ? 'Approved Leave' : status;
       let workingMinutes = 0;
       if (record?.checkIn) {
         const checkIn = new Date(record.checkIn);
@@ -375,20 +364,20 @@ exports.getPTMemberAttendanceReport = async (req, res) => {
         if (checkOut && checkOut >= checkIn) workingMinutes = Math.floor((checkOut - checkIn) / 60000);
         totalWorkingMinutes += workingMinutes;
       }
-      if (!future && !beforeJoining && member.status === 'Active') {
-        if (status === 'Present') {
+      if (!future && member.status === 'Active') {
+        if (summaryStatus === 'Present') {
           eligibleWorkingDays += 1;
           presentEquivalent += 1;
           presentDays += 1;
-        } else if (status === 'Half Day') {
+        } else if (summaryStatus === 'Half Day') {
           eligibleWorkingDays += 1;
           presentEquivalent += 0.5;
           halfDays += 1;
-        } else if (status === 'Absent') {
+        } else if (summaryStatus === 'Absent') {
           eligibleWorkingDays += 1;
           absentDays += 1;
-        } else if (status === 'Approved Leave') {
-          // Approved leave is excluded from the Gym Owner equivalent denominator.
+        } else if (summaryStatus === 'Approved Leave') {
+          // Leave remains outside the existing percentage denominator.
         }
       }
       daily.push({
@@ -404,6 +393,7 @@ exports.getPTMemberAttendanceReport = async (req, res) => {
     const attendancePercentage = eligibleWorkingDays
       ? Number(((presentEquivalent / eligibleWorkingDays) * 100).toFixed(2))
       : 0;
+    daily.sort((left, right) => left.date.localeCompare(right.date));
     return res.json({
       success: true,
       businessName: business.businessName,
@@ -539,7 +529,6 @@ exports.getDashboardFinancials = async (req, res) => {
       if (!business) return;
       const timeZone = isValidTimeZone(business.timeZone) ? business.timeZone : DEFAULT_TIME_ZONE;
       const includePending = req.query.includePending !== 'false';
-      if (includePending) await synchronizePersonalTrainerMonthlyDues(req, timeZone);
       const period = resolveReportPeriod({
         period: req.query.period || 'month',
         from: req.query.from,
@@ -757,7 +746,8 @@ exports.getDashboardExpiringPlans = async (req, res) => {
       const packageFilter = {
         tenantId: req.tenantId,
         businessId: req.owner.businessId,
-        status: { $ne: 'Cancelled' }
+        status: { $ne: 'Cancelled' },
+        endDate: { $type: 'date' }
       };
       if (!isViewAll) {
         packageFilter.status = 'Active';
@@ -777,6 +767,7 @@ exports.getDashboardExpiringPlans = async (req, res) => {
         const [planResult, summaryResult] = await Promise.all([
           TrainerPTPackage.aggregate([
             { $match: packageFilter },
+            { $project: { _id: 1, memberId: 1, packageName: 1, endDate: 1, totalFeeMinor: 1, status: 1 } },
             {
               $lookup: {
                 from: Member.collection.name,
@@ -825,6 +816,7 @@ exports.getDashboardExpiringPlans = async (req, res) => {
                             $expr: { $eq: ['$packageId', '$$packageId'] }
                           }
                         },
+                        { $project: { amountMinor: 1, 'refunds.amountMinor': 1 } },
                         {
                           $addFields: {
                             netAmountMinor: {
@@ -867,7 +859,8 @@ exports.getDashboardExpiringPlans = async (req, res) => {
               $match: {
                 tenantId: req.tenantId,
                 businessId: req.owner.businessId,
-                status: { $ne: 'Cancelled' }
+                status: { $ne: 'Cancelled' },
+                endDate: { $type: 'date' }
               }
             },
             {
@@ -947,6 +940,7 @@ exports.getDashboardExpiringPlans = async (req, res) => {
         const counts = summaryResult[0] || {};
         return res.json({
           success: true,
+          timeZone,
           expiringPlans: plans,
           summary: {
             expiringInNext5Days: counts.expiringInNext5Days || 0,
@@ -1025,7 +1019,8 @@ exports.getDashboardExpiringPlans = async (req, res) => {
           const allRelevant = await TrainerPTPackage.find({
             tenantId: req.tenantId,
             businessId: req.owner.businessId,
-            status: { $ne: 'Cancelled' }
+            status: { $ne: 'Cancelled' },
+            endDate: { $type: 'date' }
           }).select('_id status endDate').lean();
           const summary = {
             expiringInNext5Days: allRelevant.filter(pkg => pkg.status === 'Active' && pkg.endDate >= ptWindow.start && pkg.endDate < ptWindow.endExclusive).length,
@@ -1034,6 +1029,7 @@ exports.getDashboardExpiringPlans = async (req, res) => {
           };
           return res.json({
             success: true,
+            timeZone,
             expiringPlans: expiringPlans.slice(0, 5),
             summary
           });
@@ -1044,7 +1040,8 @@ exports.getDashboardExpiringPlans = async (req, res) => {
       const allRelevant = await TrainerPTPackage.find({
         tenantId: req.tenantId,
         businessId: req.owner.businessId,
-        status: { $ne: 'Cancelled' }
+        status: { $ne: 'Cancelled' },
+        endDate: { $type: 'date' }
       }).select('_id status endDate').lean();
       const summary = {
         expiringInNext5Days: allRelevant.filter(pkg => pkg.status === 'Active' && pkg.endDate >= ptWindow.start && pkg.endDate < ptWindow.endExclusive).length,
@@ -1053,6 +1050,7 @@ exports.getDashboardExpiringPlans = async (req, res) => {
       };
       return res.json({
         success: true,
+        timeZone,
         expiringPlans: pagedPlans,
         summary,
         pagination: { page, limit, total, totalPages: Math.max(1, Math.ceil(total / limit)) }
@@ -1205,6 +1203,7 @@ exports.listSessions = async (req, res) => {
 };
 
 exports.createSession = async (req, res) => {
+  let scheduleIdForCleanup = null;
   try {
     const business = await ensurePersonalTrainer(req, res);
     if (!business) return;
@@ -1214,7 +1213,14 @@ exports.createSession = async (req, res) => {
       repeat = 'none', endDate = '', weekdays = []
     } = req.body || {};
     if (!validId(memberId)) return res.status(400).json({ success: false, message: 'Select a valid client' });
-    if (!String(title || '').trim()) return res.status(400).json({ success: false, message: 'Session title is required' });
+    const sessionTitle = String(title || '').trim();
+    const sessionNotes = String(notes || '').trim();
+    if (!sessionTitle || sessionTitle.length > 120) {
+      return res.status(400).json({ success: false, message: 'Session title is required and must be 120 characters or fewer' });
+    }
+    if (sessionNotes.length > 2000) {
+      return res.status(400).json({ success: false, message: 'Notes must be 2,000 characters or fewer' });
+    }
     const startAt = parseLocalDateTime(date, startTime, timeZone);
     const endAt = parseLocalDateTime(date, endTime, timeZone);
     if (!startAt || !endAt) return res.status(400).json({ success: false, message: 'Enter a valid date and time' });
@@ -1236,12 +1242,48 @@ exports.createSession = async (req, res) => {
     }).select('_id').lean();
     if (!member) return res.status(404).json({ success: false, message: 'Client not found in this business' });
     const normalizedWeekdays = Array.isArray(weekdays)
-      ? weekdays.map(Number).filter(day => Number.isInteger(day) && day >= 0 && day <= 6)
+      ? [...new Set(weekdays.map(Number).filter(day => Number.isInteger(day) && day >= 0 && day <= 6))]
       : [];
     const dates = repeat === 'none'
       ? [date]
       : getScheduleDates(date, endDate, repeat, normalizedWeekdays);
     if (!dates.length) return res.status(400).json({ success: false, message: 'No valid recurring dates were found' });
+
+    const occurrences = dates.map(occurrenceDate => {
+      const occurrenceStart = parseLocalDateTime(occurrenceDate, startTime, timeZone);
+      const occurrenceEnd = parseLocalDateTime(occurrenceDate, endTime, timeZone);
+      if (!occurrenceStart || !occurrenceEnd || occurrenceEnd <= occurrenceStart) {
+        return null;
+      }
+      return {
+        occurrenceDate,
+        startAt: occurrenceStart,
+        endAt: occurrenceEnd
+      };
+    });
+    if (occurrences.some(occurrence => !occurrence)) {
+      return res.status(400).json({ success: false, message: 'One or more recurring dates are invalid' });
+    }
+
+    const validOccurrences = occurrences;
+    const conflicts = await TrainerSession.find({
+      tenantId: req.tenantId,
+      businessId: req.owner.businessId,
+      ownerId: req.owner._id,
+      status: { $ne: 'Cancelled' },
+      startAt: { $lt: validOccurrences[validOccurrences.length - 1].endAt },
+      endAt: { $gt: validOccurrences[0].startAt }
+    }).select('startAt endAt').lean();
+    const conflict = validOccurrences.find(occurrence => conflicts.some(existing =>
+      existing.startAt < occurrence.endAt && existing.endAt > occurrence.startAt
+    ));
+    if (conflict) {
+      return res.status(409).json({
+        success: false,
+        code: 'SESSION_OVERLAP',
+        message: `This time overlaps another session on ${conflict.occurrenceDate}`
+      });
+    }
 
     let schedule = null;
     if (repeat !== 'none') {
@@ -1250,7 +1292,7 @@ exports.createSession = async (req, res) => {
         businessId: req.owner.businessId,
         ownerId: req.owner._id,
         memberId: member._id,
-        title: String(title).trim(),
+        title: sessionTitle,
         startDate: date,
         endDate: endDate || '',
         startTime,
@@ -1258,57 +1300,61 @@ exports.createSession = async (req, res) => {
         repeat,
         weekdays: normalizedWeekdays,
         timezone: timeZone,
-        notes: String(notes).trim().slice(0, 2000),
+        notes: sessionNotes,
         status: 'Active'
       });
+      scheduleIdForCleanup = schedule._id;
     }
 
-    const occurrences = [];
-    for (const occurrenceDate of dates) {
-      const occurrenceStart = parseLocalDateTime(occurrenceDate, startTime, timeZone);
-      const occurrenceEnd = parseLocalDateTime(occurrenceDate, endTime, timeZone);
-      if (!occurrenceStart || !occurrenceEnd || occurrenceEnd <= occurrenceStart) continue;
-      const overlap = await TrainerSession.findOne({
-        tenantId: req.tenantId,
-        businessId: req.owner.businessId,
-        ownerId: req.owner._id,
-        status: { $ne: 'Cancelled' },
-        startAt: { $lt: occurrenceEnd },
-        endAt: { $gt: occurrenceStart }
-      }).lean();
-      if (overlap) {
-        if (schedule) await TrainerSessionSchedule.findByIdAndDelete(schedule._id);
-        return res.status(409).json({ success: false, code: 'SESSION_OVERLAP', message: `This time overlaps another session on ${occurrenceDate}` });
-      }
-      occurrences.push({
-        tenantId: req.tenantId,
-        businessId: req.owner.businessId,
-        ownerId: req.owner._id,
-        memberId: member._id,
-        scheduleId: schedule ? schedule._id : null,
-        title: String(title).trim(),
-        startAt: occurrenceStart,
-        endAt: occurrenceEnd,
-        notes: String(notes).trim().slice(0, 2000),
-        status: 'Scheduled'
-      });
-    }
-    await TrainerSession.insertMany(occurrences);
-    const createdIds = await TrainerSession.find({
+    const createdSessions = await TrainerSession.insertMany(validOccurrences.map(occurrence => ({
       tenantId: req.tenantId,
       businessId: req.owner.businessId,
       ownerId: req.owner._id,
+      memberId: member._id,
       scheduleId: schedule ? schedule._id : null,
-      startAt: { $gte: startAt }
-    }).sort({ startAt: 1 }).limit(dates.length).lean();
+      title: sessionTitle,
+      startAt: occurrence.startAt,
+      endAt: occurrence.endAt,
+      notes: sessionNotes,
+      status: 'Scheduled'
+    })));
+    scheduleIdForCleanup = null;
     return res.status(201).json({
       success: true,
       scheduleId: schedule ? schedule._id : null,
-      sessionsCreated: createdIds.length,
-      session: createdIds[0] || null
+      sessionsCreated: createdSessions.length,
+      session: createdSessions[0] || null
     });
   } catch (error) {
     console.error('Create trainer session error:', error);
+    if (scheduleIdForCleanup) {
+      try {
+        await TrainerSession.deleteMany({
+          tenantId: req.tenantId,
+          businessId: req.owner.businessId,
+          ownerId: req.owner._id,
+          scheduleId: scheduleIdForCleanup
+        });
+        await TrainerSessionSchedule.deleteOne({
+          _id: scheduleIdForCleanup,
+          tenantId: req.tenantId,
+          businessId: req.owner.businessId,
+          ownerId: req.owner._id
+        });
+      } catch (cleanupError) {
+        console.error('Clean up failed trainer session creation:', cleanupError);
+      }
+    }
+    if (error?.name === 'ValidationError') {
+      const validationMessage = Object.values(error.errors || {})
+        .map(item => item.message)
+        .filter(Boolean)
+        .join('; ');
+      return res.status(400).json({
+        success: false,
+        message: validationMessage || 'Session details are invalid'
+      });
+    }
     return res.status(500).json({ success: false, message: 'Unable to create session' });
   }
 };
@@ -2199,7 +2245,6 @@ exports.getPTEligibleMembers = async (req, res) => {
     const business = await ensurePersonalTrainer(req, res);
     if (!business) return;
     const search = String(req.query.search || '').trim().slice(0, 100);
-    await synchronizePersonalTrainerMonthlyDues(req, isValidTimeZone(business.timeZone) ? business.timeZone : DEFAULT_TIME_ZONE);
     const dueRows = await TrainerMonthlyDue.find({
       tenantId: req.tenantId,
       businessId: req.owner.businessId,
@@ -2513,9 +2558,6 @@ exports.listPersonalTrainerPendingDues = async (req, res) => {
     if (!business) return;
     const now = new Date();
     const timeZone = isValidTimeZone(business.timeZone) ? business.timeZone : DEFAULT_TIME_ZONE;
-    if (String(req.query.sync).toLowerCase() !== 'false') {
-      await synchronizePersonalTrainerMonthlyDues(req, timeZone);
-    }
     const page = Math.max(1, Number.parseInt(req.query.page, 10) || 1);
     const limit = Math.min(50, Math.max(1, Number.parseInt(req.query.limit, 10) || 25));
     const filter = {

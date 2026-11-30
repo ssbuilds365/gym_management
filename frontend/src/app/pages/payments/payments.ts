@@ -16,7 +16,6 @@ import { PaymentService } from '../../services/payment';
 import { DashboardService } from '../../services/dashboard';
 import { ManagementService } from '../../services/management';
 import { environment } from '../../../environments/environment';
-import { jsPDF } from 'jspdf';
 import { GST_STATES } from '../../utils/gst-states';
 import { PersonalTrainerService } from '../../services/personal-trainer';
 
@@ -633,7 +632,8 @@ export class Payments implements OnInit, OnChanges, OnDestroy {
     })}`;
   }
 
-  private createReceiptPdf(receipt: any): void {
+  private async createReceiptPdf(receipt: any): Promise<void> {
+    const { jsPDF } = await import('jspdf');
     if (this.businessType === 'Personal Trainer') {
       const pdf = new jsPDF({ unit: 'mm', format: 'a4' });
       let y = 18;

@@ -17,7 +17,6 @@ import type { BrowserMultiFormatReader, IScannerControls } from '@zxing/browser'
 
 import { AttendanceService } from '../../services/attendance';
 import { MemberService } from '../../services/member';
-import { jsPDF } from 'jspdf';
 import { environment } from '../../../environments/environment';
 import { Observable, finalize, map } from 'rxjs';
 
@@ -573,7 +572,8 @@ export class Attendance implements OnInit, OnDestroy, OnChanges {
     'Status'
   ];
 
-  exportPdf(): void {
+  async exportPdf(): Promise<void> {
+    const { jsPDF } = await import('jspdf');
     this.withExportRows(attendance => {
       const context = this.getExportContext();
       const records = this.getExportRecords(attendance);

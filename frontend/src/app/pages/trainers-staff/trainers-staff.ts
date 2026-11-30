@@ -10,7 +10,6 @@ import {
 } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { finalize, Subscription } from 'rxjs';
-import { jsPDF } from 'jspdf';
 import { ManagementService } from '../../services/management';
 
 interface TeamRecord {
@@ -1160,7 +1159,7 @@ export class TrainersStaff implements OnInit, OnChanges, OnDestroy {
     });
   }
 
-  exportReport(format: 'csv' | 'excel' | 'pdf' | 'print'): void {
+  async exportReport(format: 'csv' | 'excel' | 'pdf' | 'print'): Promise<void> {
     const columns = [
       'Type', 'Name', 'Phone', 'Email', 'Joining Date', 'Specialization',
       'Designation / Department', 'Assigned Member Count', 'Assigned Members', 'Status', 'Salary / Commission'
@@ -1193,6 +1192,7 @@ export class TrainersStaff implements OnInit, OnChanges, OnDestroy {
       return;
     }
     if (format === 'pdf') {
+      const { jsPDF } = await import('jspdf');
       const pdf = new jsPDF({ orientation: 'landscape' });
       pdf.setFontSize(16);
       pdf.text(this.businessName, 14, 15);

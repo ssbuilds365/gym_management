@@ -57,48 +57,6 @@ exports.getEligiblePaymentMembers = async (req, res) => {
         return res.json({ success: true, category, members });
       }
     }
-    if (category === 'personal-training') {
-      const packages = await TrainerPTPackage.find({
-        tenantId,
-        businessId,
-        status: { $ne: 'Cancelled' }
-      }).select('_id memberId startDate totalFeeMinor collectedAmountMinor').lean();
-      await Promise.all(packages.map(async ptPackage => {
-        if (!ptPackage.memberId || !ptPackage.startDate) return;
-        const start = new Date(ptPackage.startDate);
-        if (Number.isNaN(start.getTime())) return;
-        const billingMonth = start.getUTCMonth() + 1;
-        const billingYear = start.getUTCFullYear();
-        const collectedMinor = Math.max(0, Math.min(
-          ptPackage.totalFeeMinor || 0,
-          ptPackage.collectedAmountMinor || 0
-        ));
-        const remainingMinor = Math.max(0, (ptPackage.totalFeeMinor || 0) - collectedMinor);
-        await TrainerMonthlyDue.updateOne({
-          tenantId,
-          businessId,
-          memberId: ptPackage.memberId,
-          packageId: ptPackage._id,
-          billingMonth,
-          billingYear
-        }, {
-          $setOnInsert: {
-            tenantId,
-            businessId,
-            trainerId: req.owner._id,
-            memberId: ptPackage.memberId,
-            packageId: ptPackage._id,
-            billingMonth,
-            billingYear,
-            dueDate: new Date(Date.UTC(billingYear, billingMonth - 1, 1)),
-            agreedFeeMinor: ptPackage.totalFeeMinor || 0,
-            confirmedPaidMinor: collectedMinor,
-            remainingMinor,
-            status: remainingMinor === 0 ? 'PAID' : collectedMinor > 0 ? 'PARTIALLY PAID' : 'UNPAID'
-          }
-        }, { upsert: true });
-      }));
-    }
     const members = category === 'gym-membership'
       ? await MemberMembership.aggregate([
           {

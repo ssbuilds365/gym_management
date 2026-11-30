@@ -2,7 +2,6 @@ import { CommonModule } from '@angular/common';
 import { ChangeDetectorRef, Component, OnDestroy, OnInit } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { finalize, of, Subscription, switchMap } from 'rxjs';
-import { jsPDF } from 'jspdf';
 import { ExpenseQuery, ExpenseService } from '../../services/expense';
 
 interface ExpenseCategory {
@@ -696,7 +695,8 @@ export class ExpenseTracker implements OnInit, OnDestroy {
       });
   }
 
-  private createPdf(rows: ExpenseRecord[]): void {
+  private async createPdf(rows: ExpenseRecord[]): Promise<void> {
+    const { jsPDF } = await import('jspdf');
     const pdf = new jsPDF({ unit: 'mm', format: 'a4' });
     const margin = 14;
     const pageHeight = pdf.internal.pageSize.getHeight();
