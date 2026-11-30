@@ -34,6 +34,7 @@ export class PersonalTrainerShell implements OnDestroy {
     { label: 'Members', path: 'members', icon: '♙' },
     { label: 'Attendance', path: 'attendance', icon: '◷' },
     { label: 'Payments & Fees', path: 'payments', icon: '₹' },
+    { label: 'Pending Payments', path: 'pending-payments', icon: '!' },
     { label: 'Expense Tracker', path: 'expenses', icon: '₹' },
     { label: 'Enquiry Management', path: 'enquiries', icon: '◎' },
     { label: 'Global Message', path: 'messages', icon: '◉' },

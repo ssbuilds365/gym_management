@@ -30,6 +30,9 @@ const {
   searchPTMembersForAttendance,
   getPTMemberAttendanceReport,
   getPTBirthdays
+  , generatePersonalTrainerMonthlyDues,
+  listPersonalTrainerPendingDues,
+  collectPersonalTrainerDuePayment
 } = require('../controllers/personalTrainerController');
 
 const router = express.Router();
@@ -53,6 +56,9 @@ router.get('/payments/overview', getPTPaymentOverview);
 router.get('/payments/eligible-members', getPTEligibleMembers);
 router.get('/payments/:paymentId/receipt', getPTPaymentReceipt);
 router.get('/reports', getPTReportOverview);
+router.post('/dues/generate', generatePersonalTrainerMonthlyDues);
+router.get('/dues/pending', listPersonalTrainerPendingDues);
+router.post('/dues/collect', collectPersonalTrainerDuePayment);
 router.get('/sessions', listSessions);
 router.post('/sessions', createSession);
 router.put('/sessions/:id', updateSession);

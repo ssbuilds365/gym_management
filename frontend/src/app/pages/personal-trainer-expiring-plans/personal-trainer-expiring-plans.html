@@ -1,11 +1,12 @@
 <section class="pt-expiring">
-  <header><div><span>PERSONAL TRAINING</span><h2>Personal Training Plans Expiring Soon</h2><p>Dates use Asia/Kolkata.</p></div></header>
+  <header><div><span>PERSONAL TRAINING</span><h2>Personal Training Plans Expiring Soon</h2><p>Monitor client training plans and manage renewals. Dates use Asia/Kolkata.</p></div></header>
   <div class="expiring-summary" *ngIf="summary">
     <article><span>Expiring in Next 5 Days</span><strong>{{ summary.expiringInNext5Days }}</strong></article>
     <article><span>Expiring Today</span><strong>{{ summary.expiringToday }}</strong></article>
     <article><span>Already Expired</span><strong>{{ summary.alreadyExpired }}</strong></article>
   </div>
-  <p class="error" *ngIf="error">{{ error }}</p>
+  <p class="error" *ngIf="error" role="alert">{{ error }} <button type="button" (click)="load()">Retry</button></p>
+  <div class="loading-state" *ngIf="loading">Loading personal training plans…</div>
   <div class="expiring-controls">
     <input type="search" [(ngModel)]="search" (ngModelChange)="onFilterChange()" placeholder="Search client, phone or plan">
     <select [(ngModel)]="status" (ngModelChange)="onFilterChange()" aria-label="Status">
@@ -14,10 +15,11 @@
       <option value="Expired">Expired</option>
     </select>
     <input type="date" [(ngModel)]="expiry" (ngModelChange)="onFilterChange()" aria-label="Expiry date">
+    <button type="button" class="clear-expiring-filters" (click)="clearFilters()">Clear Filters</button>
   </div>
   <div class="table">
     <table>
-      <thead><tr><th>Client</th><th>Client ID</th><th>Phone</th><th>Plan</th><th>Expiry</th><th>Remaining</th><th>Agreed Fee</th><th>Payment Status</th><th>Actions</th></tr></thead>
+      <thead><tr><th>Client</th><th>Client ID</th><th>Phone</th><th>Plan</th><th>Expiry</th><th>Remaining</th><th>Agreed Fee</th><th>Paid Amount</th><th>Pending Amount</th><th>Payment Status</th><th>Actions</th></tr></thead>
       <tbody>
         <tr *ngFor="let plan of plans">
           <td>{{ plan.member?.fullName }}</td>
@@ -27,13 +29,16 @@
           <td>{{ plan.expiryDate | date:'mediumDate' }}</td>
           <td>{{ plan.remainingDays <= 0 ? 'Expires Today' : (plan.remainingDays + ' Days Left') }}</td>
           <td>{{ plan.agreedFee | currency:'INR':'symbol':'1.0-2' }}</td>
-          <td>{{ plan.paymentStatus }}</td>
+          <td>{{ plan.paidAmount | currency:'INR':'symbol':'1.0-2' }}</td>
+          <td>{{ plan.pendingAmount | currency:'INR':'symbol':'1.0-2' }}</td>
+          <td><span class="expiring-status" [class.partial]="plan.paymentStatus === 'Partially Paid'">{{ plan.paymentStatus }}</span></td>
           <td class="expiring-actions">
+            <button type="button" (click)="viewMember(plan.member?._id)">View Member</button>
             <button type="button" (click)="renewPlan(plan.member?._id)">Renew Plan</button>
             <a *ngIf="whatsAppUrl(plan)" [href]="whatsAppUrl(plan)" target="_blank" rel="noopener">WhatsApp</a>
           </td>
         </tr>
-        <tr *ngIf="!loading && !plans.length"><td colspan="9" class="empty">No relevant Personal Training plans found.</td></tr>
+        <tr *ngIf="!loading && !plans.length"><td colspan="11" class="empty">No personal training plans are expiring right now.</td></tr>
       </tbody>
     </table>
   </div>

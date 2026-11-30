@@ -405,6 +405,8 @@ totalDueAmount = 0;
       planDuration: 'Monthly',
       planStartDate: new Date().toISOString().split('T')[0],
       planExpiryDate: '',
+      billingMonth: new Date().getMonth() + 1,
+      billingYear: new Date().getFullYear(),
       paidAmount: 0
     };
   }
@@ -1551,6 +1553,13 @@ totalDueAmount = 0;
       }
       if (this.memberForm.planExpiryDate < this.memberForm.planStartDate) {
         this.errorMessage = 'Plan expiry date must be on or after the start date';
+        return;
+      }
+      const billingMonth = Number(this.memberForm.billingMonth);
+      const billingYear = Number(this.memberForm.billingYear);
+      if (!Number.isInteger(billingMonth) || billingMonth < 1 || billingMonth > 12 ||
+          !Number.isInteger(billingYear) || billingYear < 2020) {
+        this.errorMessage = 'Please select a valid billing month and year';
         return;
       }
     }

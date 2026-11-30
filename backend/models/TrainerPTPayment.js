@@ -12,6 +12,16 @@ const refundSchema = new mongoose.Schema({
   }
 }, { _id: true });
 
+const allocationSchema = new mongoose.Schema({
+  dueId: { type: mongoose.Schema.Types.ObjectId, ref: 'TrainerMonthlyDue', required: true },
+  billingMonth: { type: Number, required: true, min: 1, max: 12 },
+  billingYear: { type: Number, required: true },
+  amountMinor: { type: Number, required: true, min: 1 },
+  previousPaidMinor: { type: Number, required: true, min: 0 },
+  cumulativePaidMinor: { type: Number, required: true, min: 0 },
+  remainingBalanceMinor: { type: Number, required: true, min: 0 }
+}, { _id: false });
+
 const trainerPTPaymentSchema = new mongoose.Schema({
   tenantId: {
     type: mongoose.Schema.Types.ObjectId,
@@ -62,6 +72,7 @@ const trainerPTPaymentSchema = new mongoose.Schema({
   },
   refunds: { type: [refundSchema], default: [] },
   notes: { type: String, trim: true, maxlength: 1000, default: '' },
+  allocations: { type: [allocationSchema], default: [] },
   createdBy: {
     type: mongoose.Schema.Types.ObjectId,
     ref: 'Owner',

@@ -478,7 +478,10 @@ export class Payments implements OnInit, OnChanges, OnDestroy {
         paymentMethod: this.paymentForm.paymentMethod,
         transactionReference: this.paymentForm.transactionId,
         paymentDate: this.paymentForm.paymentDate,
-        notes: this.paymentForm.notes
+        notes: this.paymentForm.notes,
+        dueId: this.selectedPTPackage?.dueId || '',
+        billingMonth: this.selectedPTPackage?.billingMonth || null,
+        billingYear: this.selectedPTPackage?.billingYear || null
       };
       request = this.paymentService.recordPersonalTrainingPayment(this.selectedPTPackageId, {
         ...payload,

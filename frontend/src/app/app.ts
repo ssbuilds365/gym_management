@@ -3,7 +3,7 @@ import { ChangeDetectorRef, Component, OnInit, OnDestroy } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { Router, RouterOutlet, NavigationEnd } from '@angular/router';
-import { filter, finalize, Subscription } from 'rxjs';
+import { filter, finalize, Subscription, timeout } from 'rxjs';
 
 import { AuthService } from './services/auth';
 import { DashboardService } from './services/dashboard';
@@ -272,6 +272,10 @@ export class App implements OnInit, OnDestroy {
         filter(event => event instanceof NavigationEnd)
       )
       .subscribe(() => {
+        if (this.isAuthenticated && this.businessType !== 'Personal Trainer') {
+          this.selectedMenu = this.menuNameForUrl(this.router.url);
+          this.changeDetector.markForCheck();
+        }
         this.verifySession();
       });
 
@@ -307,6 +311,7 @@ export class App implements OnInit, OnDestroy {
       currentUrl.startsWith('/forgot-password') ||
       currentUrl.startsWith('/reset-password') ||
       currentUrl.startsWith('/feedback/') ||
+      currentUrl.startsWith('/public/feedback/') ||
       isAttendanceKioskUrl(currentUrl)
     ) {
       this.sessionChecking = false;
@@ -363,7 +368,7 @@ export class App implements OnInit, OnDestroy {
             this.businessName = response.business.businessName || this.appName;
             this.businessLogoUrl = response.business.logoUrl || '';
             this.configureNavigation(response.business.businessType || 'Gym');
-            this.selectedMenu = currentUrl.startsWith('/members') ? 'Members' : 'Dashboard';
+            this.selectedMenu = this.menuNameForUrl(currentUrl);
             if (this.businessType === 'Personal Trainer') {
               if (!currentUrl.startsWith('/trainer/')) {
                 const trainerPath = currentUrl.startsWith('/members') ? 'members' : 'dashboard';
@@ -403,6 +408,25 @@ export class App implements OnInit, OnDestroy {
     this.verifySession();
   }
 
+  private menuNameForUrl(url: string): string {
+    const path = url.split('?')[0].replace(/\/+$/, '');
+    const names: Record<string, string> = {
+      '/members': 'Members',
+      '/memberships': 'Membership Plans',
+      '/attendance': 'Attendance',
+      '/payments': 'Payments & Fees',
+      '/expenses': 'Expense Tracker',
+      '/enquiries': 'Enquiry Management',
+      '/messages': 'Global Message',
+      '/trainers': 'Trainers',
+      '/staff': 'Staff',
+      '/reports': 'Reports & Analytics',
+      '/settings': 'Settings',
+      '/database-storage': 'Database Storage'
+    };
+    return names[path] || 'Dashboard';
+  }
+
   backToLogin(): void {
     this.sessionActivity.stop();
     this.authService.logout().subscribe({
@@ -432,6 +456,8 @@ export class App implements OnInit, OnDestroy {
       currentUrl.startsWith('/login') ||
       currentUrl.startsWith('/forgot-password') ||
       currentUrl.startsWith('/reset-password') ||
+      currentUrl.startsWith('/feedback/') ||
+      currentUrl.startsWith('/public/feedback/') ||
       isAttendanceKioskUrl(currentUrl)
     );
   }
@@ -509,6 +535,25 @@ export class App implements OnInit, OnDestroy {
     this.selectedMenu = name;
     this.mobileMenuOpen = false;
 
+    const gymRoutes: Record<string, string> = {
+      Dashboard: '/dashboard',
+      Members: '/members',
+      'Membership Plans': '/memberships',
+      Attendance: '/attendance',
+      'Payments & Fees': '/payments',
+      'Expense Tracker': '/expenses',
+      'Enquiry Management': '/enquiries',
+      'Global Message': '/messages',
+      Trainers: '/trainers',
+      Staff: '/staff',
+      'Reports & Analytics': '/reports',
+      Settings: '/settings',
+      'Database Storage': '/database-storage'
+    };
+    if (gymRoutes[name]) {
+      void this.router.navigate([gymRoutes[name]]);
+    }
+
     if (name === 'Dashboard') {
       if (this.businessType !== 'Personal Trainer') this.loadDashboardData(true);
     }
@@ -579,6 +624,7 @@ export class App implements OnInit, OnDestroy {
 
     this.dashboardService.getDashboardStats()
       .pipe(
+        timeout(12000),
         finalize(() => {
           this.dashboardLoading = false;
           this.changeDetector.markForCheck();

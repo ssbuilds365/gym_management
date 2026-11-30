@@ -6,6 +6,7 @@ const TrainerStaff = require('../models/TrainerStaff');
 const TrainerAssignment = require('../models/TrainerAssignment');
 const TrainerPTPackage = require('../models/TrainerPTPackage');
 const TrainerPTPayment = require('../models/TrainerPTPayment');
+const TrainerMonthlyDue = require('../models/TrainerMonthlyDue');
 const { toMinorUnits, fromMinorUnits } = require('../utils/currency');
 const { netPaymentMinor, packageBalance } = require('../utils/trainerFinance');
 const { createPTReceiptSnapshot } = require('../utils/trainerPTReceipt');
@@ -205,7 +206,7 @@ exports.createTrainerPTPackage = async (req, res) => {
 exports.recordTrainerPTPayment = async (req, res) => {
   let session;
   try {
-    const { packageId } = req.params;
+    let { packageId } = req.params;
     const {
       amount,
       paymentMethod,
@@ -213,6 +214,7 @@ exports.recordTrainerPTPayment = async (req, res) => {
       paymentDate,
       notes = '',
       requestId = ''
+      , dueId = ''
     } = req.body || {};
     if (!validId(packageId)) {
       return res.status(400).json({ success: false, message: 'Invalid PT package ID' });
@@ -248,6 +250,22 @@ exports.recordTrainerPTPayment = async (req, res) => {
       notes: paymentNotes
     };
     await session.withTransaction(async () => {
+      let due = null;
+      if (dueId && validId(dueId)) {
+        due = await TrainerMonthlyDue.findOne({
+          _id: dueId,
+          tenantId: req.tenantId,
+          businessId: req.owner.businessId,
+          status: { $ne: 'PAID' },
+          remainingMinor: { $gt: 0 }
+        }).session(session);
+        if (!due) {
+          const error = new Error('Selected monthly due was not found');
+          error.statusCode = 404;
+          throw error;
+        }
+        packageId = String(due.packageId);
+      }
       const filter = {
         _id: packageId,
         tenantId: req.tenantId,
@@ -258,6 +276,14 @@ exports.recordTrainerPTPayment = async (req, res) => {
       if (!ptPackage) {
         const error = new Error('PT package not found');
         error.statusCode = 404;
+        throw error;
+      }
+      if (!due) {
+        // Legacy/direct API callers remain package-based until they explicitly supply a dueId.
+      }
+      if (due && amountMinor > due.remainingMinor) {
+        const error = new Error('Payment exceeds the selected monthly due balance');
+        error.statusCode = 409;
         throw error;
       }
 
@@ -300,6 +326,16 @@ exports.recordTrainerPTPayment = async (req, res) => {
         error.statusCode = 409;
         throw error;
       }
+      let previousDuePaidMinor = 0;
+      let cumulativeDuePaidMinor = amountMinor;
+      if (due) {
+        previousDuePaidMinor = due.confirmedPaidMinor;
+        cumulativeDuePaidMinor = previousDuePaidMinor + amountMinor;
+        due.confirmedPaidMinor = cumulativeDuePaidMinor;
+        due.remainingMinor = Math.max(0, due.agreedFeeMinor - cumulativeDuePaidMinor);
+        due.status = due.remainingMinor === 0 ? 'PAID' : 'PARTIALLY PAID';
+        await due.save({ session });
+      }
 
       const businessDetails = await Business.findById(req.tenantId)
         .select('businessType businessName phone email address logoUrl')
@@ -327,10 +363,9 @@ exports.recordTrainerPTPayment = async (req, res) => {
           error.statusCode = 404;
           throw error;
         }
-        const previousPaidMinor = previousPayments.reduce(
-          (total, payment) => total + netPaymentMinor(payment),
-          0
-        );
+        const previousPaidMinor = due
+          ? previousDuePaidMinor
+          : previousPayments.reduce((total, payment) => total + netPaymentMinor(payment), 0);
         receiptNumber = `SS-PT-${crypto.randomBytes(5).toString('hex').toUpperCase()}`;
         receiptSnapshot = createPTReceiptSnapshot({
           receiptNumber,
@@ -378,6 +413,15 @@ exports.recordTrainerPTPayment = async (req, res) => {
         paymentDate: date,
         status: 'Success',
         notes: paymentNotes,
+        ...(due ? { allocations: [{
+          dueId: due._id,
+          billingMonth: due.billingMonth,
+          billingYear: due.billingYear,
+          amountMinor,
+          previousPaidMinor: previousDuePaidMinor,
+          cumulativePaidMinor: cumulativeDuePaidMinor,
+          remainingBalanceMinor: due.remainingMinor
+        }] } : {}),
         createdBy: req.owner._id
       }], { session });
     });

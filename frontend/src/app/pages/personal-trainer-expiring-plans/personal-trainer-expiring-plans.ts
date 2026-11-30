@@ -1,7 +1,9 @@
 import { CommonModule } from '@angular/common';
 import { Component, OnInit } from '@angular/core';
 import { FormsModule } from '@angular/forms';
+import { Router } from '@angular/router';
 import { PersonalTrainerService } from '../../services/personal-trainer';
+import { timeout } from 'rxjs';
 
 @Component({
   selector: 'app-personal-trainer-expiring-plans',
@@ -22,12 +24,13 @@ export class PersonalTrainerExpiringPlans implements OnInit {
   loading = false;
   error = '';
 
-  constructor(private service: PersonalTrainerService) {}
+  constructor(private service: PersonalTrainerService, private router: Router) {}
 
   ngOnInit(): void { this.load(); }
 
   load(): void {
     this.loading = true;
+    this.error = '';
     this.service.getDashboardExpiringPlans({
       viewAll: true,
       status: this.status,
@@ -35,14 +38,19 @@ export class PersonalTrainerExpiringPlans implements OnInit {
       search: this.search,
       page: this.page,
       limit: this.limit
-    }).subscribe({
+    }).pipe(timeout(12000)).subscribe({
       next: response => {
         this.loading = false;
         this.plans = response.expiringPlans || [];
         this.summary = response.summary || null;
         this.totalPages = response.pagination?.totalPages || 1;
       },
-      error: error => { this.loading = false; this.error = error.error?.message || 'Unable to load expiring plans'; }
+      error: error => {
+        this.loading = false;
+        this.error = error?.name === 'TimeoutError'
+          ? 'Expiring plans timed out. Please retry.'
+          : error.error?.message || 'Unable to load expiring plans';
+      }
     });
   }
 
@@ -57,8 +65,21 @@ export class PersonalTrainerExpiringPlans implements OnInit {
     this.load();
   }
 
+  clearFilters(): void {
+    this.search = '';
+    this.status = '';
+    this.expiry = '';
+    this.page = 1;
+    this.load();
+  }
+
+  viewMember(memberId: string): void {
+    if (!memberId) return;
+    void this.router.navigate(['/trainer/members'], { queryParams: { memberId } });
+  }
+
   renewPlan(memberId: string): void {
-    window.location.hash = `renew-${memberId}`;
+    void this.router.navigate(['/trainer/members'], { queryParams: { renewMember: memberId } });
   }
 
   whatsAppUrl(plan: any): string {

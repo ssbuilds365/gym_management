@@ -7,6 +7,7 @@ const MemberMembership = require('../models/MemberMembership');
 const MembershipPlan = require('../models/MembershipPlan');
 const Business = require('../models/Business');
 const TrainerPTPackage = require('../models/TrainerPTPackage');
+const TrainerMonthlyDue = require('../models/TrainerMonthlyDue');
 const { toMinorUnits, fromMinorUnits } = require('../utils/currency');
 const { calculateGst, isValidStateCode } = require('../utils/gst');
 const crypto = require('crypto');
@@ -40,6 +41,64 @@ exports.getEligiblePaymentMembers = async (req, res) => {
   const tenantId = req.tenantId;
   const businessId = req.owner.businessId;
   try {
+    if (!mongoose.Types.ObjectId.isValid(String(tenantId)) ||
+        !mongoose.Types.ObjectId.isValid(String(businessId))) {
+      if (category === 'personal-training') {
+        const members = await TrainerPTPackage.aggregate([
+          { $match: { tenantId, businessId, status: { $ne: 'Cancelled' }, $expr: { $gt: ['$totalFeeMinor', '$collectedAmountMinor'] } } },
+          { $lookup: { from: 'members', let: { memberId: '$memberId' }, pipeline: [{ $match: { $expr: { $and: [{ $eq: ['$_id', '$$memberId'] }, { $eq: ['$tenantId', tenantId] }, { $eq: ['$businessId', businessId] }, { $eq: ['$deletedAt', null] }] } } }], as: 'member' } },
+          { $unwind: '$member' },
+          { $project: { member: { _id: '$member._id', fullName: '$member.fullName', phone: '$member.phone' }, ptPackage: { _id: '$_id', packageName: '$packageName', packageType: '$packageType', totalFee: { $divide: ['$totalFeeMinor', 100] }, alreadyPaid: { $divide: ['$collectedAmountMinor', 100] }, pendingAmount: { $divide: [{ $subtract: ['$totalFeeMinor', '$collectedAmountMinor'] }, 100] } } } },
+          { $sort: { 'member.fullName': 1, 'ptPackage.packageName': 1 } },
+          { $group: { _id: '$member._id', fullName: { $first: '$member.fullName' }, phone: { $first: '$member.phone' }, ptPackages: { $push: '$ptPackage' } } },
+          { $addFields: { totalFee: { $sum: '$ptPackages.totalFee' }, alreadyPaid: { $sum: '$ptPackages.alreadyPaid' }, pendingAmount: { $sum: '$ptPackages.pendingAmount' } } },
+          { $sort: { fullName: 1, _id: 1 } }
+        ]);
+        return res.json({ success: true, category, members });
+      }
+    }
+    if (category === 'personal-training') {
+      const packages = await TrainerPTPackage.find({
+        tenantId,
+        businessId,
+        status: { $ne: 'Cancelled' }
+      }).select('_id memberId startDate totalFeeMinor collectedAmountMinor').lean();
+      await Promise.all(packages.map(async ptPackage => {
+        if (!ptPackage.memberId || !ptPackage.startDate) return;
+        const start = new Date(ptPackage.startDate);
+        if (Number.isNaN(start.getTime())) return;
+        const billingMonth = start.getUTCMonth() + 1;
+        const billingYear = start.getUTCFullYear();
+        const collectedMinor = Math.max(0, Math.min(
+          ptPackage.totalFeeMinor || 0,
+          ptPackage.collectedAmountMinor || 0
+        ));
+        const remainingMinor = Math.max(0, (ptPackage.totalFeeMinor || 0) - collectedMinor);
+        await TrainerMonthlyDue.updateOne({
+          tenantId,
+          businessId,
+          memberId: ptPackage.memberId,
+          packageId: ptPackage._id,
+          billingMonth,
+          billingYear
+        }, {
+          $setOnInsert: {
+            tenantId,
+            businessId,
+            trainerId: req.owner._id,
+            memberId: ptPackage.memberId,
+            packageId: ptPackage._id,
+            billingMonth,
+            billingYear,
+            dueDate: new Date(Date.UTC(billingYear, billingMonth - 1, 1)),
+            agreedFeeMinor: ptPackage.totalFeeMinor || 0,
+            confirmedPaidMinor: collectedMinor,
+            remainingMinor,
+            status: remainingMinor === 0 ? 'PAID' : collectedMinor > 0 ? 'PARTIALLY PAID' : 'UNPAID'
+          }
+        }, { upsert: true });
+      }));
+    }
     const members = category === 'gym-membership'
       ? await MemberMembership.aggregate([
           {
@@ -166,66 +225,55 @@ exports.getEligiblePaymentMembers = async (req, res) => {
           },
           { $sort: { fullName: 1, _id: 1 } }
         ])
-      : await TrainerPTPackage.aggregate([
-          {
-            $match: {
-              tenantId,
-              businessId,
-              status: { $ne: 'Cancelled' },
-              $expr: { $gt: ['$totalFeeMinor', '$collectedAmountMinor'] }
-            }
-          },
-          {
-            $lookup: {
-              from: 'members',
-              let: { memberId: '$memberId' },
-              pipeline: [{
-                $match: {
-                  $expr: {
-                    $and: [
-                      { $eq: ['$_id', '$$memberId'] },
-                      { $eq: ['$tenantId', tenantId] },
-                      { $eq: ['$businessId', businessId] },
-                      { $eq: ['$deletedAt', null] }
-                    ]
-                  }
-                }
-              }],
-              as: 'member'
-            }
-          },
+      : await TrainerMonthlyDue.aggregate([
+          { $match: {
+            tenantId,
+            businessId,
+            status: { $ne: 'PAID' },
+            remainingMinor: { $gt: 0 }
+          } },
+          { $lookup: {
+            from: 'members',
+            localField: 'memberId',
+            foreignField: '_id',
+            as: 'member'
+          } },
           { $unwind: '$member' },
-          {
-            $project: {
-              member: { _id: '$member._id', fullName: '$member.fullName', phone: '$member.phone' },
-              ptPackage: {
-                _id: '$_id',
-                packageName: '$packageName',
-                packageType: '$packageType',
-                totalFee: { $divide: ['$totalFeeMinor', 100] },
-                alreadyPaid: { $divide: ['$collectedAmountMinor', 100] },
-                pendingAmount: {
-                  $divide: [{ $subtract: ['$totalFeeMinor', '$collectedAmountMinor'] }, 100]
-                }
-              }
+          { $match: { 'member.deletedAt': null } },
+          { $lookup: {
+            from: 'trainerptpackages',
+            localField: 'packageId',
+            foreignField: '_id',
+            as: 'package'
+          } },
+          { $unwind: '$package' },
+          { $match: { 'package.status': { $ne: 'Cancelled' } } },
+          { $project: {
+            member: { _id: '$member._id', fullName: '$member.fullName', phone: '$member.phone' },
+            ptPackage: {
+              _id: '$_id',
+              dueId: '$_id',
+              packageName: '$package.packageName',
+              packageType: '$package.packageType',
+              billingMonth: '$billingMonth',
+              billingYear: '$billingYear',
+              totalFee: { $divide: ['$agreedFeeMinor', 100] },
+              alreadyPaid: { $divide: ['$confirmedPaidMinor', 100] },
+              pendingAmount: { $divide: ['$remainingMinor', 100] }
             }
-          },
-          { $sort: { 'member.fullName': 1, 'ptPackage.packageName': 1 } },
-          {
-            $group: {
-              _id: '$member._id',
-              fullName: { $first: '$member.fullName' },
-              phone: { $first: '$member.phone' },
-              ptPackages: { $push: '$ptPackage' }
-            }
-          },
-          {
-            $addFields: {
-              totalFee: { $sum: '$ptPackages.totalFee' },
-              alreadyPaid: { $sum: '$ptPackages.alreadyPaid' },
-              pendingAmount: { $sum: '$ptPackages.pendingAmount' }
-            }
-          },
+          } },
+          { $sort: { 'member.fullName': 1, 'ptPackage.billingYear': 1, 'ptPackage.billingMonth': 1 } },
+          { $group: {
+            _id: '$member._id',
+            fullName: { $first: '$member.fullName' },
+            phone: { $first: '$member.phone' },
+            ptPackages: { $push: '$ptPackage' }
+          } },
+          { $addFields: {
+            totalFee: { $sum: '$ptPackages.totalFee' },
+            alreadyPaid: { $sum: '$ptPackages.alreadyPaid' },
+            pendingAmount: { $sum: '$ptPackages.pendingAmount' }
+          } },
           { $sort: { fullName: 1, _id: 1 } }
         ]);
 

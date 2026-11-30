@@ -161,6 +161,7 @@
               {{ ptPackage.packageName }} · Fee ₹{{ ptPackage.totalFee | number:'1.2-2' }}
               · Paid ₹{{ ptPackage.alreadyPaid | number:'1.2-2' }}
               · Pending ₹{{ ptPackage.pendingAmount | number:'1.2-2' }}
+              · {{ ptPackage.billingMonth }}/{{ ptPackage.billingYear }}
             </option>
           </select>
           <small *ngIf="selectedMemberId && ptPackages.length === 0">No PT package with pending fees found.</small>

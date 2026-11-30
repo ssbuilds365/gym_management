@@ -1,0 +1,61 @@
+<section class="pt-pending-payments">
+  <header><div><span>PERMANENT MONTHLY LEDGER</span><h2>Pending Payments</h2><p>Track outstanding personal training fees across all billing months.</p></div></header>
+  <div class="pending-summary" *ngIf="summary">
+    <article><span>Total Outstanding</span><strong>{{ summary.totalOutstanding | currency:'INR':'symbol':'1.0-2' }}</strong></article>
+    <article><span>Unpaid Dues</span><strong>{{ summary.unpaidCount }}</strong></article>
+    <article><span>Partial Dues</span><strong>{{ summary.partialCount }}</strong></article>
+    <article><span>Overdue Dues</span><strong>{{ summary.overdueCount }}</strong></article>
+    <article><span>Members Pending</span><strong>{{ summary.memberCount }}</strong></article>
+  </div>
+  <p class="error" *ngIf="error" role="alert">{{ error }}</p>
+  <p class="success" *ngIf="success">{{ success }}</p>
+  <div class="pending-controls">
+    <input type="search" [(ngModel)]="search" (ngModelChange)="onFilterChange()" placeholder="Name, phone or member ID">
+    <input type="number" [(ngModel)]="month" (ngModelChange)="onFilterChange()" min="1" max="12" placeholder="Month">
+    <input type="number" [(ngModel)]="year" (ngModelChange)="onFilterChange()" placeholder="Year">
+    <select [(ngModel)]="status" (ngModelChange)="onFilterChange()">
+      <option value="">All statuses</option><option value="UNPAID">Unpaid</option><option value="PARTIALLY PAID">Partially Paid</option><option value="OVERDUE">Overdue</option>
+    </select>
+    <label><input type="checkbox" [(ngModel)]="overdue" (ngModelChange)="onFilterChange()"> Overdue only</label>
+    <button type="button" class="clear-filters" (click)="clearFilters()">Clear Filters</button>
+  </div>
+  <div class="table-scroll">
+    <table>
+      <thead><tr><th>Member</th><th>Member ID</th><th>Phone</th><th>Billing Month</th><th>Due Date</th><th>Agreed Fee</th><th>Paid</th><th>Pending</th><th>Status</th><th>Actions</th></tr></thead>
+      <tbody>
+        <tr *ngFor="let due of dues">
+          <td data-label="Member">{{ due.memberId?.fullName || 'Member' }}</td>
+          <td data-label="Member ID">{{ due.memberId?.legacyMemberId || due.memberId?._id }}</td>
+          <td data-label="Phone">{{ due.memberId?.phone || '—' }}</td>
+          <td data-label="Billing Month">{{ due.billingMonth }}/{{ due.billingYear }}</td>
+          <td data-label="Due Date">{{ due.dueDate | date:'mediumDate':'UTC' }}</td>
+          <td data-label="Agreed Fee">{{ currency(due.agreedFeeMinor) }}</td>
+          <td data-label="Paid">{{ currency(due.confirmedPaidMinor) }}</td>
+          <td data-label="Pending">{{ currency(due.remainingMinor) }}</td>
+          <td data-label="Status"><span class="status-badge" [class.overdue]="due.status === 'OVERDUE'" [class.partial]="due.status === 'PARTIALLY PAID'">{{ due.status }}</span></td>
+          <td data-label="Actions" class="pending-actions"><button type="button" (click)="viewDetails(due)">View Details</button><button type="button" (click)="collect(due)">Collect Payment</button><a *ngIf="whatsapp(due)" [href]="whatsapp(due)" target="_blank" rel="noopener">WhatsApp</a></td>
+        </tr>
+        <tr *ngIf="!loading && !dues.length"><td colspan="10" class="empty">No outstanding monthly dues.</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="pagination" *ngIf="totalPages > 1">
+    <button type="button" (click)="changePage(page - 1)" [disabled]="page === 1">Previous</button>
+    <span>Page {{ page }} of {{ totalPages }}</span>
+    <button type="button" (click)="changePage(page + 1)" [disabled]="page === totalPages">Next</button>
+  </div>
+  <div class="modal" *ngIf="selectedDue" (click)="selectedDue = null">
+    <section (click)="$event.stopPropagation()">
+      <header><div><span>{{ viewOnly ? 'DUE DETAILS' : 'CONFIRM PAYMENT' }}</span><h3>{{ viewOnly ? 'Monthly Due Details' : 'Confirm Payment' }}</h3></div><button type="button" (click)="selectedDue = null">×</button></header>
+      <p>{{ selectedDue.memberId?.fullName }} · {{ selectedDue.billingMonth }}/{{ selectedDue.billingYear }}</p>
+      <div class="due-detail-grid"><div><span>Agreed Fee</span><strong>{{ currency(selectedDue.agreedFeeMinor) }}</strong></div><div><span>Previously Paid</span><strong>{{ currency(selectedDue.confirmedPaidMinor) }}</strong></div><div><span>Remaining Balance</span><strong>{{ currency(selectedDue.remainingMinor) }}</strong></div></div>
+      <ng-container *ngIf="!viewOnly">
+        <label>Payment amount<input type="number" min="0.01" step="0.01" [(ngModel)]="paymentAmount"></label>
+        <label>Payment method<select [(ngModel)]="paymentMethod"><option>Cash</option><option>UPI</option><option>Card</option><option>Bank Transfer</option><option>Other</option></select></label>
+        <label>Payment date<input type="date" [(ngModel)]="paymentDate"></label>
+        <label>Transaction reference<input [(ngModel)]="transactionReference"></label>
+        <button type="button" (click)="confirmPayment()" [disabled]="loading">Verify and Confirm</button>
+      </ng-container>
+    </section>
+  </div>
+</section>

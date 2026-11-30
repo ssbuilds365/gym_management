@@ -1,7 +1,6 @@
 
 import { Routes } from '@angular/router';
 import { personalTrainerGuard } from './guards/personal-trainer.guard';
-
 export const routes: Routes = [
   {
     path: 'trainer',
@@ -54,6 +53,11 @@ export const routes: Routes = [
         path: 'expiring-plans',
         loadComponent: () => import('./pages/personal-trainer-expiring-plans/personal-trainer-expiring-plans')
           .then(module => module.PersonalTrainerExpiringPlans)
+      },
+      {
+        path: 'pending-payments',
+        loadComponent: () => import('./pages/personal-trainer-pending-payments/personal-trainer-pending-payments')
+          .then(module => module.PersonalTrainerPendingPayments)
       },
       {
         path: 'feedback',
@@ -128,6 +132,12 @@ export const routes: Routes = [
     loadComponent: () => import('./pages/public-feedback/public-feedback')
       .then(module => module.PublicFeedback)
   },
+  {
+    path: 'public/feedback/:token',
+    pathMatch: 'full',
+    loadComponent: () => import('./pages/public-feedback/public-feedback')
+      .then(module => module.PublicFeedback)
+  },
 
   // Dashboard is rendered inside the App shell
   {
@@ -142,6 +152,17 @@ export const routes: Routes = [
     pathMatch: 'full',
     children: []
   },
+  { path: 'memberships', pathMatch: 'full', children: [] },
+  { path: 'attendance', pathMatch: 'full', children: [] },
+  { path: 'payments', pathMatch: 'full', children: [] },
+  { path: 'expenses', pathMatch: 'full', children: [] },
+  { path: 'enquiries', pathMatch: 'full', children: [] },
+  { path: 'messages', pathMatch: 'full', children: [] },
+  { path: 'trainers', pathMatch: 'full', children: [] },
+  { path: 'staff', pathMatch: 'full', children: [] },
+  { path: 'reports', pathMatch: 'full', children: [] },
+  { path: 'settings', pathMatch: 'full', children: [] },
+  { path: 'database-storage', pathMatch: 'full', children: [] },
 
   {
     path: '',

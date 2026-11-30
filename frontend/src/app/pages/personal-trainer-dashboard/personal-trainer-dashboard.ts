@@ -5,6 +5,7 @@ import { PersonalTrainerService } from '../../services/personal-trainer';
 import { finalize, Subscription, timeout } from 'rxjs';
 import { createWhatsAppUrl } from '../../utils/global-message';
 import { debounceTime, distinctUntilChanged, Subject } from 'rxjs';
+import { DashboardService } from '../../services/dashboard';
 
 @Component({
   selector: 'app-personal-trainer-dashboard',
@@ -29,10 +30,14 @@ export class PersonalTrainerDashboard implements OnInit, OnDestroy {
   sessionsError = '';
   plansError = '';
   birthdaysError = '';
+  pendingSummary: any = null;
+  pendingLoading = true;
+  pendingError = '';
   summary: any = null;
   financials: any = null;
   upcomingSessions: any[] = [];
   expiringPlans: any[] = [];
+  expiringSummary: any = null;
   birthdays: any[] = [];
   attendanceQuery = '';
   attendanceLoading = false;
@@ -55,13 +60,24 @@ export class PersonalTrainerDashboard implements OnInit, OnDestroy {
   private sessionsRequest?: Subscription;
   private plansRequest?: Subscription;
   private birthdaysRequest?: Subscription;
+  private pendingRequest?: Subscription;
+  private refreshSubscription?: Subscription;
 
   constructor(
-    private readonly service: PersonalTrainerService
+    private readonly service: PersonalTrainerService,
+    private readonly dashboardService: DashboardService
   ) {}
 
   ngOnInit(): void {
     this.load();
+    this.refreshSubscription = this.dashboardService.refreshRequested$
+      .subscribe(() => {
+        this.service.invalidateDashboardCache();
+        this.loadSummary();
+        this.loadFinancials();
+        this.loadPendingPayments();
+        this.loadExpiringPlans();
+      });
     this.attendanceSearchSubscription = this.attendanceSearchSubject.pipe(
       debounceTime(250),
       distinctUntilChanged()
@@ -74,6 +90,8 @@ export class PersonalTrainerDashboard implements OnInit, OnDestroy {
     this.sessionsRequest?.unsubscribe();
     this.plansRequest?.unsubscribe();
     this.birthdaysRequest?.unsubscribe();
+    this.pendingRequest?.unsubscribe();
+    this.refreshSubscription?.unsubscribe();
     this.attendanceSearchRequest?.unsubscribe();
     this.attendanceReportRequest?.unsubscribe();
     this.attendanceSearchSubscription?.unsubscribe();
@@ -85,6 +103,7 @@ export class PersonalTrainerDashboard implements OnInit, OnDestroy {
     this.loadSessions();
     this.loadExpiringPlans();
     this.loadBirthdays();
+    this.loadPendingPayments();
   }
 
   loadSummary(): void {
@@ -144,12 +163,27 @@ export class PersonalTrainerDashboard implements OnInit, OnDestroy {
     const request = this.service.getDashboardExpiringPlans()
       .pipe(timeout(12000), finalize(() => this.plansLoading = false))
       .subscribe({
-        next: response => this.expiringPlans = response?.success ? (response.expiringPlans || []) : [],
+        next: response => {
+          this.expiringPlans = response?.success ? (response.expiringPlans || []) : [];
+          this.expiringSummary = response?.summary || null;
+        },
         error: error => this.plansError = error?.name === 'TimeoutError'
           ? 'Expiring plans timed out.'
           : error.error?.message || 'Unable to load expiring training plans.'
       });
     this.plansRequest = request;
+  }
+
+  loadPendingPayments(): void {
+    this.pendingRequest?.unsubscribe();
+    this.pendingLoading = true;
+    this.pendingError = '';
+    this.pendingRequest = this.service.getPendingDues({ limit: 1 })
+      .pipe(timeout(12000), finalize(() => this.pendingLoading = false))
+      .subscribe({
+        next: response => this.pendingSummary = response.summary || null,
+        error: error => this.pendingError = error.error?.message || 'Unable to load pending payments'
+      });
   }
 
   loadBirthdays(): void {
