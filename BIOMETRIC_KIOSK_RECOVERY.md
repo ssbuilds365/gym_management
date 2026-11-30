@@ -259,3 +259,5 @@ Not verified:
 - The replacement does not prove that a live person is present; it can still accept a replayed image.
 - Real recognition thresholds require acceptance testing with representative approved data.
 - Identifier-only kiosk self-enrollment is intentionally disabled.
+
+
