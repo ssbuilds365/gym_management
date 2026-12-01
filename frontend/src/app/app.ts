@@ -27,6 +27,9 @@ import { environment } from '../environments/environment';
 export const isAttendanceKioskUrl = (url: string): boolean =>
   /^\/attendance-kiosk(?:\/|[?#]|$)/.test(url);
 
+export const isPublicFeedbackUrl = (url: string): boolean =>
+  /^\/(?:feedback|public\/feedback|public\/trainer-feedback)(?:\/|[?#]|$)/.test(url);
+
 @Component({
   selector: 'app-root',
   standalone: true,
@@ -302,16 +305,15 @@ export class App implements OnInit, OnDestroy {
 
   // SESSION VERIFICATION
   verifySession(): void {
-    const currentUrl = isAttendanceKioskUrl(window.location.pathname)
-      ? window.location.pathname
-      : this.router.url;
+    const pathname = window.location.pathname;
+    const currentUrl = isAttendanceKioskUrl(pathname) ? pathname : this.router.url;
     if (
       currentUrl.startsWith('/login') ||
       currentUrl.startsWith('/register') ||
       currentUrl.startsWith('/forgot-password') ||
       currentUrl.startsWith('/reset-password') ||
-      currentUrl.startsWith('/feedback/') ||
-      currentUrl.startsWith('/public/feedback/') ||
+      isPublicFeedbackUrl(currentUrl) ||
+      isPublicFeedbackUrl(pathname) ||
       isAttendanceKioskUrl(currentUrl)
     ) {
       this.sessionChecking = false;
@@ -448,16 +450,15 @@ export class App implements OnInit, OnDestroy {
 
   // AUTH ROUTE CHECK
   get isAuthRoute(): boolean {
-    const currentUrl = isAttendanceKioskUrl(window.location.pathname)
-      ? window.location.pathname
-      : this.router.url;
+    const pathname = window.location.pathname;
+    const currentUrl = isAttendanceKioskUrl(pathname) ? pathname : this.router.url;
     return (
       currentUrl.startsWith('/register') ||
       currentUrl.startsWith('/login') ||
       currentUrl.startsWith('/forgot-password') ||
       currentUrl.startsWith('/reset-password') ||
-      currentUrl.startsWith('/feedback/') ||
-      currentUrl.startsWith('/public/feedback/') ||
+      isPublicFeedbackUrl(currentUrl) ||
+      isPublicFeedbackUrl(pathname) ||
       isAttendanceKioskUrl(currentUrl)
     );
   }

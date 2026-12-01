@@ -69,4 +69,31 @@ describe('PersonalTrainerService dashboard cache', () => {
       .flush({ success: true, upcomingSessions: [{ id: 'new' }] });
     expect(refreshedResponse.upcomingSessions[0].id).toBe('new');
   });
+
+  it('uses the protected Personal Trainer reports endpoints with the selected period and page', () => {
+    let overview: any;
+    service.getReports('custom', '2026-12-01', '2026-12-31').subscribe(value => overview = value);
+    const overviewRequest = httpTestingController.expectOne(request =>
+      request.url === `${environment.apiUrl}/personal-trainer/reports`
+    );
+    expect(overviewRequest.request.params.get('period')).toBe('custom');
+    expect(overviewRequest.request.params.get('from')).toBe('2026-12-01');
+    expect(overviewRequest.request.params.get('to')).toBe('2026-12-31');
+    overviewRequest.flush({ success: true, summary: { totalRevenue: 0 } });
+
+    let details: any;
+    service.getReportDetails('custom', '2026-12-01', '2026-12-31', 'pt-payments', 2, 25, 'Asha')
+      .subscribe(value => details = value);
+    const detailsRequest = httpTestingController.expectOne(request =>
+      request.url === `${environment.apiUrl}/personal-trainer/reports/details`
+    );
+    expect(detailsRequest.request.params.get('type')).toBe('pt-payments');
+    expect(detailsRequest.request.params.get('page')).toBe('2');
+    expect(detailsRequest.request.params.get('limit')).toBe('25');
+    expect(detailsRequest.request.params.get('search')).toBe('Asha');
+    detailsRequest.flush({ success: true, records: [] });
+
+    expect(overview.success).toBe(true);
+    expect(details.success).toBe(true);
+  });
 });

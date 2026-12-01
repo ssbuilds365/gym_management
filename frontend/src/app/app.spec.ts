@@ -20,7 +20,7 @@ describe('App', () => {
           provide: AuthService,
           useValue: {
             getSessionReference: () => '',
-            getProfile: () => of({
+            getProfile: vi.fn(() => of({
               success: true,
               owner: { name: 'Owner' },
               business: { businessName: 'Test Gym' },
@@ -29,7 +29,7 @@ describe('App', () => {
                 lastActivityAt: new Date().toISOString(),
                 expiresAt: new Date(Date.now() + 60_000).toISOString()
               }
-            })
+            }))
           }
         },
         {
@@ -75,6 +75,21 @@ describe('App', () => {
   it('should create the app', () => {
     const fixture = TestBed.createComponent(App);
     expect(fixture.componentInstance).toBeTruthy();
+  });
+
+  it('does not request authentication for a direct public trainer feedback URL', () => {
+    const originalUrl = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+    window.history.replaceState({}, '', '/public/trainer-feedback/opaque-token');
+    const fixture = TestBed.createComponent(App);
+    const auth = TestBed.inject(AuthService);
+
+    fixture.detectChanges();
+
+    expect(fixture.componentInstance.isAuthRoute).toBe(true);
+    expect(auth.getProfile).not.toHaveBeenCalled();
+
+    fixture.destroy();
+    window.history.replaceState({}, '', originalUrl || '/');
   });
 
   it('should show the dashboard after verifying the session', async () => {

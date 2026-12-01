@@ -63,6 +63,7 @@ const trainerPTPackageSchema = new mongoose.Schema({
 trainerPTPackageSchema.index({ tenantId: 1, memberId: 1, startDate: -1 });
 trainerPTPackageSchema.index({ tenantId: 1, trainerId: 1, status: 1, endDate: 1 });
 trainerPTPackageSchema.index({ tenantId: 1, businessId: 1, startDate: -1 });
+trainerPTPackageSchema.index({ tenantId: 1, businessId: 1, status: 1, endDate: 1 });
 trainerPTPackageSchema.index(
   { businessId: 1, requestId: 1 },
   { unique: true, partialFilterExpression: { requestId: { $type: 'string', $gt: '' } } }

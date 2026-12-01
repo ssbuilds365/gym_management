@@ -16,28 +16,55 @@ export class PublicFeedback implements OnInit {
   readonly appName = environment.appName;
   token = '';
   businessName = '';
+  clientName = '';
   loading = true;
   submitting = false;
   submitted = false;
+  formAvailable = false;
   error = '';
-  form: any = { clientName: '', phone: '', rating: 5, message: '' };
+  formError = '';
+  form = { clientName: '', phone: '', rating: 0, message: '' };
 
   constructor(private route: ActivatedRoute, private service: PersonalTrainerService) {}
 
   ngOnInit(): void {
     this.token = this.route.snapshot.paramMap.get('token') || '';
+    if (!this.token) {
+      this.loading = false;
+      this.error = 'Feedback form not found or no longer available';
+      return;
+    }
     this.service.getPublicFeedback(this.token).subscribe({
-      next: response => { this.loading = false; this.businessName = response.businessName || 'Personal Trainer'; },
+      next: response => {
+        this.loading = false;
+        this.formAvailable = true;
+        this.businessName = response.businessName || '';
+        this.clientName = response.clientName || '';
+      },
       error: error => { this.loading = false; this.error = error.error?.message || 'Feedback form not found'; }
     });
   }
 
   submit(): void {
+    if (!this.clientName && !this.form.clientName.trim()) {
+      this.formError = 'Enter your name';
+      return;
+    }
+    if (!Number.isInteger(Number(this.form.rating)) || this.form.rating < 1 || this.form.rating > 5) {
+      this.formError = 'Select a rating from 1 to 5';
+      return;
+    }
+    if (!this.form.message.trim() || this.form.message.trim().length > 3000) {
+      this.formError = 'Enter feedback from 1 to 3000 characters';
+      return;
+    }
     this.submitting = true;
-    this.error = '';
+    this.formError = '';
+    this.form.clientName = this.clientName || this.form.clientName.trim();
+    if (this.clientName) this.form.phone = '';
     this.service.submitPublicFeedback(this.token, this.form).subscribe({
       next: () => { this.submitting = false; this.submitted = true; },
-      error: error => { this.submitting = false; this.error = error.error?.message || 'Unable to submit feedback'; }
+      error: error => { this.submitting = false; this.formError = error.error?.message || 'Unable to submit feedback'; }
     });
   }
 }

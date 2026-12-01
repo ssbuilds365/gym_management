@@ -153,7 +153,7 @@ exports.createMember = async (req, res) => {
               packageId: ptPackage._id,
               billingMonth: dueMonth,
               billingYear: dueYear,
-              dueDate: new Date(Date.UTC(dueYear, dueMonth - 1, 1)),
+              dueDate: end,
               agreedFeeMinor: feeMinor,
               confirmedPaidMinor: 0,
               remainingMinor: feeMinor,

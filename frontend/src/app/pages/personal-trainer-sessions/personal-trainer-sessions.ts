@@ -1,7 +1,8 @@
 import { CommonModule } from '@angular/common';
 import { ChangeDetectorRef, Component, OnDestroy, OnInit } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { catchError, map, of, Subject, switchMap, takeUntil, timeout, timer } from 'rxjs';
+import { catchError, map, Observable, of, Subject, Subscription, switchMap, takeUntil, timeout, timer } from 'rxjs';
+import { DashboardService } from '../../services/dashboard';
 import { MemberService } from '../../services/member';
 import { PersonalTrainerService } from '../../services/personal-trainer';
 
@@ -21,6 +22,7 @@ interface SessionFilters {
   date: string;
   status: string;
   search: string;
+  view: 'day' | 'week';
 }
 
 const createEmptyForm = (): SessionForm => ({
@@ -46,10 +48,21 @@ export class PersonalTrainerSessions implements OnInit, OnDestroy {
   sessions: any[] = [];
   clients: any[] = [];
   dateFilter = '';
-  statusFilter = '';
+  viewMode: 'day' | 'week' = 'day';
+  pageMode: 'upcoming' | 'history' = 'upcoming';
+  statusFilter = 'Scheduled';
   searchFilter = '';
+  historyFrom = '';
+  historyTo = '';
+  historyStatus = '';
+  historyMemberId = '';
+  historyPage = 1;
+  historyPages = 1;
+  historyTotal = 0;
   showForm = false;
   editingId = '';
+  editingOccurrence: { scheduleId: string; date: string } | null = null;
+  editingScope: 'this' | 'future' = 'this';
   loading = false;
   clientsLoading = false;
   saving = false;
@@ -59,20 +72,31 @@ export class PersonalTrainerSessions implements OnInit, OnDestroy {
   success = '';
   timeZone = 'Asia/Kolkata';
   form: SessionForm = createEmptyForm();
+  readonly weekdays = [
+    { value: 1, label: 'Monday' },
+    { value: 2, label: 'Tuesday' },
+    { value: 3, label: 'Wednesday' },
+    { value: 4, label: 'Thursday' },
+    { value: 5, label: 'Friday' },
+    { value: 6, label: 'Saturday' },
+    { value: 0, label: 'Sunday' }
+  ];
 
   private readonly sessionRequests = new Subject<{ filters: SessionFilters; debounce: boolean }>();
   private readonly destroy$ = new Subject<void>();
+  private historyRequest?: Subscription;
 
   constructor(
     private readonly service: PersonalTrainerService,
     private readonly members: MemberService,
-    private readonly changeDetector: ChangeDetectorRef
+    private readonly changeDetector: ChangeDetectorRef,
+    private readonly dashboard: DashboardService
   ) {}
 
   ngOnInit(): void {
     this.sessionRequests.pipe(
       switchMap(({ filters, debounce }) => (debounce ? timer(250) : of(0)).pipe(
-        switchMap(() => this.service.listSessions(filters.date, filters.status, filters.search).pipe(
+        switchMap(() => this.service.listSessions(filters.date, filters.status, filters.search, filters.view).pipe(
           timeout(12000),
           map(response => ({ response })),
           catchError(error => of({ error }))
@@ -80,6 +104,7 @@ export class PersonalTrainerSessions implements OnInit, OnDestroy {
       )),
       takeUntil(this.destroy$)
     ).subscribe(result => {
+      if (this.pageMode !== 'upcoming') return;
       this.loading = false;
       if ('error' in result) {
         this.sessions = [];
@@ -92,6 +117,7 @@ export class PersonalTrainerSessions implements OnInit, OnDestroy {
       } else {
         this.sessions = result.response.sessions || [];
         this.timeZone = result.response.timeZone || 'Asia/Kolkata';
+        if (!this.dateFilter && this.viewMode === 'day') this.dateFilter = result.response.from || '';
         this.sessionError = '';
       }
       this.changeDetector.markForCheck();
@@ -102,11 +128,18 @@ export class PersonalTrainerSessions implements OnInit, OnDestroy {
   }
 
   ngOnDestroy(): void {
+    this.historyRequest?.unsubscribe();
     this.destroy$.next();
     this.destroy$.complete();
   }
 
   load(): void {
+    if (this.pageMode === 'history') this.loadHistory();
+    else this.loadUpcoming();
+  }
+
+  private loadUpcoming(): void {
+    this.historyRequest?.unsubscribe();
     this.loading = true;
     this.sessionError = '';
     this.sessions = [];
@@ -115,13 +148,41 @@ export class PersonalTrainerSessions implements OnInit, OnDestroy {
       filters: {
         date: this.dateFilter,
         status: this.statusFilter,
-        search: this.searchFilter.trim()
+        search: this.searchFilter.trim(),
+        view: this.viewMode
       },
       debounce: false
     });
   }
 
+  selectPage(page: 'upcoming' | 'history'): void {
+    this.pageMode = page;
+    this.error = '';
+    this.load();
+  }
+
+  changeDate(days: number): void {
+    const current = this.dateFilter || this.getToday();
+    this.dateFilter = this.shiftDate(current, days * (this.viewMode === 'week' ? 7 : 1));
+    this.load();
+  }
+
+  goToday(): void {
+    this.dateFilter = this.getToday();
+    this.load();
+  }
+
+  setView(view: 'day' | 'week'): void {
+    this.viewMode = view;
+    this.load();
+  }
+
   onSearchChange(): void {
+    if (this.pageMode === 'history') {
+      this.historyPage = 1;
+      this.loadHistory();
+      return;
+    }
     this.loading = true;
     this.sessionError = '';
     this.sessions = [];
@@ -130,17 +191,66 @@ export class PersonalTrainerSessions implements OnInit, OnDestroy {
       filters: {
         date: this.dateFilter,
         status: this.statusFilter,
-        search: this.searchFilter.trim()
+        search: this.searchFilter.trim(),
+        view: this.viewMode
       },
       debounce: true
     });
   }
 
   clearFilters(): void {
-    this.dateFilter = '';
-    this.statusFilter = '';
+    if (this.pageMode === 'history') {
+      this.historyFrom = '';
+      this.historyTo = '';
+      this.historyStatus = '';
+      this.historyMemberId = '';
+      this.searchFilter = '';
+      this.historyPage = 1;
+      this.loadHistory();
+      return;
+    }
+    this.statusFilter = 'Scheduled';
     this.searchFilter = '';
     this.load();
+  }
+
+  loadHistory(): void {
+    this.historyRequest?.unsubscribe();
+    this.loading = true;
+    this.sessionError = '';
+    this.sessions = [];
+    this.changeDetector.markForCheck();
+    this.historyRequest = this.service.listSessionHistory({
+      memberId: this.historyMemberId,
+      from: this.historyFrom,
+      to: this.historyTo,
+      status: this.historyStatus,
+      search: this.searchFilter.trim(),
+      page: this.historyPage,
+      limit: 25
+    }).pipe(timeout(12000), takeUntil(this.destroy$)).subscribe({
+      next: response => {
+        this.loading = false;
+        if (!response?.success) {
+          this.sessionError = response?.message || 'Unable to load session history.';
+        } else {
+          this.sessions = response.sessions || [];
+          this.historyPage = response.pagination?.page || 1;
+          this.historyPages = response.pagination?.pages || 1;
+          this.historyTotal = response.pagination?.total || 0;
+          this.timeZone = response.timeZone || this.timeZone;
+        }
+        this.changeDetector.markForCheck();
+      },
+      error: error => {
+        this.loading = false;
+        this.sessions = [];
+        this.sessionError = error?.name === 'TimeoutError'
+          ? 'Loading session history timed out. Please retry.'
+          : error.error?.message || 'Unable to load session history.';
+        this.changeDetector.markForCheck();
+      }
+    });
   }
 
   loadClients(): void {
@@ -166,6 +276,15 @@ export class PersonalTrainerSessions implements OnInit, OnDestroy {
     });
   }
 
+  openCreate(): void {
+    this.showForm = true;
+    this.editingId = '';
+    this.editingOccurrence = null;
+    this.editingScope = 'this';
+    this.form = { ...createEmptyForm(), date: this.dateFilter || this.getToday() };
+    this.changeDetector.markForCheck();
+  }
+
   save(): void {
     this.error = '';
     this.success = '';
@@ -177,19 +296,22 @@ export class PersonalTrainerSessions implements OnInit, OnDestroy {
     if (this.saving) return;
 
     const isEditing = Boolean(this.editingId);
-    const payload: SessionForm = {
+    const payload: SessionForm & { scope?: 'this' | 'future' } = {
       ...this.form,
       title: this.form.title.trim(),
       notes: this.form.notes.trim(),
       weekdays: [...new Set(this.form.weekdays)]
     };
-    const request = isEditing
-      ? this.service.updateSession(this.editingId, payload)
-      : this.service.createSession(payload);
+    if (this.editingOccurrence) payload.scope = this.editingScope;
+    const request = this.editingOccurrence
+      ? this.service.updateSessionOccurrence(this.editingOccurrence.scheduleId, this.editingOccurrence.date, payload)
+      : isEditing
+        ? this.service.updateSession(this.editingId, payload)
+        : this.service.createSession(payload);
 
     this.saving = true;
     this.changeDetector.markForCheck();
-    request.pipe(timeout(12000)).subscribe({
+    request.pipe(timeout(12000), takeUntil(this.destroy$)).subscribe({
       next: response => {
         this.saving = false;
         if (!response?.success) {
@@ -199,7 +321,8 @@ export class PersonalTrainerSessions implements OnInit, OnDestroy {
         }
         this.success = isEditing ? 'Session updated.' : 'Session created.';
         this.cancel();
-        this.clearFilters();
+        this.dashboard.requestRefresh();
+        this.load();
         this.changeDetector.markForCheck();
       },
       error: error => {
@@ -217,18 +340,82 @@ export class PersonalTrainerSessions implements OnInit, OnDestroy {
     const end = this.getDateTimeParts(session.endAt);
     this.editingId = session._id;
     this.showForm = true;
+    this.editingScope = 'this';
+    this.editingOccurrence = session.scheduleId ? {
+      scheduleId: String(session.scheduleId),
+      date: session.occurrenceDate || start.date
+    } : null;
     this.form = {
       memberId: session.memberId?._id || session.memberId,
       title: session.title,
       date: start.date,
       startTime: start.time,
       endTime: end.time,
-      repeat: 'none',
-      endDate: '',
-      weekdays: [],
+      repeat: session.repeat || (session.scheduleId ? 'weekly' : 'none'),
+      endDate: session.endDate || '',
+      weekdays: session.weekdays?.length
+        ? session.weekdays
+        : session.scheduleId && (session.repeat === 'weekly' || !session.repeat)
+          ? [new Date(`${start.date}T00:00:00Z`).getUTCDay()]
+          : [],
       notes: session.notes || ''
     };
     this.changeDetector.markForCheck();
+  }
+
+  markCompleted(session: any): void {
+    this.runSessionAction(
+      session,
+      'Session completed.',
+      session.scheduleId
+        ? this.service.completeSessionOccurrence(String(session.scheduleId), session.occurrenceDate || this.getDateTimeParts(session.startAt).date)
+        : this.service.completeSession(session._id)
+    );
+  }
+
+  skipSession(session: any): void {
+    if (!window.confirm('Cancel this session occurrence? The recurring schedule will remain active.')) return;
+    this.runSessionAction(
+      session,
+      'Session cancelled.',
+      session.scheduleId
+        ? this.service.cancelSessionOccurrence(String(session.scheduleId), session.occurrenceDate || this.getDateTimeParts(session.startAt).date)
+        : this.service.cancelSession(session._id)
+    );
+  }
+
+  private runSessionAction(session: any, message: string, request: Observable<any>): void {
+    if (session.status !== 'Scheduled') return;
+    this.error = '';
+    request.pipe(timeout(12000), takeUntil(this.destroy$)).subscribe({
+      next: (response: any) => {
+        if (!response?.success) {
+          this.error = response?.message || 'Unable to update session.';
+        } else {
+          this.success = message;
+          this.sessions = this.statusFilter === '' || this.statusFilter === 'Completed'
+            ? this.sessions.map(item => String(item._id) === String(session._id)
+              ? { ...item, ...response.session, client: item.client }
+              : item)
+            : this.sessions.filter(item => String(item._id) !== String(session._id));
+          this.dashboard.requestRefresh();
+        }
+        this.changeDetector.markForCheck();
+      },
+      error: (error: any) => {
+        this.error = error?.name === 'TimeoutError'
+          ? 'Updating the session timed out. Please retry.'
+          : error.error?.message || 'Unable to update session.';
+        this.changeDetector.markForCheck();
+      }
+    });
+  }
+
+  onWeekdayToggle(value: number, event: Event): void {
+    const checked = (event.target as HTMLInputElement).checked;
+    this.form.weekdays = checked
+      ? [...new Set([...this.form.weekdays, value])]
+      : this.form.weekdays.filter(day => day !== value);
   }
 
   delete(session: any): void {
@@ -241,6 +428,7 @@ export class PersonalTrainerSessions implements OnInit, OnDestroy {
           return;
         }
         this.success = 'Session deleted.';
+        this.dashboard.requestRefresh();
         this.load();
       },
       error: error => {
@@ -278,12 +466,40 @@ export class PersonalTrainerSessions implements OnInit, OnDestroy {
     if (this.saving) return;
     this.showForm = false;
     this.editingId = '';
+    this.editingOccurrence = null;
+    this.editingScope = 'this';
     this.form = createEmptyForm();
     this.changeDetector.markForCheck();
   }
 
   trackBySession(_index: number, session: any): string {
     return String(session._id);
+  }
+
+  changeHistoryPage(page: number): void {
+    this.historyPage = Math.max(1, Math.min(this.historyPages, page));
+    this.loadHistory();
+  }
+
+  displayStatus(session: any): string {
+    if (session.rescheduled && session.status === 'Scheduled') return 'Rescheduled';
+    return session.status === 'Scheduled' ? 'Pending' : session.status;
+  }
+
+  private getToday(): string {
+    const parts = new Intl.DateTimeFormat('en-CA', {
+      timeZone: this.timeZone,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit'
+    }).formatToParts(new Date());
+    const part = (type: string) => parts.find(item => item.type === type)?.value || '';
+    return `${part('year')}-${part('month')}-${part('day')}`;
+  }
+
+  private shiftDate(value: string, days: number): string {
+    const [year, month, day] = value.split('-').map(Number);
+    return new Date(Date.UTC(year, month - 1, day + days)).toISOString().slice(0, 10);
   }
 
   private validateForm(): string {
@@ -301,6 +517,10 @@ export class PersonalTrainerSessions implements OnInit, OnDestroy {
       if (this.form.endDate < this.form.date) return 'End date must be on or after the session date.';
     }
     if (this.form.repeat === 'custom' && !this.form.weekdays.length) {
+      return 'Select at least one weekday.';
+    }
+    if (this.editingOccurrence && this.editingScope === 'future'
+      && this.form.repeat === 'weekly' && !this.form.weekdays.length) {
       return 'Select at least one weekday.';
     }
     if (this.form.notes.length > 2000) return 'Notes must be 2,000 characters or fewer.';

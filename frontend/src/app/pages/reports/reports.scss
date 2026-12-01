@@ -24,6 +24,8 @@ button:disabled { opacity: .55; cursor: not-allowed; }
 .summary-heading > div > span { color: #777; font-size: 12px; }
 .comparison { max-width: 480px; color: #666; font-size: 12px; text-align: right; }
 .summary-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; margin-bottom: 20px; }
+.pt-report-group { margin: 20px 0; }
+.pt-report-group > h3 { margin: 0 0 12px; color: #172554; font-size: 15px; }
 .summary-card { display: grid; align-content: start; gap: 9px; padding: 18px; min-height: 120px; }
 .summary-card span { color: #777; font-size: 12px; }
 .summary-card strong { font-size: 22px; }

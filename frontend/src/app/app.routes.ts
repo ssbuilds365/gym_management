@@ -127,6 +127,12 @@ export const routes: Routes = [
       .then(module => module.ResetPassword)
   },
   {
+    path: 'public/trainer-feedback/:token',
+    pathMatch: 'full',
+    loadComponent: () => import('./pages/public-feedback/public-feedback')
+      .then(module => module.PublicFeedback)
+  },
+  {
     path: 'feedback/:token',
     pathMatch: 'full',
     loadComponent: () => import('./pages/public-feedback/public-feedback')

@@ -1,6 +1,7 @@
 import { ChangeDetectorRef } from '@angular/core';
 import { of, Subject, throwError } from 'rxjs';
 import { vi } from 'vitest';
+import { DashboardService } from '../../services/dashboard';
 import { MemberService } from '../../services/member';
 import { PersonalTrainerService } from '../../services/personal-trainer';
 import { PersonalTrainerSessions } from './personal-trainer-sessions';
@@ -12,8 +13,10 @@ describe('PersonalTrainerSessions', () => {
     createSession: ReturnType<typeof vi.fn>;
     updateSession: ReturnType<typeof vi.fn>;
     deleteSession: ReturnType<typeof vi.fn>;
+    completeSessionOccurrence: ReturnType<typeof vi.fn>;
   };
   let members: { getMembers: ReturnType<typeof vi.fn> };
+  let dashboard: { requestRefresh: ReturnType<typeof vi.fn> };
   let changeDetector: { markForCheck: ReturnType<typeof vi.fn> };
 
   beforeEach(() => {
@@ -25,14 +28,17 @@ describe('PersonalTrainerSessions', () => {
       })),
       createSession: vi.fn(() => of({ success: true })),
       updateSession: vi.fn(() => of({ success: true })),
-      deleteSession: vi.fn(() => of({ success: true }))
+      deleteSession: vi.fn(() => of({ success: true })),
+      completeSessionOccurrence: vi.fn(() => of({ success: true }))
     };
     members = { getMembers: vi.fn(() => of({ members: [{ _id: 'member-1', fullName: 'Member One' }] })) };
+    dashboard = { requestRefresh: vi.fn() };
     changeDetector = { markForCheck: vi.fn() };
     component = new PersonalTrainerSessions(
       service as unknown as PersonalTrainerService,
       members as unknown as MemberService,
-      changeDetector as unknown as ChangeDetectorRef
+      changeDetector as unknown as ChangeDetectorRef,
+      dashboard as unknown as DashboardService
     );
     component.ngOnInit();
   });
@@ -124,5 +130,31 @@ describe('PersonalTrainerSessions', () => {
     expect(component.showForm).toBe(true);
     expect(component.error).toBe('Client not found in this business');
     expect(component.saving).toBe(false);
+  });
+
+  it('completes only the selected recurring occurrence and refreshes the dashboard', () => {
+    const session = {
+      _id: 'occurrence-id',
+      scheduleId: 'schedule-1',
+      occurrenceDate: '2026-11-30',
+      status: 'Scheduled',
+      startAt: '2026-11-30T01:30:00.000Z'
+    };
+    component.sessions = [session];
+
+    component.markCompleted(session);
+
+    expect(service.completeSessionOccurrence).toHaveBeenCalledWith('schedule-1', '2026-11-30');
+    expect(component.sessions).toEqual([]);
+    expect(dashboard.requestRefresh).toHaveBeenCalledTimes(1);
+    expect(service.listSessions).toHaveBeenCalledTimes(1);
+  });
+
+  it('requests a bounded weekly view for the selected date', () => {
+    component.dateFilter = '2026-11-30';
+
+    component.setView('week');
+
+    expect(service.listSessions).toHaveBeenLastCalledWith('2026-11-30', 'Scheduled', '', 'week');
   });
 });

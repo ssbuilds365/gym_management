@@ -1,21 +1,45 @@
 <main class="public-feedback-page">
   <section class="feedback-card" aria-labelledby="feedback-title">
-    <div class="brand"><span>SS</span><strong>{{ appName }}</strong></div>
-    <ng-container *ngIf="loading"><p>Loading feedback form...</p></ng-container>
-    <ng-container *ngIf="!loading && error && !submitted"><h1>Feedback unavailable</h1><p class="error">{{ error }}</p></ng-container>
-    <ng-container *ngIf="!loading && !error && submitted">
-      <div class="thanks">✓</div><h1>Thank you!</h1><p>Your feedback has been submitted successfully.</p>
+    <div class="brand"><span aria-hidden="true">SS</span><strong>{{ appName }}</strong></div>
+    <ng-container *ngIf="loading">
+      <p class="loading" role="status">Loading feedback form...</p>
     </ng-container>
-    <form *ngIf="!loading && !error && !submitted" (ngSubmit)="submit()">
-      <h1 id="feedback-title">Share your experience</h1>
-      <p class="trainer">{{ businessName }}</p>
-      <label>Client Name<input name="clientName" [(ngModel)]="form.clientName" maxlength="120" required></label>
-      <label>Phone Number (optional)<input name="phone" [(ngModel)]="form.phone" maxlength="30"></label>
-      <fieldset><legend>Rating</legend><div class="stars">
-        <button type="button" *ngFor="let star of [1,2,3,4,5]" (click)="form.rating = star" [class.active]="star <= form.rating" [attr.aria-label]="star + ' stars'">★</button>
-      </div></fieldset>
-      <label>Feedback<textarea name="message" [(ngModel)]="form.message" maxlength="3000" required></textarea></label>
-      <button class="submit" type="submit" [disabled]="submitting">{{ submitting ? 'Submitting...' : 'Submit Feedback' }}</button>
+    <ng-container *ngIf="!loading && error && !submitted">
+      <h1>Feedback unavailable</h1><p class="error" role="alert">{{ error }}</p>
+    </ng-container>
+    <ng-container *ngIf="!loading && formAvailable && submitted">
+      <div class="thanks" aria-hidden="true">✓</div>
+      <h1>Thank you!</h1>
+      <p>Thank you! Your feedback has been submitted successfully.</p>
+    </ng-container>
+    <form *ngIf="!loading && formAvailable && !submitted" (ngSubmit)="submit()">
+      <h1 id="feedback-title">Share Your Feedback</h1>
+      <p class="intro">Your feedback helps us improve your training experience.</p>
+      <p class="trainer" *ngIf="businessName">{{ businessName }}</p>
+      <p class="client-name" *ngIf="clientName">Feedback for <strong>{{ clientName }}</strong></p>
+      <label *ngIf="!clientName" for="client-name">Your Name
+        <input id="client-name" name="clientName" [(ngModel)]="form.clientName" maxlength="120" autocomplete="name" required>
+      </label>
+      <label *ngIf="!clientName" for="client-phone">Phone Number (optional)
+        <input id="client-phone" name="phone" [(ngModel)]="form.phone" maxlength="30" autocomplete="tel">
+      </label>
+      <fieldset>
+        <legend>Your Rating</legend>
+        <div class="stars" role="group" aria-label="Select a rating from 1 to 5 stars">
+          <button type="button" *ngFor="let star of [1,2,3,4,5]"
+            (click)="form.rating = star"
+            [class.active]="star <= form.rating"
+            [attr.aria-pressed]="form.rating === star"
+            [attr.aria-label]="star + ' stars'">★</button>
+        </div>
+      </fieldset>
+      <label for="feedback-message">Your Feedback
+        <textarea id="feedback-message" name="message" [(ngModel)]="form.message" maxlength="3000" rows="5" required></textarea>
+      </label>
+      <p class="error" *ngIf="formError" role="alert">{{ formError }}</p>
+      <button class="submit" type="submit" [disabled]="submitting">
+        {{ submitting ? 'Submitting...' : 'Submit Feedback' }}
+      </button>
     </form>
   </section>
 </main>

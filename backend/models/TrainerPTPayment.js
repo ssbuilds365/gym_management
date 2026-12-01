@@ -83,6 +83,7 @@ const trainerPTPaymentSchema = new mongoose.Schema({
 trainerPTPaymentSchema.index({ tenantId: 1, packageId: 1, paymentDate: -1 });
 trainerPTPaymentSchema.index({ tenantId: 1, trainerId: 1, status: 1, paymentDate: -1 });
 trainerPTPaymentSchema.index({ tenantId: 1, businessId: 1, status: 1, paymentDate: -1 });
+trainerPTPaymentSchema.index({ tenantId: 1, businessId: 1, 'refunds.refundedAt': 1 });
 trainerPTPaymentSchema.index(
   { businessId: 1, transactionReference: 1 },
   { unique: true, partialFilterExpression: { transactionReference: { $type: 'string', $gt: '' } } }

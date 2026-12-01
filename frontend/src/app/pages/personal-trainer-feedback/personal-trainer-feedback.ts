@@ -3,7 +3,7 @@ import { Component, OnInit } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { MemberService } from '../../services/member';
 import { PersonalTrainerService } from '../../services/personal-trainer';
-import { createWhatsAppUrl } from '../../utils/global-message';
+import { createWhatsAppUrl, normalizeIndianMobile } from '../../utils/global-message';
 
 @Component({
   selector: 'app-personal-trainer-feedback',
@@ -21,6 +21,7 @@ export class PersonalTrainerFeedback implements OnInit {
   memberSearch = '';
   sendOpen = false;
   trainerName = '';
+  sendingMemberId = '';
   loading = false;
   error = '';
   success = '';
@@ -42,21 +43,40 @@ export class PersonalTrainerFeedback implements OnInit {
   }
 
   copyUrl(): void {
-    if (!this.feedbackUrl) return;
-    navigator.clipboard?.writeText(this.feedbackUrl);
+    if (!this.feedbackUrl) {
+      this.error = 'Feedback URL is not available yet';
+      return;
+    }
+    if (!navigator.clipboard) {
+      this.error = 'Clipboard access is unavailable in this browser';
+      return;
+    }
+    navigator.clipboard.writeText(this.feedbackUrl).then(() => {
+      this.success = 'Feedback URL copied';
+      this.error = '';
+    }).catch(() => {
+      this.error = 'Unable to copy the feedback URL';
+    });
   }
 
   regenerate(): void {
     this.service.regenerateFeedbackToken().subscribe({
-      next: response => { this.feedbackUrl = response.feedbackUrl; this.success = 'Feedback URL regenerated. Previous links are now invalid.'; }
+      next: response => {
+        this.feedbackUrl = response.feedbackUrl;
+        this.success = 'Feedback URL regenerated. Previous links are now invalid.';
+        this.error = '';
+      },
+      error: error => this.error = error.error?.message || 'Unable to regenerate feedback URL'
     });
   }
 
   openSend(): void {
     this.sendOpen = true;
     this.selected.clear();
-    this.memberService.getMembers('', '', 1, 100).subscribe({
-      next: response => this.members = response.members || []
+    this.memberSearch = '';
+    this.memberService.getAllMatchingMembers('', '').subscribe({
+      next: members => this.members = members,
+      error: error => this.error = error.error?.message || 'Unable to load clients'
     });
   }
 
@@ -75,9 +95,38 @@ export class PersonalTrainerFeedback implements OnInit {
     return this.members.filter(member => !query || member.fullName?.toLowerCase().includes(query) || member.phone?.includes(query));
   }
 
-  whatsappUrl(member: any): string {
-    const message = `Hello ${member.fullName},\n\nThank you for choosing me as your personal fitness trainer.\n\nYour feedback is valuable and helps me improve my coaching and training services.\n\nPlease take a moment to share your experience using the link below:\n\n${this.feedbackUrl}\n\nThank you!\n${this.trainerName || 'Your Personal Trainer'}`;
-    return createWhatsAppUrl(member.phone, message);
+  sendViaWhatsApp(member: any): void {
+    if (!this.selected.has(member._id) || this.sendingMemberId) return;
+    if (!normalizeIndianMobile(member.phone)) {
+      this.error = 'This client does not have a valid WhatsApp mobile number';
+      return;
+    }
+    const popup = window.open('about:blank', '_blank');
+    if (!popup) {
+      this.error = 'Allow pop-ups to open WhatsApp';
+      return;
+    }
+    popup.opener = null;
+    this.error = '';
+    this.sendingMemberId = member._id;
+    this.service.createMemberFeedbackLink(member._id).subscribe({
+      next: response => {
+        if (!response.feedbackUrl) {
+          popup.close();
+          this.sendingMemberId = '';
+          this.error = 'Feedback link was not returned by the server';
+          return;
+        }
+        const message = `Hello! We value your feedback. Please take a moment to share your experience with our personal training service using this link: ${response.feedbackUrl}. Thank you!`;
+        popup.location.href = createWhatsAppUrl(member.phone, message);
+        this.sendingMemberId = '';
+      },
+      error: error => {
+        popup.close();
+        this.sendingMemberId = '';
+        this.error = error.error?.message || 'Unable to create a feedback link';
+      }
+    });
   }
 
   deleteFeedback(item: any): void {

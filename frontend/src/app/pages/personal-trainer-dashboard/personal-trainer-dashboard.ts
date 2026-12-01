@@ -105,6 +105,7 @@ export class PersonalTrainerDashboard implements OnInit, OnDestroy {
         this.loadFinancials();
         this.loadPendingPayments();
         this.loadExpiringPlans();
+        this.loadSessions();
       });
     this.attendanceSearchSubscription = this.attendanceSearchSubject.pipe(
       debounceTime(250),

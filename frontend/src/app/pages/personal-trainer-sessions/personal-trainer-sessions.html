@@ -1,9 +1,13 @@
 <section class="pt-page">
   <header>
-    <div><span>CLIENT SCHEDULE</span><h2>Upcoming Sessions</h2></div>
-    <button type="button" class="primary" (click)="showForm = true">+ Add Session</button>
+    <div><span>CLIENT SCHEDULE</span><h2>{{ pageMode === 'history' ? 'Session History' : 'Upcoming Sessions' }}</h2></div>
+    <button type="button" class="primary" *ngIf="pageMode === 'upcoming'" (click)="openCreate()">+ Add Session</button>
   </header>
 
+  <nav class="session-tabs" aria-label="Session sections">
+    <button type="button" [class.active]="pageMode === 'upcoming'" (click)="selectPage('upcoming')">Upcoming Sessions</button>
+    <button type="button" [class.active]="pageMode === 'history'" (click)="selectPage('history')">Session History</button>
+  </nav>
   <p class="error" *ngIf="error" role="alert">{{ error }}</p>
   <p class="error" *ngIf="sessionError" role="alert">
     {{ sessionError }} <button type="button" (click)="load()">Retry</button>
@@ -11,6 +15,7 @@
   <p class="success" *ngIf="success" role="status">{{ success }}</p>
 
   <form class="session-form" *ngIf="showForm" (ngSubmit)="save()" novalidate>
+    <h3 class="full">{{ editingId ? 'Edit Session' : 'Create Session' }}</h3>
     <p class="form-state" *ngIf="clientsLoading" role="status">Loading clients…</p>
     <p class="error full" *ngIf="clientsError" role="alert">
       {{ clientsError }} <button type="button" (click)="loadClients()">Retry</button>
@@ -24,7 +29,7 @@
     <label>Session Title / Type
       <input name="title" [(ngModel)]="form.title" maxlength="120" required [disabled]="saving">
     </label>
-    <label>Session Date
+    <label>{{ editingOccurrence && editingScope === 'future' ? 'Effective From' : 'Session Date' }}
       <input name="date" type="date" [(ngModel)]="form.date" required [disabled]="saving">
     </label>
     <label>Start Time
@@ -33,27 +38,28 @@
     <label>End Time
       <input name="endTime" type="time" [(ngModel)]="form.endTime" required [disabled]="saving">
     </label>
-    <label>Repeat
+    <label *ngIf="!editingId || (editingOccurrence && editingScope === 'future')">Repeat
       <select name="repeat" [(ngModel)]="form.repeat" [disabled]="saving">
-        <option value="none">Does Not Repeat</option>
-        <option value="daily">Every Day</option>
+        <option value="none">Once</option>
         <option value="weekly">Every Week</option>
-        <option value="custom">Custom Days of the Week</option>
+        <option value="daily">Every Day</option>
       </select>
     </label>
-    <label *ngIf="form.repeat !== 'none'">End Date (optional)
+    <label *ngIf="editingOccurrence">Apply edit to
+      <select name="editingScope" [(ngModel)]="editingScope" [disabled]="saving">
+        <option value="this">Edit This Session Only</option>
+        <option value="future">Edit Entire Recurring Schedule (future)</option>
+      </select>
+    </label>
+    <label *ngIf="(form.repeat === 'weekly' && !editingId) || (editingOccurrence && editingScope === 'future' && form.repeat === 'weekly')">
+      Repeat on weekdays
+      <select name="weekdays" multiple [(ngModel)]="form.weekdays" [disabled]="saving" aria-label="Select weekly weekdays">
+        <option *ngFor="let day of weekdays" [ngValue]="day.value">{{ day.label }}</option>
+      </select>
+    </label>
+    <label *ngIf="form.repeat !== 'none' || (editingOccurrence && editingScope === 'future')">End Date (optional)
       <input name="endDate" type="date" [(ngModel)]="form.endDate" [disabled]="saving">
     </label>
-    <fieldset class="full" *ngIf="form.repeat === 'custom'" [disabled]="saving">
-      <legend>Selected Days</legend>
-      <label><input type="checkbox" [checked]="form.weekdays.includes(1)" (change)="$event.target.checked ? form.weekdays.push(1) : form.weekdays.splice(form.weekdays.indexOf(1),1)"> Monday</label>
-      <label><input type="checkbox" [checked]="form.weekdays.includes(2)" (change)="$event.target.checked ? form.weekdays.push(2) : form.weekdays.splice(form.weekdays.indexOf(2),1)"> Tuesday</label>
-      <label><input type="checkbox" [checked]="form.weekdays.includes(3)" (change)="$event.target.checked ? form.weekdays.push(3) : form.weekdays.splice(form.weekdays.indexOf(3),1)"> Wednesday</label>
-      <label><input type="checkbox" [checked]="form.weekdays.includes(4)" (change)="$event.target.checked ? form.weekdays.push(4) : form.weekdays.splice(form.weekdays.indexOf(4),1)"> Thursday</label>
-      <label><input type="checkbox" [checked]="form.weekdays.includes(5)" (change)="$event.target.checked ? form.weekdays.push(5) : form.weekdays.splice(form.weekdays.indexOf(5),1)"> Friday</label>
-      <label><input type="checkbox" [checked]="form.weekdays.includes(6)" (change)="$event.target.checked ? form.weekdays.push(6) : form.weekdays.splice(form.weekdays.indexOf(6),1)"> Saturday</label>
-      <label><input type="checkbox" [checked]="form.weekdays.includes(0)" (change)="$event.target.checked ? form.weekdays.push(0) : form.weekdays.splice(form.weekdays.indexOf(0),1)"> Sunday</label>
-    </fieldset>
     <label class="full">Notes
       <textarea name="notes" [(ngModel)]="form.notes" maxlength="2000" [disabled]="saving"></textarea>
     </label>
@@ -65,52 +71,91 @@
     </div>
   </form>
 
-  <div class="filters">
-    <input type="search" [(ngModel)]="searchFilter" (ngModelChange)="onSearchChange()" placeholder="Search client name or phone" aria-label="Search sessions">
-    <input type="date" [(ngModel)]="dateFilter" (change)="load()" aria-label="Filter date">
-    <select [(ngModel)]="statusFilter" (change)="load()" aria-label="Filter status">
-      <option value="">All statuses</option>
-      <option>Scheduled</option>
-      <option>Completed</option>
-      <option>Cancelled</option>
-    </select>
-    <button type="button" class="clear-filters" (click)="clearFilters()">Clear Filters</button>
+  <div class="date-navigation" *ngIf="pageMode === 'upcoming'">
+    <button type="button" (click)="goToday()">Today</button>
+    <button type="button" (click)="changeDate(-1)" aria-label="Previous day">‹</button>
+    <input type="date" [(ngModel)]="dateFilter" (change)="load()" aria-label="Select session date">
+    <button type="button" (click)="changeDate(1)" aria-label="Next day">›</button>
+    <div class="view-toggle" role="group" aria-label="Session view">
+      <button type="button" [class.active]="viewMode === 'day'" (click)="setView('day')">Day</button>
+      <button type="button" [class.active]="viewMode === 'week'" (click)="setView('week')">Week</button>
+    </div>
   </div>
 
+  <div class="filters" *ngIf="pageMode === 'upcoming'">
+    <input type="search" [(ngModel)]="searchFilter" (ngModelChange)="onSearchChange()" placeholder="Search client name or phone" aria-label="Search sessions">
+    <select [(ngModel)]="statusFilter" (change)="load()" aria-label="Filter status">
+      <option value="Scheduled">Pending</option>
+      <option value="Completed">Completed</option>
+      <option value="Cancelled">Cancelled</option>
+      <option value="Rescheduled">Rescheduled</option>
+      <option value="">All statuses</option>
+    </select>
+    <button type="button" class="clear-filters" (click)="clearFilters()">Reset Filters</button>
+  </div>
+
+  <div class="filters history-filters" *ngIf="pageMode === 'history'">
+    <select [(ngModel)]="historyMemberId" (change)="historyPage = 1; loadHistory()" aria-label="Filter by client">
+      <option value="">All clients</option>
+      <option *ngFor="let client of clients" [value]="client._id">{{ client.fullName }}</option>
+    </select>
+    <input type="date" [(ngModel)]="historyFrom" (change)="historyPage = 1; loadHistory()" aria-label="History start date">
+    <input type="date" [(ngModel)]="historyTo" (change)="historyPage = 1; loadHistory()" aria-label="History end date">
+    <select [(ngModel)]="historyStatus" (change)="historyPage = 1; loadHistory()" aria-label="Filter history status">
+      <option value="">All statuses</option>
+      <option value="Completed">Completed</option>
+      <option value="Pending">Pending</option>
+      <option value="Cancelled">Cancelled</option>
+      <option value="Rescheduled">Rescheduled</option>
+    </select>
+    <input type="search" [(ngModel)]="searchFilter" (ngModelChange)="onSearchChange()" placeholder="Search client" aria-label="Search history">
+    <button type="button" class="clear-filters" (click)="clearFilters()">Clear</button>
+  </div>
+
+  <p class="history-count" *ngIf="pageMode === 'history' && !loading">{{ historyTotal }} sessions</p>
   <p class="loading-state" *ngIf="loading" role="status" aria-live="polite">Loading sessions…</p>
   <div class="desktop-table" *ngIf="!loading && !sessionError">
     <table>
-      <thead><tr><th>Client</th><th>Date</th><th>Start</th><th>End</th><th>Type</th><th>Status</th><th>Actions</th></tr></thead>
+      <thead><tr><th>Client</th><th>Phone</th><th>Date</th><th>Start</th><th>End</th><th>Type</th><th>Status</th><th *ngIf="pageMode === 'upcoming'">Actions</th></tr></thead>
       <tbody>
         <tr *ngFor="let session of sessions; trackBy: trackBySession">
           <td>{{ session.client?.fullName || '—' }}</td>
+          <td>{{ session.client?.phone || '—' }}</td>
           <td>{{ session.startAt | date:'mediumDate':timeZone }}</td>
           <td>{{ session.startAt | date:'shortTime':timeZone }}</td>
           <td>{{ session.endAt | date:'shortTime':timeZone }}</td>
           <td>{{ session.title }}</td>
-          <td>{{ session.status }}</td>
-          <td>
+          <td><span class="status-badge" [ngClass]="displayStatus(session).toLowerCase()">{{ displayStatus(session) }}</span></td>
+          <td *ngIf="pageMode === 'upcoming'" class="session-actions">
             <button type="button" (click)="edit(session)">Edit</button>
-            <button type="button" *ngIf="session.scheduleId" (click)="pause(session)">Pause</button>
-            <button type="button" *ngIf="session.scheduleId" (click)="resume(session)">Resume</button>
-            <button type="button" *ngIf="session.scheduleId" class="danger" (click)="deleteSchedule(session)">Delete Schedule</button>
-            <button type="button" class="danger" (click)="delete(session)">Delete</button>
+            <button type="button" class="complete" *ngIf="session.status === 'Scheduled'" (click)="markCompleted(session)">Mark Completed</button>
+            <button type="button" class="danger" *ngIf="session.status === 'Scheduled'" (click)="skipSession(session)">Skip / Cancel</button>
           </td>
         </tr>
-        <tr *ngIf="!sessions.length"><td colspan="7" class="empty">No sessions found.</td></tr>
+        <tr *ngIf="!sessions.length"><td [attr.colspan]="pageMode === 'upcoming' ? 8 : 7" class="empty">No sessions found for this selection.</td></tr>
       </tbody>
     </table>
   </div>
   <div class="mobile-cards" *ngIf="!loading && !sessionError">
     <article *ngFor="let session of sessions; trackBy: trackBySession">
-      <strong>{{ session.client?.fullName || '—' }}</strong>
+      <div class="mobile-session-heading">
+        <strong>{{ session.client?.fullName || '—' }}</strong>
+        <span class="status-badge" [ngClass]="displayStatus(session).toLowerCase()">{{ displayStatus(session) }}</span>
+      </div>
+      <p>{{ session.client?.phone || '—' }}</p>
       <p>{{ session.startAt | date:'mediumDate':timeZone }} · {{ session.startAt | date:'shortTime':timeZone }}–{{ session.endAt | date:'shortTime':timeZone }}</p>
-      <p>{{ session.title }} · {{ session.status }}</p>
-      <div>
+      <p>{{ session.title }}</p>
+      <div *ngIf="pageMode === 'upcoming'">
         <button type="button" (click)="edit(session)">Edit</button>
-        <button type="button" (click)="delete(session)">Delete</button>
+        <button type="button" class="complete" *ngIf="session.status === 'Scheduled'" (click)="markCompleted(session)">Mark Completed</button>
+        <button type="button" class="danger" *ngIf="session.status === 'Scheduled'" (click)="skipSession(session)">Skip / Cancel</button>
       </div>
     </article>
-    <p class="empty" *ngIf="!sessions.length">No sessions found.</p>
+    <p class="empty" *ngIf="!sessions.length">No sessions found for this selection.</p>
   </div>
+  <nav class="pagination" *ngIf="pageMode === 'history' && historyPages > 1" aria-label="Session history pages">
+    <button type="button" [disabled]="historyPage <= 1" (click)="changeHistoryPage(historyPage - 1)">Previous</button>
+    <span>Page {{ historyPage }} of {{ historyPages }}</span>
+    <button type="button" [disabled]="historyPage >= historyPages" (click)="changeHistoryPage(historyPage + 1)">Next</button>
+  </nav>
 </section>

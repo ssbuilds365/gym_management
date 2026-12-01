@@ -12,9 +12,9 @@ const trainerSessionScheduleSchema = new mongoose.Schema({
   endTime: { type: String, required: true },
   repeat: {
     type: String,
-    enum: ['none', 'daily', 'weekly', 'custom'],
+    enum: ['daily', 'weekly', 'custom'],
     required: true,
-    default: 'none'
+    default: 'weekly'
   },
   weekdays: { type: [Number], default: [] },
   timezone: { type: String, required: true },
@@ -23,5 +23,6 @@ const trainerSessionScheduleSchema = new mongoose.Schema({
 }, { timestamps: true });
 
 trainerSessionScheduleSchema.index({ tenantId: 1, businessId: 1, ownerId: 1, status: 1, startDate: 1 });
+trainerSessionScheduleSchema.index({ tenantId: 1, businessId: 1, ownerId: 1, memberId: 1, status: 1, startDate: 1, endDate: 1 });
 
 module.exports = mongoose.model('TrainerSessionSchedule', trainerSessionScheduleSchema);

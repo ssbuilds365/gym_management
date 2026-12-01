@@ -3,9 +3,15 @@ const { protectOwner } = require('../middleware/authMiddleware');
 const {
   getDashboard,
   listSessions,
+  listSessionHistory,
   createSession,
   updateSession,
   deleteSession,
+  completeSession,
+  cancelSession,
+  completeSessionOccurrence,
+  cancelSessionOccurrence,
+  updateSessionOccurrence,
   listNotes,
   createNote,
   updateNote,
@@ -17,6 +23,7 @@ const {
   getDashboardExpiringPlans,
   getFeedbackSettings,
   regenerateFeedbackToken,
+  createMemberFeedbackLink,
   listFeedback,
   deleteFeedback,
   pauseSessionSchedule,
@@ -27,7 +34,6 @@ const {
   getPTPaymentOverview,
   getPTEligibleMembers,
   getPTPaymentReceipt,
-  getPTReportOverview,
   searchPTMembersForAttendance,
   getPTMemberAttendanceReport,
   getPTBirthdays,
@@ -36,6 +42,10 @@ const {
   listPersonalTrainerPendingDues,
   collectPersonalTrainerDuePayment
 } = require('../controllers/personalTrainerController');
+const {
+  getPTReportOverview,
+  getPTReportDetails
+} = require('../controllers/personalTrainerReportController');
 
 const router = express.Router();
 router.use(protectOwner);
@@ -51,6 +61,7 @@ router.get('/attendance/search', searchPTMembersForAttendance);
 router.get('/attendance/report', getPTMemberAttendanceReport);
 router.get('/feedback/settings', getFeedbackSettings);
 router.post('/feedback/regenerate', regenerateFeedbackToken);
+router.post('/feedback/members/:memberId/link', createMemberFeedbackLink);
 router.get('/feedback', listFeedback);
 router.delete('/feedback/:id', deleteFeedback);
 router.get('/members/:memberId/history', getMemberPlanHistory);
@@ -59,14 +70,21 @@ router.get('/payments/overview', getPTPaymentOverview);
 router.get('/payments/eligible-members', getPTEligibleMembers);
 router.get('/payments/:paymentId/receipt', getPTPaymentReceipt);
 router.get('/reports', getPTReportOverview);
+router.get('/reports/details', getPTReportDetails);
 router.post('/dues/generate', generatePersonalTrainerMonthlyDues);
 router.get('/dues/pending/summary', getPersonalTrainerPendingDueSummary);
 router.get('/dues/pending', listPersonalTrainerPendingDues);
 router.post('/dues/collect', collectPersonalTrainerDuePayment);
 router.get('/sessions', listSessions);
+router.get('/sessions/history', listSessionHistory);
 router.post('/sessions', createSession);
+router.post('/sessions/:id/complete', completeSession);
+router.post('/sessions/:id/cancel', cancelSession);
 router.put('/sessions/:id', updateSession);
 router.delete('/sessions/:id', deleteSession);
+router.post('/sessions/schedules/:scheduleId/occurrences/:date/complete', completeSessionOccurrence);
+router.post('/sessions/schedules/:scheduleId/occurrences/:date/cancel', cancelSessionOccurrence);
+router.put('/sessions/schedules/:scheduleId/occurrences/:date', updateSessionOccurrence);
 router.post('/schedules/:id/pause', pauseSessionSchedule);
 router.post('/schedules/:id/resume', resumeSessionSchedule);
 router.delete('/schedules/:id', deleteSessionSchedule);

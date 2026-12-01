@@ -12,6 +12,13 @@
     <label>Trainer Name<input [(ngModel)]="trainerName" maxlength="120"></label>
     <div class="selection-actions"><button type="button" (click)="selectAll()">Select All</button><button type="button" (click)="clearSelection()">Clear Selection</button><strong>{{ selected.size }} selected</strong></div>
     <div class="members"><label *ngFor="let member of visibleMembers()"><input type="checkbox" [checked]="selected.has(member._id)" (change)="toggle(member)"><span><strong>{{ member.fullName }}</strong><small>{{ member.phone }}</small></span></label></div>
-    <div class="send-list" *ngFor="let member of visibleMembers()"><ng-container *ngIf="selected.has(member._id)"><div><strong>{{ member.fullName }}</strong><small>{{ whatsappUrl(member) }}</small></div><a [href]="whatsappUrl(member)" target="_blank" rel="noopener">Send via WhatsApp</a></ng-container></div>
+    <div class="send-list" *ngFor="let member of visibleMembers()">
+      <ng-container *ngIf="selected.has(member._id)">
+        <div><strong>{{ member.fullName }}</strong><small>A unique, single-use feedback link will be created.</small></div>
+        <button type="button" class="whatsapp-send" [disabled]="!!sendingMemberId" (click)="sendViaWhatsApp(member)">
+          {{ sendingMemberId === member._id ? 'Preparing link...' : 'Send via WhatsApp' }}
+        </button>
+      </ng-container>
+    </div>
   </section></div>
 </section>

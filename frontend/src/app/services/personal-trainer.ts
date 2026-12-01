@@ -140,12 +140,29 @@ export class PersonalTrainerService {
     return this.http.get(`${this.apiUrl}/dashboard/expiring-plans`, { params });
   }
 
-  listSessions(date = '', status = '', search = ''): Observable<any> {
+  listSessions(date = '', status = '', search = '', view: 'day' | 'week' = 'day'): Observable<any> {
     let params = new HttpParams();
     if (date) params = params.set('date', date);
     if (status) params = params.set('status', status);
     if (search) params = params.set('search', search);
+    if (view === 'week') params = params.set('view', view);
     return this.http.get(`${this.apiUrl}/sessions`, { params });
+  }
+
+  listSessionHistory(filters: {
+    memberId?: string;
+    from?: string;
+    to?: string;
+    status?: string;
+    search?: string;
+    page?: number;
+    limit?: number;
+  } = {}): Observable<any> {
+    let params = new HttpParams();
+    Object.entries(filters).forEach(([key, value]) => {
+      if (value !== undefined && value !== '') params = params.set(key, String(value));
+    });
+    return this.http.get(`${this.apiUrl}/sessions/history`, { params });
   }
 
   createSession(data: object): Observable<any> {
@@ -160,6 +177,31 @@ export class PersonalTrainerService {
 
   deleteSession(id: string): Observable<any> {
     return this.http.delete(`${this.apiUrl}/sessions/${id}`)
+      .pipe(tap(() => this.invalidateDashboardSessionsCache()));
+  }
+
+  completeSession(id: string): Observable<any> {
+    return this.http.post(`${this.apiUrl}/sessions/${encodeURIComponent(id)}/complete`, {})
+      .pipe(tap(() => this.invalidateDashboardSessionsCache()));
+  }
+
+  cancelSession(id: string): Observable<any> {
+    return this.http.post(`${this.apiUrl}/sessions/${encodeURIComponent(id)}/cancel`, {})
+      .pipe(tap(() => this.invalidateDashboardSessionsCache()));
+  }
+
+  completeSessionOccurrence(scheduleId: string, date: string): Observable<any> {
+    return this.http.post(`${this.apiUrl}/sessions/schedules/${encodeURIComponent(scheduleId)}/occurrences/${encodeURIComponent(date)}/complete`, {})
+      .pipe(tap(() => this.invalidateDashboardSessionsCache()));
+  }
+
+  cancelSessionOccurrence(scheduleId: string, date: string): Observable<any> {
+    return this.http.post(`${this.apiUrl}/sessions/schedules/${encodeURIComponent(scheduleId)}/occurrences/${encodeURIComponent(date)}/cancel`, {})
+      .pipe(tap(() => this.invalidateDashboardSessionsCache()));
+  }
+
+  updateSessionOccurrence(scheduleId: string, date: string, data: object): Observable<any> {
+    return this.http.put(`${this.apiUrl}/sessions/schedules/${encodeURIComponent(scheduleId)}/occurrences/${encodeURIComponent(date)}`, data)
       .pipe(tap(() => this.invalidateDashboardSessionsCache()));
   }
 
@@ -202,6 +244,13 @@ export class PersonalTrainerService {
 
   regenerateFeedbackToken(): Observable<any> {
     return this.http.post(`${this.apiUrl}/feedback/regenerate`, {});
+  }
+
+  createMemberFeedbackLink(memberId: string): Observable<any> {
+    return this.http.post(
+      `${this.apiUrl}/feedback/members/${encodeURIComponent(memberId)}/link`,
+      {}
+    );
   }
 
   listFeedback(search = ''): Observable<any> {
@@ -279,6 +328,26 @@ export class PersonalTrainerService {
     if (from) params = params.set('from', from);
     if (to) params = params.set('to', to);
     return this.http.get(`${this.apiUrl}/reports`, { params });
+  }
+
+  getReportDetails(
+    period: string,
+    from: string,
+    to: string,
+    type: string,
+    page = 1,
+    limit = 25,
+    search = ''
+  ): Observable<any> {
+    let params = new HttpParams()
+      .set('period', period)
+      .set('from', from)
+      .set('to', to)
+      .set('type', type)
+      .set('page', page)
+      .set('limit', limit);
+    if (search.trim()) params = params.set('search', search.trim());
+    return this.http.get(`${this.apiUrl}/reports/details`, { params });
   }
 
   searchPTAttendanceMembers(query: string): Observable<any> {

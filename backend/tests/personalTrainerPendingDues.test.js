@@ -2,8 +2,10 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const Business = require('../models/Business');
 const TrainerMonthlyDue = require('../models/TrainerMonthlyDue');
+const TrainerPTPackage = require('../models/TrainerPTPackage');
 const {
   getPersonalTrainerPendingDueSummary,
+  generatePersonalTrainerMonthlyDues,
   listPersonalTrainerPendingDues
 } = require('../controllers/personalTrainerController');
 
@@ -33,6 +35,8 @@ test('pending list skips synchronization and summary work for filtered list requ
   const rows = [{
     _id: 'due-1',
     memberId: { fullName: 'Client One', phone: '9876543210' },
+    packageId: { endDate: new Date('2000-01-31T00:00:00.000Z') },
+    dueDate: new Date('2999-01-01T00:00:00.000Z'),
     status: 'UNPAID'
   }];
   t.mock.method(TrainerMonthlyDue, 'find', () => ({
@@ -67,12 +71,97 @@ test('pending list skips synchronization and summary work for filtered list requ
   }, res);
 
   assert.equal(res.statusCode, 200);
-  assert.deepEqual(res.body.dues, rows);
+  assert.equal(res.body.dues[0].dueDate.toISOString(), '2000-01-31T00:00:00.000Z');
+  assert.equal(res.body.dues[0].status, 'OVERDUE');
+  assert.equal(res.body.dues[0].packageId, undefined);
   assert.equal(res.body.summary, undefined);
   assert.equal(res.body.pagination.total, 1);
   assert.match(selectedFields, /remainingMinor/);
-  assert.doesNotMatch(selectedFields, /packageId/);
+  assert.match(selectedFields, /packageId/);
   assert.equal(aggregate.mock.calls.length, 0);
+});
+
+test('monthly due generation stores the plan expiry date without shifting its UTC calendar date', async t => {
+  mockPersonalTrainerBusiness(t);
+  let operations;
+  t.mock.method(TrainerPTPackage, 'find', () => ({
+    select() {
+      return this;
+    },
+    lean: async () => [{
+      _id: 'package-1',
+      memberId: 'member-1',
+      startDate: new Date('2026-11-01T00:00:00.000Z'),
+      endDate: new Date('2026-11-30T00:00:00.000Z'),
+      totalFeeMinor: 50000,
+      status: 'Expired'
+    }]
+  }));
+  t.mock.method(TrainerMonthlyDue, 'bulkWrite', async writes => {
+    operations = writes;
+    return { upsertedCount: writes.length };
+  });
+
+  const res = response();
+  await generatePersonalTrainerMonthlyDues({
+    tenantId: 'tenant-1',
+    owner: { businessId: 'business-1', _id: 'owner-1' }
+  }, res);
+
+  assert.equal(res.statusCode, 200);
+  assert.equal(operations.length, 1);
+  assert.equal(
+    operations[0].updateOne.update.$setOnInsert.dueDate.toISOString(),
+    '2026-11-30T00:00:00.000Z'
+  );
+});
+
+test('a plan expiring today remains pending for the full Asia/Kolkata calendar day', async t => {
+  mockPersonalTrainerBusiness(t);
+  const dateParts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Kolkata',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit'
+  }).formatToParts(new Date()).reduce((values, part) => {
+    if (part.type !== 'literal') values[part.type] = part.value;
+    return values;
+  }, {});
+  const expiry = new Date(`${dateParts.year}-${dateParts.month}-${dateParts.day}T00:00:00.000Z`);
+  t.mock.method(TrainerMonthlyDue, 'find', () => ({
+    select() {
+      return this;
+    },
+    populate() {
+      return this;
+    },
+    sort() {
+      return this;
+    },
+    skip() {
+      return this;
+    },
+    limit() {
+      return this;
+    },
+    lean: async () => [{
+      _id: 'due-today',
+      packageId: { endDate: expiry },
+      dueDate: new Date('2000-01-01T00:00:00.000Z'),
+      status: 'UNPAID'
+    }]
+  }));
+  t.mock.method(TrainerMonthlyDue, 'countDocuments', async () => 1);
+
+  const res = response();
+  await listPersonalTrainerPendingDues({
+    tenantId: 'tenant-1',
+    owner: { businessId: 'business-1', _id: 'owner-1' },
+    query: { includeSummary: 'false' }
+  }, res);
+
+  assert.equal(res.body.dues[0].status, 'UNPAID');
+  assert.equal(res.body.dues[0].dueDate.toISOString(), expiry.toISOString());
 });
 
 test('pending summary returns aggregate totals and counts distinct members', async t => {
@@ -107,4 +196,5 @@ test('pending summary returns aggregate totals and counts distinct members', asy
   assert.equal(res.body.summary.memberCount, 2);
   assert.equal(allowDiskUse, true);
   assert.equal(pipeline.filter(stage => stage.$group).length, 2);
+  assert.equal(pipeline.some(stage => stage.$lookup?.from === TrainerPTPackage.collection.name), true);
 });

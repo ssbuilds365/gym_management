@@ -13,6 +13,7 @@ const TrainerAssignment = require('../models/TrainerAssignment');
 const Attendance = require('../models/Attendance');
 const FeedbackSettings = require('../models/FeedbackSettings');
 const Feedback = require('../models/Feedback');
+const TrainerFeedbackLink = require('../models/TrainerFeedbackLink');
 const TrainerMonthlyDue = require('../models/TrainerMonthlyDue');
 const { isValidTimeZone, DEFAULT_TIME_ZONE } = require('../utils/membershipExpiry');
 const { localDateTimeToUtc, getLocalDateParts } = require('../utils/dashboardPeriods');
@@ -80,25 +81,201 @@ const parseDateParts = value => {
 
 const addUtcDays = (value, count) => new Date(value.getTime() + count * 24 * 60 * 60 * 1000);
 
-const getScheduleDates = (startDate, endDate, repeat, weekdays) => {
-  const start = parseDateParts(startDate);
-  const end = parseDateParts(endDate);
-  if (!start) return [];
-  const startUtc = new Date(Date.UTC(start.year, start.month - 1, start.day));
-  const lastUtc = end
-    ? new Date(Date.UTC(end.year, end.month - 1, end.day))
-    : addUtcDays(startUtc, 365);
-  if (lastUtc < startUtc) return [];
-  const dates = [];
-  const startJsDay = startUtc.getUTCDay();
-  for (let cursor = startUtc; cursor <= lastUtc && dates.length < 366; cursor = addUtcDays(cursor, 1)) {
-    const jsDay = cursor.getUTCDay();
-    if (repeat === 'daily') dates.push(cursor.toISOString().slice(0, 10));
-    if (repeat === 'weekly' && jsDay === startJsDay) dates.push(cursor.toISOString().slice(0, 10));
-    if (repeat === 'custom' && weekdays.includes(jsDay)) dates.push(cursor.toISOString().slice(0, 10));
-  }
-  return dates;
+const dateString = value => {
+  const date = typeof value === 'string' ? parseDateParts(value) : value;
+  return date ? `${String(date.year).padStart(4, '0')}-${String(date.month).padStart(2, '0')}-${String(date.day).padStart(2, '0')}` : '';
 };
+
+const utcDateParts = value => {
+  const date = new Date(value);
+  return {
+    year: date.getUTCFullYear(),
+    month: date.getUTCMonth() + 1,
+    day: date.getUTCDate()
+  };
+};
+
+const isDueDateOverdue = (value, now, timeZone) => {
+  if (!value) return false;
+  const expiryDate = new Date(value);
+  if (Number.isNaN(expiryDate.getTime())) return false;
+  const today = getLocalDateParts(now, timeZone);
+  return dateString(utcDateParts(expiryDate)) < dateString(today);
+};
+
+const nextDateString = (value, days = 1) => {
+  const parts = parseDateParts(value);
+  if (!parts) return '';
+  return addUtcDays(new Date(Date.UTC(parts.year, parts.month - 1, parts.day)), days).toISOString().slice(0, 10);
+};
+
+const getDateRange = (from, to, timeZone) => {
+  const start = parseLocalDateTime(from, '00:00', timeZone);
+  const end = parseLocalDateTime(nextDateString(to), '00:00', timeZone);
+  return start && end ? { start, end } : null;
+};
+
+const scheduleMatchesDate = (schedule, date) => {
+  if (date < schedule.startDate || (schedule.endDate && date > schedule.endDate)) return false;
+  const parsed = parseDateParts(date);
+  if (!parsed) return false;
+  const day = new Date(Date.UTC(parsed.year, parsed.month - 1, parsed.day)).getUTCDay();
+  const weekdays = Array.isArray(schedule.weekdays) ? schedule.weekdays : [];
+  if (schedule.repeat === 'daily') return true;
+  if (schedule.repeat === 'weekly') {
+    const start = parseDateParts(schedule.startDate);
+    const firstDay = start ? new Date(Date.UTC(start.year, start.month - 1, start.day)).getUTCDay() : day;
+    return weekdays.length ? weekdays.includes(day) : day === firstDay;
+  }
+  return schedule.repeat === 'custom' && weekdays.includes(day);
+};
+
+const getTrainerSessionsForRange = async (req, business, from, to, options = {}) => {
+  const timeZone = isValidTimeZone(business.timeZone) ? business.timeZone : DEFAULT_TIME_ZONE;
+  const range = getDateRange(from, to, timeZone);
+  if (!range) return null;
+  const scope = {
+    tenantId: req.tenantId,
+    businessId: req.owner.businessId,
+    ownerId: req.owner._id
+  };
+
+  const search = String(options.search || '').trim().slice(0, 100);
+  let memberIds = null;
+  if (search) {
+    const escaped = search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    memberIds = await Member.find({
+      tenantId: req.tenantId,
+      businessId: req.owner.businessId,
+      deletedAt: null,
+      $or: [
+        { fullName: { $regex: escaped, $options: 'i' } },
+        { phone: { $regex: escaped, $options: 'i' } },
+        { legacyMemberId: { $regex: escaped, $options: 'i' } }
+      ]
+    }).distinct('_id');
+  }
+  const scheduleFilter = {
+    ...scope,
+    status: 'Active',
+    startDate: { $lte: to },
+    $or: [{ endDate: '' }, { endDate: { $gte: from } }]
+  };
+  if (memberIds) scheduleFilter.memberId = { $in: memberIds };
+  const schedules = await TrainerSessionSchedule.find(scheduleFilter)
+    .populate('memberId', 'fullName phone memberId')
+    .lean();
+  const schedulesById = new Map(schedules.map(schedule => [String(schedule._id), schedule]));
+  const sessionFilter = {
+    ...scope,
+    startAt: { $gte: range.start, $lt: range.end }
+  };
+  if (memberIds) sessionFilter.memberId = { $in: memberIds };
+  if (options.includeStatuses && options.includeStatuses.length) {
+    sessionFilter.status = { $in: options.includeStatuses };
+  }
+  const storedSessions = await TrainerSession.find(sessionFilter)
+    .populate('memberId', 'fullName phone memberId')
+    .sort({ startAt: 1 })
+    .lean();
+
+  const exceptionFilter = {
+    ...scope,
+    scheduleId: { $in: schedules.map(schedule => schedule._id) },
+    occurrenceDate: { $gte: from, $lte: to }
+  };
+  if (memberIds) exceptionFilter.memberId = { $in: memberIds };
+  const exceptions = schedules.length
+    ? await TrainerSession.find(exceptionFilter)
+      .populate('memberId', 'fullName phone memberId')
+      .lean()
+    : [];
+  const results = new Map();
+  const suppressed = new Set();
+  const addStored = session => {
+    const key = String(session._id);
+    const schedule = session.scheduleId && schedulesById.get(String(session.scheduleId));
+    results.set(key, serializeSession({
+      ...session,
+      repeat: schedule?.repeat,
+      weekdays: schedule?.weekdays || [],
+      endDate: schedule?.endDate || '',
+      isRecurringOccurrence: Boolean(session.scheduleId)
+    }));
+    if (session.scheduleId) {
+      const occurrence = session.occurrenceDate
+        || dateString(getLocalDateParts(session.startAt, timeZone));
+      if (occurrence) suppressed.add(`${session.scheduleId}:${occurrence}`);
+    }
+  };
+  const exceptionKeys = new Set(exceptions
+    .filter(session => session.occurrenceDate)
+    .map(session => `${session.scheduleId}:${session.occurrenceDate}`));
+  storedSessions.forEach(session => {
+    if (session.scheduleId && !session.occurrenceDate) {
+      const occurrence = dateString(getLocalDateParts(session.startAt, timeZone));
+      if (exceptionKeys.has(`${session.scheduleId}:${occurrence}`)) return;
+    }
+    addStored(session);
+  });
+  exceptions.forEach(session => {
+    if (session.scheduleId && session.occurrenceDate) {
+      suppressed.add(`${session.scheduleId}:${session.occurrenceDate}`);
+    }
+    if (session.startAt >= range.start && session.startAt < range.end) addStored(session);
+  });
+
+  for (const schedule of schedules) {
+    const scheduleTimeZone = isValidTimeZone(schedule.timezone) ? schedule.timezone : timeZone;
+    for (let dayOffset = 0; ; dayOffset += 1) {
+      const cursor = nextDateString(from, dayOffset);
+      if (!cursor || cursor > to) break;
+      if (!scheduleMatchesDate(schedule, cursor) || suppressed.has(`${schedule._id}:${cursor}`)) continue;
+      const startAt = parseLocalDateTime(cursor, schedule.startTime, scheduleTimeZone);
+      const endAt = parseLocalDateTime(cursor, schedule.endTime, scheduleTimeZone);
+      if (!startAt || !endAt || endAt <= startAt) continue;
+      const virtual = {
+        _id: `occ_${schedule._id}_${cursor}`,
+        scheduleId: schedule._id,
+        occurrenceDate: cursor,
+        tenantId: schedule.tenantId,
+        businessId: schedule.businessId,
+        ownerId: schedule.ownerId,
+        memberId: schedule.memberId,
+        title: schedule.title,
+        startAt,
+        endAt,
+        notes: schedule.notes || '',
+        status: 'Scheduled',
+        rescheduled: false,
+        repeat: schedule.repeat,
+        weekdays: schedule.weekdays || [],
+        endDate: schedule.endDate || '',
+        createdAt: schedule.createdAt,
+        updatedAt: schedule.updatedAt,
+        isRecurringOccurrence: true
+      };
+      results.set(virtual._id, serializeSession(virtual));
+    }
+  }
+
+  let sessions = [...results.values()];
+  if (options.memberId) sessions = sessions.filter(session =>
+    String(session.memberId?._id || session.memberId) === String(options.memberId)
+  );
+  const requestedStatus = String(options.status || '');
+  if (requestedStatus && requestedStatus !== 'All') {
+    if (requestedStatus === 'Rescheduled') {
+      sessions = sessions.filter(session => session.rescheduled);
+    } else {
+      const status = requestedStatus === 'Pending' ? 'Scheduled' : requestedStatus;
+      sessions = sessions.filter(session => session.status === status);
+    }
+  }
+  return sessions.sort((left, right) => new Date(left.startAt) - new Date(right.startAt));
+};
+
+exports.getTrainerSessionsForRange = getTrainerSessionsForRange;
 
 const serializeSession = session => {
   const member = session.memberId && typeof session.memberId === 'object' ? session.memberId : null;
@@ -138,15 +315,15 @@ const synchronizePersonalTrainerMonthlyDues = (req, timeZone, frequencyOnly = fa
     .select('_id memberId startDate endDate totalFeeMinor status').lean();
   const operations = [];
   for (const pkg of packages) {
-    if (!pkg.memberId || !pkg.startDate || (frequencyOnly && !pkg.totalFeeMinor)) continue;
-    const start = getLocalDateParts(new Date(pkg.startDate), timeZone);
+    if (!pkg.memberId || !pkg.startDate || !pkg.endDate || (frequencyOnly && !pkg.totalFeeMinor)) continue;
+    const start = utcDateParts(pkg.startDate);
     const endLimit = pkg.status === 'Expired' && pkg.endDate
-      ? getLocalDateParts(new Date(pkg.endDate), timeZone)
+      ? utcDateParts(pkg.endDate)
       : nowParts;
     let year = start.year;
     let month = start.month;
     while (year < endLimit.year || (year === endLimit.year && month <= endLimit.month)) {
-      const dueDate = localDateTimeToUtc({ year, month, day: 1 }, timeZone);
+      const dueDate = new Date(pkg.endDate);
       operations.push({
         updateOne: {
           filter: {
@@ -707,19 +884,10 @@ exports.getDashboardSessions = async (req, res) => {
     try {
       const business = await ensurePersonalTrainer(req, res);
       if (!business) return;
-      const sessions = await TrainerSession.find({
-        tenantId: req.tenantId,
-        businessId: req.owner.businessId,
-        ownerId: req.owner._id,
-        status: { $ne: 'Cancelled' },
-        endAt: { $gte: new Date() }
-      })
-        .select('memberId startAt endAt title status')
-        .populate('memberId', 'fullName phone memberId')
-        .sort({ startAt: 1 })
-        .limit(5)
-        .lean();
-      return res.json({ success: true, upcomingSessions: sessions.map(serializeSession) });
+      const timeZone = isValidTimeZone(business.timeZone) ? business.timeZone : DEFAULT_TIME_ZONE;
+      const today = dateString(getLocalDateParts(new Date(), timeZone));
+      const sessions = await getTrainerSessionsForRange(req, business, today, today, { status: 'Scheduled' });
+      return res.json({ success: true, timeZone, upcomingSessions: (sessions || []).slice(0, 5) });
     } catch (error) {
       console.error('Personal trainer dashboard sessions error:', error);
       return res.status(500).json({ success: false, message: 'Unable to load upcoming sessions' });
@@ -1168,42 +1336,66 @@ exports.listSessions = async (req, res) => {
     const business = await ensurePersonalTrainer(req, res);
     if (!business) return;
     const timeZone = isValidTimeZone(business.timeZone) ? business.timeZone : DEFAULT_TIME_ZONE;
-    const filter = { tenantId: req.tenantId, businessId: req.owner.businessId, ownerId: req.owner._id };
-    if (['Scheduled', 'Completed', 'Cancelled'].includes(req.query.status)) filter.status = req.query.status;
-    const search = String(req.query.search || '').trim().slice(0, 100);
-    if (search) {
-      const escaped = search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      const memberIds = await Member.find({
-        tenantId: req.tenantId,
-        businessId: req.owner.businessId,
-        deletedAt: null,
-        $or: [
-          { fullName: { $regex: escaped, $options: 'i' } },
-          { phone: { $regex: escaped, $options: 'i' } },
-          { legacyMemberId: { $regex: escaped, $options: 'i' } }
-        ]
-      }).distinct('_id');
-      filter.memberId = { $in: memberIds };
+    let from = String(req.query.date || dateString(getLocalDateParts(new Date(), timeZone)));
+    let to = from;
+    if (req.query.view === 'week') {
+      const parsed = parseDateParts(from);
+      if (!parsed) return res.status(400).json({ success: false, message: 'Invalid date filter' });
+      const day = new Date(Date.UTC(parsed.year, parsed.month - 1, parsed.day)).getUTCDay();
+      from = nextDateString(from, -((day + 6) % 7));
+      to = nextDateString(from, 6);
     }
-    if (/^\d{4}-\d{2}-\d{2}$/.test(String(req.query.date || ''))) {
-      const date = parseLocalDateTime(req.query.date, '00:00', timeZone);
-      if (!date) return res.status(400).json({ success: false, message: 'Invalid date filter' });
-      const parts = getLocalDateParts(date, timeZone);
-      const next = localDateTimeToUtc({ year: parts.year, month: parts.month, day: parts.day + 1 }, timeZone);
-      filter.startAt = { $gte: date, $lt: next };
+    if (!parseDateParts(from) || !parseDateParts(to)) {
+      return res.status(400).json({ success: false, message: 'Invalid date filter' });
     }
-    const sessions = await TrainerSession.find(filter)
-      .populate('memberId', 'fullName phone memberId')
-      .sort({ startAt: 1 }).lean();
-    return res.json({ success: true, timeZone, sessions: sessions.map(serializeSession) });
+    const sessions = await getTrainerSessionsForRange(req, business, from, to, {
+      status: req.query.status,
+      search: req.query.search
+    });
+    return res.json({ success: true, timeZone, from, to, sessions: sessions || [] });
   } catch (error) {
     console.error('List trainer sessions error:', error);
     return res.status(500).json({ success: false, message: 'Unable to load sessions' });
   }
 };
 
+exports.listSessionHistory = async (req, res) => {
+  try {
+    const business = await ensurePersonalTrainer(req, res);
+    if (!business) return;
+    const timeZone = isValidTimeZone(business.timeZone) ? business.timeZone : DEFAULT_TIME_ZONE;
+    const today = dateString(getLocalDateParts(new Date(), timeZone));
+    const from = String(req.query.from || nextDateString(today, -30));
+    const to = String(req.query.to || nextDateString(today, 30));
+    const fromParts = parseDateParts(from);
+    const toParts = parseDateParts(to);
+    if (!fromParts || !toParts || from > to) {
+      return res.status(400).json({ success: false, message: 'Enter a valid date range' });
+    }
+    const days = (Date.UTC(toParts.year, toParts.month - 1, toParts.day)
+      - Date.UTC(fromParts.year, fromParts.month - 1, fromParts.day)) / 86400000;
+    if (days > 365) return res.status(400).json({ success: false, message: 'History date range cannot exceed 366 days' });
+    const page = Math.max(1, Math.min(100000, Number.parseInt(req.query.page, 10) || 1));
+    const limit = Math.max(1, Math.min(100, Number.parseInt(req.query.limit, 10) || 25));
+    const sessions = await getTrainerSessionsForRange(req, business, from, to, {
+      status: req.query.status,
+      search: req.query.search,
+      memberId: req.query.memberId
+    });
+    const total = (sessions || []).length;
+    return res.json({
+      success: true,
+      timeZone,
+      sessions: (sessions || []).slice((page - 1) * limit, page * limit),
+      pagination: { page, limit, total, pages: Math.ceil(total / limit) }
+    });
+  } catch (error) {
+    console.error('List trainer session history error:', error);
+    return res.status(500).json({ success: false, message: 'Unable to load session history' });
+  }
+};
+
 exports.createSession = async (req, res) => {
-  let scheduleIdForCleanup = null;
   try {
     const business = await ensurePersonalTrainer(req, res);
     if (!business) return;
@@ -1218,22 +1410,28 @@ exports.createSession = async (req, res) => {
     if (!sessionTitle || sessionTitle.length > 120) {
       return res.status(400).json({ success: false, message: 'Session title is required and must be 120 characters or fewer' });
     }
-    if (sessionNotes.length > 2000) {
-      return res.status(400).json({ success: false, message: 'Notes must be 2,000 characters or fewer' });
-    }
-    const startAt = parseLocalDateTime(date, startTime, timeZone);
-    const endAt = parseLocalDateTime(date, endTime, timeZone);
-    if (!startAt || !endAt) return res.status(400).json({ success: false, message: 'Enter a valid date and time' });
-    if (endAt <= startAt) return res.status(400).json({ success: false, message: 'End time must be later than start time' });
+    if (sessionNotes.length > 2000) return res.status(400).json({ success: false, message: 'Notes must be 2,000 characters or fewer' });
+    if (!parseDateParts(date)) return res.status(400).json({ success: false, message: 'Enter a valid date' });
     if (!['none', 'daily', 'weekly', 'custom'].includes(repeat)) {
       return res.status(400).json({ success: false, message: 'Invalid repeat option' });
     }
-    if (repeat === 'custom' && (!Array.isArray(weekdays) || !weekdays.length)) {
+    const normalizedWeekdays = Array.isArray(weekdays)
+      ? [...new Set(weekdays.map(Number).filter(day => Number.isInteger(day) && day >= 0 && day <= 6))]
+      : [];
+    if ((repeat === 'weekly' || repeat === 'custom') && normalizedWeekdays.length === 0) {
+      const parts = parseDateParts(date);
+      normalizedWeekdays.push(new Date(Date.UTC(parts.year, parts.month - 1, parts.day)).getUTCDay());
+    }
+    if (repeat === 'custom' && !normalizedWeekdays.length) {
       return res.status(400).json({ success: false, message: 'Select at least one weekday' });
     }
     if (endDate && (!parseDateParts(endDate) || endDate < date)) {
       return res.status(400).json({ success: false, message: 'End date must be on or after the start date' });
     }
+    const startAt = parseLocalDateTime(date, startTime, timeZone);
+    const endAt = parseLocalDateTime(date, endTime, timeZone);
+    if (!startAt || !endAt) return res.status(400).json({ success: false, message: 'Enter a valid date and time' });
+    if (endAt <= startAt) return res.status(400).json({ success: false, message: 'End time must be later than start time' });
     const member = await Member.findOne({
       _id: memberId,
       tenantId: req.tenantId,
@@ -1241,119 +1439,59 @@ exports.createSession = async (req, res) => {
       deletedAt: null
     }).select('_id').lean();
     if (!member) return res.status(404).json({ success: false, message: 'Client not found in this business' });
-    const normalizedWeekdays = Array.isArray(weekdays)
-      ? [...new Set(weekdays.map(Number).filter(day => Number.isInteger(day) && day >= 0 && day <= 6))]
-      : [];
-    const dates = repeat === 'none'
-      ? [date]
-      : getScheduleDates(date, endDate, repeat, normalizedWeekdays);
-    if (!dates.length) return res.status(400).json({ success: false, message: 'No valid recurring dates were found' });
 
-    const occurrences = dates.map(occurrenceDate => {
-      const occurrenceStart = parseLocalDateTime(occurrenceDate, startTime, timeZone);
-      const occurrenceEnd = parseLocalDateTime(occurrenceDate, endTime, timeZone);
-      if (!occurrenceStart || !occurrenceEnd || occurrenceEnd <= occurrenceStart) {
-        return null;
-      }
-      return {
-        occurrenceDate,
-        startAt: occurrenceStart,
-        endAt: occurrenceEnd
-      };
-    });
-    if (occurrences.some(occurrence => !occurrence)) {
-      return res.status(400).json({ success: false, message: 'One or more recurring dates are invalid' });
-    }
-
-    const validOccurrences = occurrences;
-    const conflicts = await TrainerSession.find({
-      tenantId: req.tenantId,
-      businessId: req.owner.businessId,
-      ownerId: req.owner._id,
-      status: { $ne: 'Cancelled' },
-      startAt: { $lt: validOccurrences[validOccurrences.length - 1].endAt },
-      endAt: { $gt: validOccurrences[0].startAt }
-    }).select('startAt endAt').lean();
-    const conflict = validOccurrences.find(occurrence => conflicts.some(existing =>
-      existing.startAt < occurrence.endAt && existing.endAt > occurrence.startAt
-    ));
-    if (conflict) {
+    const overlappingSessions = await getTrainerSessionsForRange(req, business, date, date, { status: 'Scheduled' });
+    const overlap = (overlappingSessions || []).find(session =>
+      new Date(session.startAt) < endAt && new Date(session.endAt) > startAt
+    );
+    if (overlap) {
       return res.status(409).json({
         success: false,
         code: 'SESSION_OVERLAP',
-        message: `This time overlaps another session on ${conflict.occurrenceDate}`
+        message: `This time overlaps another session on ${date}`
       });
     }
 
-    let schedule = null;
-    if (repeat !== 'none') {
-      schedule = await TrainerSessionSchedule.create({
+    if (repeat === 'none') {
+      const session = await TrainerSession.create({
         tenantId: req.tenantId,
         businessId: req.owner.businessId,
         ownerId: req.owner._id,
         memberId: member._id,
+        scheduleId: null,
         title: sessionTitle,
-        startDate: date,
-        endDate: endDate || '',
-        startTime,
-        endTime,
-        repeat,
-        weekdays: normalizedWeekdays,
-        timezone: timeZone,
+        startAt,
+        endAt,
         notes: sessionNotes,
-        status: 'Active'
+        status: 'Scheduled'
       });
-      scheduleIdForCleanup = schedule._id;
+      return res.status(201).json({ success: true, scheduleId: null, sessionsCreated: 1, session });
     }
-
-    const createdSessions = await TrainerSession.insertMany(validOccurrences.map(occurrence => ({
+    const schedule = await TrainerSessionSchedule.create({
       tenantId: req.tenantId,
       businessId: req.owner.businessId,
       ownerId: req.owner._id,
       memberId: member._id,
-      scheduleId: schedule ? schedule._id : null,
       title: sessionTitle,
-      startAt: occurrence.startAt,
-      endAt: occurrence.endAt,
+      startDate: date,
+      endDate: endDate || '',
+      startTime,
+      endTime,
+      repeat,
+      weekdays: normalizedWeekdays,
+      timezone: timeZone,
       notes: sessionNotes,
-      status: 'Scheduled'
-    })));
-    scheduleIdForCleanup = null;
-    return res.status(201).json({
-      success: true,
-      scheduleId: schedule ? schedule._id : null,
-      sessionsCreated: createdSessions.length,
-      session: createdSessions[0] || null
+      status: 'Active'
     });
+    return res.status(201).json({ success: true, scheduleId: schedule._id, sessionsCreated: 1, schedule });
   } catch (error) {
     console.error('Create trainer session error:', error);
-    if (scheduleIdForCleanup) {
-      try {
-        await TrainerSession.deleteMany({
-          tenantId: req.tenantId,
-          businessId: req.owner.businessId,
-          ownerId: req.owner._id,
-          scheduleId: scheduleIdForCleanup
-        });
-        await TrainerSessionSchedule.deleteOne({
-          _id: scheduleIdForCleanup,
-          tenantId: req.tenantId,
-          businessId: req.owner.businessId,
-          ownerId: req.owner._id
-        });
-      } catch (cleanupError) {
-        console.error('Clean up failed trainer session creation:', cleanupError);
-      }
-    }
     if (error?.name === 'ValidationError') {
       const validationMessage = Object.values(error.errors || {})
         .map(item => item.message)
         .filter(Boolean)
         .join('; ');
-      return res.status(400).json({
-        success: false,
-        message: validationMessage || 'Session details are invalid'
-      });
+      return res.status(400).json({ success: false, message: validationMessage || 'Session details are invalid' });
     }
     return res.status(500).json({ success: false, message: 'Unable to create session' });
   }
@@ -1386,12 +1524,11 @@ exports.updateSession = async (req, res) => {
     }
     if (next.notes !== undefined) session.notes = String(next.notes).trim().slice(0, 2000);
     if (['Scheduled', 'Completed', 'Cancelled'].includes(next.status)) {
-      if (next.status === 'Completed' && session.startAt && session.endAt && session.endAt > new Date()) {
-        return res.status(400).json({ success: false, message: 'A session cannot be completed before it ends' });
-      }
       session.status = next.status;
+      session.completedAt = next.status === 'Completed' ? (session.completedAt || new Date()) : null;
     }
     if (next.date !== undefined || next.startTime !== undefined || next.endTime !== undefined) {
+      const originalDate = dateString(getLocalDateParts(session.startAt, timeZone));
       const date = next.date || getLocalDateParts(session.startAt, timeZone);
       const dateString = typeof date === 'string'
         ? date
@@ -1403,24 +1540,339 @@ exports.updateSession = async (req, res) => {
       const startAt = parseLocalDateTime(dateString, startTime, timeZone);
       const endAt = parseLocalDateTime(dateString, endTime, timeZone);
       if (!startAt || !endAt || endAt <= startAt) return res.status(400).json({ success: false, message: 'End time must be later than start time' });
-      const overlap = await TrainerSession.findOne({
-        _id: { $ne: session._id },
-        tenantId: req.tenantId,
-        businessId: req.owner.businessId,
-        ownerId: req.owner._id,
-        status: { $ne: 'Cancelled' },
-        startAt: { $lt: endAt },
-        endAt: { $gt: startAt }
-      }).lean();
+      const actualDate = dateString(getLocalDateParts(startAt, timeZone));
+      const sessionsOnDate = await getTrainerSessionsForRange(req, business, actualDate, actualDate, { status: 'Scheduled' });
+      const overlap = (sessionsOnDate || []).find(existing =>
+        String(existing._id) !== String(session._id)
+        && new Date(existing.startAt) < endAt
+        && new Date(existing.endAt) > startAt
+      );
       if (overlap) return res.status(409).json({ success: false, code: 'SESSION_OVERLAP', message: 'This time overlaps another scheduled session' });
       session.startAt = startAt;
       session.endAt = endAt;
+      if (dateString(getLocalDateParts(startAt, timeZone)) !== originalDate) {
+        session.occurrenceDate = session.occurrenceDate || originalDate;
+        session.rescheduled = true;
+      }
     }
     await session.save();
     const result = await TrainerSession.findById(session._id).populate('memberId', 'fullName phone memberId').lean();
     return res.json({ success: true, session: serializeSession(result) });
   } catch (error) {
     console.error('Update trainer session error:', error);
+    return res.status(500).json({ success: false, message: 'Unable to update session' });
+  }
+};
+
+const getOwnedSchedule = async (req, res, scheduleId) => {
+  if (!validId(scheduleId)) {
+    res.status(400).json({ success: false, message: 'Invalid schedule ID' });
+    return null;
+  }
+  const schedule = await TrainerSessionSchedule.findOne({
+    _id: scheduleId,
+    tenantId: req.tenantId,
+    businessId: req.owner.businessId,
+    ownerId: req.owner._id
+  });
+  if (!schedule) res.status(404).json({ success: false, message: 'Schedule not found' });
+  return schedule;
+};
+
+const getOccurrencePayload = async (req, res, schedule, date) => {
+  if (!parseDateParts(date) || !scheduleMatchesDate(schedule, date)) {
+    res.status(400).json({ success: false, message: 'Date is not part of this recurring schedule' });
+    return null;
+  }
+  const scope = {
+    tenantId: req.tenantId,
+    businessId: req.owner.businessId,
+    ownerId: req.owner._id,
+    scheduleId: schedule._id,
+    occurrenceDate: date
+  };
+  const existing = await TrainerSession.findOne(scope);
+  if (existing && existing.status !== 'Scheduled') {
+    res.status(409).json({ success: false, message: `This occurrence is already ${existing.status.toLowerCase()}` });
+    return null;
+  }
+  return { scope, existing };
+};
+
+const validateOccurrenceEdit = async (req, res, schedule, date, payload, timeZone) => {
+  const targetDate = payload.date || date;
+  if (!parseDateParts(targetDate)) {
+    res.status(400).json({ success: false, message: 'Enter a valid session date' });
+    return null;
+  }
+  const title = String(payload.title === undefined ? schedule.title : payload.title).trim();
+  const notes = String(payload.notes === undefined ? schedule.notes : payload.notes).trim();
+  if (!title || title.length > 120 || notes.length > 2000) {
+    res.status(400).json({ success: false, message: 'Session title or notes are invalid' });
+    return null;
+  }
+  let memberId = payload.memberId || schedule.memberId;
+  if (!validId(memberId)) {
+    res.status(400).json({ success: false, message: 'Select a valid client' });
+    return null;
+  }
+  const member = await Member.findOne({
+    _id: memberId,
+    tenantId: req.tenantId,
+    businessId: req.owner.businessId,
+    deletedAt: null
+  }).select('_id').lean();
+  if (!member) {
+    res.status(404).json({ success: false, message: 'Client not found in this business' });
+    return null;
+  }
+  const startTime = payload.startTime || schedule.startTime;
+  const endTime = payload.endTime || schedule.endTime;
+  const startAt = parseLocalDateTime(targetDate, startTime, timeZone);
+  const endAt = parseLocalDateTime(targetDate, endTime, timeZone);
+  if (!startAt || !endAt || endAt <= startAt) {
+    res.status(400).json({ success: false, message: 'End time must be later than start time' });
+    return null;
+  }
+  return { targetDate, title, notes, memberId: member._id, startTime, endTime, startAt, endAt };
+};
+
+exports.completeSession = async (req, res) => {
+  try {
+    const business = await ensurePersonalTrainer(req, res);
+    if (!business) return;
+    if (!validId(req.params.id)) return res.status(400).json({ success: false, message: 'Invalid session ID' });
+    const scope = {
+      _id: req.params.id,
+      tenantId: req.tenantId,
+      businessId: req.owner.businessId,
+      ownerId: req.owner._id
+    };
+    const session = await TrainerSession.findOneAndUpdate(
+      { ...scope, status: 'Scheduled' },
+      { $set: { status: 'Completed', completedAt: new Date() } },
+      { new: true }
+    );
+    if (!session) {
+      const existing = await TrainerSession.exists(scope);
+      return existing
+        ? res.status(409).json({ success: false, message: 'Session is already completed or cancelled' })
+        : res.status(404).json({ success: false, message: 'Session not found' });
+    }
+    return res.json({ success: true, session });
+  } catch (error) {
+    console.error('Complete trainer session error:', error);
+    return res.status(500).json({ success: false, message: 'Unable to complete session' });
+  }
+};
+
+exports.completeSessionOccurrence = async (req, res) => {
+  try {
+    const business = await ensurePersonalTrainer(req, res);
+    if (!business) return;
+    const schedule = await getOwnedSchedule(req, res, req.params.scheduleId);
+    if (!schedule) return;
+    const occurrence = await getOccurrencePayload(req, res, schedule, req.params.date);
+    if (!occurrence) return;
+    if (occurrence.existing) {
+      const session = await TrainerSession.findOneAndUpdate(
+        { ...occurrence.scope, status: 'Scheduled' },
+        { $set: { status: 'Completed', completedAt: new Date() } },
+        { new: true }
+      );
+      if (!session) return res.status(409).json({ success: false, message: 'This occurrence was already updated' });
+      return res.json({ success: true, session });
+    }
+    const timeZone = isValidTimeZone(schedule.timezone)
+      ? schedule.timezone
+      : isValidTimeZone(business.timeZone) ? business.timeZone : DEFAULT_TIME_ZONE;
+    const startAt = parseLocalDateTime(req.params.date, schedule.startTime, timeZone);
+    const endAt = parseLocalDateTime(req.params.date, schedule.endTime, timeZone);
+    if (!startAt || !endAt) return res.status(400).json({ success: false, message: 'Recurring occurrence time is invalid' });
+    const session = new TrainerSession({
+      ...occurrence.scope,
+      tenantId: req.tenantId,
+      businessId: req.owner.businessId,
+      ownerId: req.owner._id,
+      memberId: schedule.memberId,
+      title: schedule.title,
+      startAt,
+      endAt,
+      notes: schedule.notes || '',
+      status: 'Completed',
+      completedAt: new Date(),
+    });
+    await session.save();
+    return res.json({ success: true, session });
+  } catch (error) {
+    console.error('Complete recurring trainer session error:', error);
+    if (error?.code === 11000) return res.status(409).json({ success: false, message: 'This occurrence was already updated' });
+    return res.status(500).json({ success: false, message: 'Unable to complete session' });
+  }
+};
+
+exports.cancelSession = async (req, res) => {
+  try {
+    const business = await ensurePersonalTrainer(req, res);
+    if (!business) return;
+    if (!validId(req.params.id)) return res.status(400).json({ success: false, message: 'Invalid session ID' });
+    const scope = {
+      _id: req.params.id,
+      tenantId: req.tenantId,
+      businessId: req.owner.businessId,
+      ownerId: req.owner._id
+    };
+    const session = await TrainerSession.findOneAndUpdate(
+      { ...scope, status: 'Scheduled' },
+      { $set: { status: 'Cancelled' } },
+      { new: true }
+    );
+    if (!session) {
+      const existing = await TrainerSession.exists(scope);
+      return existing
+        ? res.status(409).json({ success: false, message: 'Session is already completed or cancelled' })
+        : res.status(404).json({ success: false, message: 'Session not found' });
+    }
+    return res.json({ success: true, session });
+  } catch (error) {
+    console.error('Cancel trainer session error:', error);
+    return res.status(500).json({ success: false, message: 'Unable to cancel session' });
+  }
+};
+
+exports.cancelSessionOccurrence = async (req, res) => {
+  try {
+    const business = await ensurePersonalTrainer(req, res);
+    if (!business) return;
+    const schedule = await getOwnedSchedule(req, res, req.params.scheduleId);
+    if (!schedule) return;
+    const occurrence = await getOccurrencePayload(req, res, schedule, req.params.date);
+    if (!occurrence) return;
+    if (occurrence.existing) {
+      const session = await TrainerSession.findOneAndUpdate(
+        { ...occurrence.scope, status: 'Scheduled' },
+        { $set: { status: 'Cancelled', completedAt: null } },
+        { new: true }
+      );
+      if (!session) return res.status(409).json({ success: false, message: 'This occurrence was already updated' });
+      return res.json({ success: true, session });
+    }
+    const timeZone = isValidTimeZone(schedule.timezone)
+      ? schedule.timezone
+      : isValidTimeZone(business.timeZone) ? business.timeZone : DEFAULT_TIME_ZONE;
+    const startAt = parseLocalDateTime(req.params.date, schedule.startTime, timeZone);
+    const endAt = parseLocalDateTime(req.params.date, schedule.endTime, timeZone);
+    if (!startAt || !endAt) return res.status(400).json({ success: false, message: 'Recurring occurrence time is invalid' });
+    const session = new TrainerSession({
+      ...occurrence.scope,
+      tenantId: req.tenantId,
+      businessId: req.owner.businessId,
+      ownerId: req.owner._id,
+      memberId: schedule.memberId,
+      title: schedule.title,
+      startAt,
+      endAt,
+      notes: schedule.notes || '',
+      status: 'Cancelled',
+      completedAt: null,
+    });
+    await session.save();
+    return res.json({ success: true, session });
+  } catch (error) {
+    console.error('Cancel recurring trainer session error:', error);
+    if (error?.code === 11000) return res.status(409).json({ success: false, message: 'This occurrence was already updated' });
+    return res.status(500).json({ success: false, message: 'Unable to cancel session' });
+  }
+};
+
+exports.updateSessionOccurrence = async (req, res) => {
+  try {
+    const business = await ensurePersonalTrainer(req, res);
+    if (!business) return;
+    const schedule = await getOwnedSchedule(req, res, req.params.scheduleId);
+    if (!schedule) return;
+    const sourceDate = req.params.date;
+    if (!parseDateParts(sourceDate) || !scheduleMatchesDate(schedule, sourceDate)) {
+      return res.status(400).json({ success: false, message: 'Date is not part of this recurring schedule' });
+    }
+    const timeZone = isValidTimeZone(schedule.timezone) ? schedule.timezone : DEFAULT_TIME_ZONE;
+    const next = await validateOccurrenceEdit(req, res, schedule, sourceDate, req.body || {}, timeZone);
+    if (!next) return;
+    const scope = String(req.body?.scope || 'this');
+    if (scope === 'future') {
+      const repeat = req.body.repeat || schedule.repeat;
+      const weekdays = Array.isArray(req.body.weekdays) ? [...new Set(req.body.weekdays.map(Number))] : schedule.weekdays;
+      const endDate = req.body.endDate === undefined ? schedule.endDate : req.body.endDate;
+      if (!['daily', 'weekly', 'custom'].includes(repeat)
+        || weekdays.some(day => !Number.isInteger(day) || day < 0 || day > 6)
+        || (repeat !== 'daily' && !weekdays.length)
+        || (endDate && (!parseDateParts(endDate) || endDate < next.targetDate))) {
+        return res.status(400).json({ success: false, message: 'Recurring schedule details are invalid' });
+      }
+      const newSchedule = await TrainerSessionSchedule.create({
+        tenantId: req.tenantId,
+        businessId: req.owner.businessId,
+        ownerId: req.owner._id,
+        memberId: next.memberId,
+        title: next.title,
+        startDate: next.targetDate,
+        endDate: endDate || '',
+        startTime: next.startTime,
+        endTime: next.endTime,
+        repeat,
+        weekdays: repeat === 'daily' ? [] : weekdays,
+        timezone: timeZone,
+        notes: next.notes,
+        status: 'Active'
+      });
+      const priorEndDate = nextDateString(next.targetDate, -1);
+      if (schedule.startDate >= next.targetDate) schedule.status = 'Deleted';
+      else schedule.endDate = priorEndDate;
+      await schedule.save();
+      await TrainerSession.updateMany({
+        tenantId: req.tenantId,
+        businessId: req.owner.businessId,
+        ownerId: req.owner._id,
+        scheduleId: schedule._id,
+        occurrenceDate: { $gte: next.targetDate },
+        status: 'Scheduled'
+      }, { $set: { scheduleId: newSchedule._id } });
+      return res.json({ success: true, schedule: newSchedule });
+    }
+    if (scope !== 'this') return res.status(400).json({ success: false, message: 'Choose whether to edit this session or the future schedule' });
+    const occurrence = await getOccurrencePayload(req, res, schedule, sourceDate);
+    if (!occurrence) return;
+    const actualDay = dateString(getLocalDateParts(next.startAt, timeZone));
+    const otherSessions = await getTrainerSessionsForRange(req, business, actualDay, actualDay, { status: 'Scheduled' });
+    const overlap = (otherSessions || []).some(session =>
+      session._id !== `occ_${schedule._id}_${sourceDate}`
+      && !(String(session.scheduleId) === String(schedule._id)
+        && (session.occurrenceDate || dateString(getLocalDateParts(session.startAt, timeZone))) === sourceDate)
+      && new Date(session.startAt) < next.endAt
+      && new Date(session.endAt) > next.startAt
+    );
+    if (overlap) return res.status(409).json({ success: false, code: 'SESSION_OVERLAP', message: 'This time overlaps another scheduled session' });
+    const session = occurrence.existing || new TrainerSession(occurrence.scope);
+    Object.assign(session, {
+      tenantId: req.tenantId,
+      businessId: req.owner.businessId,
+      ownerId: req.owner._id,
+      scheduleId: schedule._id,
+      occurrenceDate: sourceDate,
+      memberId: next.memberId,
+      title: next.title,
+      startAt: next.startAt,
+      endAt: next.endAt,
+      notes: next.notes,
+      status: 'Scheduled',
+      completedAt: null,
+      rescheduled: actualDay !== sourceDate
+    });
+    await session.save();
+    return res.json({ success: true, session });
+  } catch (error) {
+    console.error('Update recurring trainer session error:', error);
+    if (error?.code === 11000) return res.status(409).json({ success: false, message: 'This occurrence was already updated' });
     return res.status(500).json({ success: false, message: 'Unable to update session' });
   }
 };
@@ -1436,12 +1888,16 @@ exports.pauseSessionSchedule = async (req, res) => {
       ownerId: req.owner._id
     });
     if (!schedule) return res.status(404).json({ success: false, message: 'Schedule not found' });
+    await TrainerSession.updateMany({
+      tenantId: req.tenantId,
+      businessId: req.owner.businessId,
+      ownerId: req.owner._id,
+      scheduleId: schedule._id,
+      startAt: { $gte: new Date() },
+      status: 'Scheduled'
+    }, { $set: { status: 'Paused' } });
     schedule.status = 'Paused';
     await schedule.save();
-    await TrainerSession.updateMany(
-      { scheduleId: schedule._id, tenantId: req.tenantId, startAt: { $gte: new Date() }, status: 'Scheduled' },
-      { $set: { status: 'Cancelled' } }
-    );
     return res.json({ success: true, schedule });
   } catch (error) {
     console.error('Pause schedule error:', error);
@@ -1460,12 +1916,15 @@ exports.resumeSessionSchedule = async (req, res) => {
       ownerId: req.owner._id
     });
     if (!schedule) return res.status(404).json({ success: false, message: 'Schedule not found' });
+    await TrainerSession.updateMany({
+      tenantId: req.tenantId,
+      businessId: req.owner.businessId,
+      ownerId: req.owner._id,
+      scheduleId: schedule._id,
+      status: 'Paused'
+    }, { $set: { status: 'Scheduled' } });
     schedule.status = 'Active';
     await schedule.save();
-    await TrainerSession.updateMany(
-      { scheduleId: schedule._id, tenantId: req.tenantId, startAt: { $gte: new Date() }, status: 'Cancelled' },
-      { $set: { status: 'Scheduled' } }
-    );
     return res.json({ success: true, schedule });
   } catch (error) {
     console.error('Resume schedule error:', error);
@@ -1484,12 +1943,14 @@ exports.deleteSessionSchedule = async (req, res) => {
       ownerId: req.owner._id
     });
     if (!schedule) return res.status(404).json({ success: false, message: 'Schedule not found' });
-    await TrainerSession.deleteMany({
-      scheduleId: schedule._id,
+    await TrainerSession.updateMany({
       tenantId: req.tenantId,
+      businessId: req.owner.businessId,
+      ownerId: req.owner._id,
+      scheduleId: schedule._id,
       startAt: { $gte: new Date() },
-      status: { $ne: 'Completed' }
-    });
+      status: { $in: ['Scheduled', 'Paused'] }
+    }, { $set: { status: 'Cancelled' } });
     schedule.status = 'Deleted';
     await schedule.save();
     return res.json({ success: true, message: 'Schedule deleted' });
@@ -1676,6 +2137,14 @@ exports.renewMemberPlan = async (req, res) => {
     if (!['Full Payment', 'Partial Payment', 'Pay Later'].includes(paymentOption)) {
       return res.status(400).json({ success: false, message: 'Select a valid payment option' });
     }
+    let receivedMinor = 0;
+    if (paymentOption === 'Full Payment') receivedMinor = feeMinor;
+    if (paymentOption === 'Partial Payment') {
+      receivedMinor = toMinorUnits(amountReceived);
+      if (receivedMinor === null || receivedMinor <= 0 || receivedMinor > feeMinor) {
+        return res.status(400).json({ success: false, message: 'Enter a valid partial payment not exceeding the agreed fee' });
+      }
+    }
 
     if (String(requestId).trim()) {
       const duplicate = await TrainerPTPackage.findOne({
@@ -1705,11 +2174,22 @@ exports.renewMemberPlan = async (req, res) => {
       status: endDate >= new Date().toISOString().slice(0, 10) ? 'Active' : 'Expired',
       createdBy: req.owner._id
     });
-    let receivedMinor = 0;
-    if (paymentOption === 'Full Payment') receivedMinor = feeMinor;
-    if (paymentOption === 'Partial Payment') receivedMinor = toMinorUnits(amountReceived);
-    if (receivedMinor !== null && receivedMinor > 0) {
-      if (receivedMinor > feeMinor) return res.status(400).json({ success: false, message: 'Amount received cannot exceed the agreed fee' });
+    const remainingMinor = feeMinor - receivedMinor;
+    const due = await TrainerMonthlyDue.create({
+      tenantId: req.tenantId,
+      businessId: req.owner.businessId,
+      trainerId: req.owner._id,
+      memberId: member._id,
+      packageId: pkg._id,
+      billingMonth: start.month,
+      billingYear: start.year,
+      dueDate: pkg.endDate,
+      agreedFeeMinor: feeMinor,
+      confirmedPaidMinor: receivedMinor,
+      remainingMinor,
+      status: remainingMinor === 0 ? 'PAID' : receivedMinor > 0 ? 'PARTIALLY PAID' : 'UNPAID'
+    });
+    if (receivedMinor > 0) {
       const paymentDate = new Date();
       const receiptNumber = makePTReceiptNumber();
       const paymentId = new mongoose.Types.ObjectId();
@@ -1731,6 +2211,15 @@ exports.renewMemberPlan = async (req, res) => {
         paymentDate,
         status: 'Success',
         notes: String(notes).trim().slice(0, 1000),
+        allocations: [{
+          dueId: due._id,
+          billingMonth: due.billingMonth,
+          billingYear: due.billingYear,
+          amountMinor: receivedMinor,
+          previousPaidMinor: 0,
+          cumulativePaidMinor: receivedMinor,
+          remainingBalanceMinor: remainingMinor
+        }],
         createdBy: req.owner._id
       });
       payment.receiptSnapshot = createPTReceiptSnapshot({
@@ -1784,89 +2273,6 @@ exports.renewMemberPlan = async (req, res) => {
     if (error.code === 11000) return res.status(409).json({ success: false, code: 'DUPLICATE_RENEWAL', message: 'This renewal or payment has already been recorded' });
     console.error('Renew member plan error:', error);
     return res.status(500).json({ success: false, message: 'Unable to renew client plan' });
-  }
-};
-
-exports.getPTReportOverview = async (req, res) => {
-  try {
-    const business = await ensurePersonalTrainer(req, res);
-    if (!business) return;
-    const timeZone = isValidTimeZone(business.timeZone) ? business.timeZone : DEFAULT_TIME_ZONE;
-    const period = resolveReportPeriod({
-      period: req.query.period || 'month',
-      from: req.query.from,
-      to: req.query.to,
-      timezone: timeZone
-    });
-    if (!period) return res.status(400).json({ success: false, message: 'Invalid report date range' });
-    const scoped = { tenantId: req.tenantId, businessId: req.owner.businessId };
-    const [members, activeMembers, packages, payments, expenses, completedSessions, upcomingSessions] = await Promise.all([
-      Member.countDocuments({ ...scoped, deletedAt: null }),
-      Member.countDocuments({ ...scoped, deletedAt: null, status: 'Active' }),
-      TrainerPTPackage.find({ ...scoped, status: { $ne: 'Cancelled' } }).populate('memberId', 'fullName phone memberId').lean(),
-      TrainerPTPayment.find({ ...scoped, paymentDate: { $gte: period.from, $lt: period.toExclusive } }).populate('memberId', 'fullName phone memberId').populate('packageId', 'packageName').lean(),
-      Expense.aggregate([{ $match: { ...scoped, deletedAt: null, archivedAt: null, expenseDate: { $gte: period.from, $lt: period.toExclusive } } }, { $group: { _id: null, totalMinor: { $sum: '$amountMinor' } } }]),
-      TrainerSession.countDocuments({ ...scoped, ownerId: req.owner._id, status: 'Completed', startAt: { $gte: period.from, $lt: period.toExclusive } }),
-      TrainerSession.countDocuments({ ...scoped, ownerId: req.owner._id, status: 'Scheduled', startAt: { $gte: period.from, $lt: period.toExclusive } })
-    ]);
-    const successfulMinor = payments
-      .filter(payment => payment.status === 'Success')
-      .reduce((sum, payment) => sum + netPaymentMinor(payment), 0);
-    const pendingPlanMinor = packages
-      .filter(pkg => pkg.status === 'Active')
-      .reduce((sum, pkg) => sum + Math.max(0, (pkg.totalFeeMinor || 0) - (pkg.collectedAmountMinor || 0)), 0);
-    const expenseMinor = (expenses[0]?.totalMinor || 0);
-    const planRecords = packages.map(pkg => {
-      const member = pkg.memberId && typeof pkg.memberId === 'object' ? pkg.memberId : null;
-      return {
-        _id: pkg._id,
-        clientName: member?.fullName || '',
-        memberId: member?.memberId || '',
-        phone: member?.phone || '',
-        planName: pkg.packageName,
-        agreedFee: fromMinorUnits(pkg.totalFeeMinor || 0),
-        startDate: pkg.startDate,
-        expiryDate: pkg.endDate,
-        status: pkg.status
-      };
-    });
-    const paymentRecords = payments.map(payment => ({
-      _id: payment._id,
-      memberName: payment.memberId?.fullName || '',
-      memberId: payment.memberId?.legacyMemberId || payment.memberId?.memberId || '',
-      phone: payment.memberId?.phone || '',
-      planName: payment.packageId?.packageName || '',
-      amount: fromMinorUnits(payment.amountMinor),
-      paymentMethod: payment.paymentMethod,
-      paymentDate: payment.paymentDate,
-      status: payment.status,
-      transactionId: payment.transactionReference || ''
-    }));
-    return res.json({
-      success: true,
-      period: { from: period.from, to: period.to, period: period.period },
-      summary: {
-        totalClients: members,
-        activeClients: activeMembers,
-        inactiveClients: Math.max(0, members - activeMembers),
-        totalRevenue: fromMinorUnits(successfulMinor),
-        netCollection: fromMinorUnits(successfulMinor),
-        pendingFees: fromMinorUnits(pendingPlanMinor),
-        expenseTotal: fromMinorUnits(expenseMinor),
-        estimatedProfit: fromMinorUnits(successfulMinor) - fromMinorUnits(expenseMinor),
-        completedSessions,
-        upcomingSessions,
-        planCount: packages.length
-      },
-      capabilities: { pdf: true, excel: true, csv: true, print: true },
-      records: {
-        plans: planRecords,
-        payments: paymentRecords
-      }
-    });
-  } catch (error) {
-    console.error('PT report overview error:', error);
-    return res.status(500).json({ success: false, message: 'Unable to generate Personal Trainer reports' });
   }
 };
 
@@ -2310,7 +2716,52 @@ exports.deleteNote = async (req, res) => {
 
 const hashPublicToken = token => crypto.createHash('sha256').update(String(token)).digest('hex');
 const makePTReceiptNumber = () => `SS-PT-${crypto.randomBytes(5).toString('hex').toUpperCase()}`;
-const publicFeedbackSubmissions = new Map();
+const isValidPublicFeedbackToken = token => /^[A-Za-z0-9_-]{32,128}$/.test(token);
+const sanitizeFeedbackValue = value =>
+  String(value ?? '').replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '').trim();
+const makePublicFeedbackUrl = token =>
+  `${config.frontendUrl.replace(/\/$/, '')}/public/trainer-feedback/${encodeURIComponent(token)}`;
+
+const loadPublicFeedbackTarget = async token => {
+  const tokenHash = hashPublicToken(token);
+  const link = await TrainerFeedbackLink.findOne({ tokenHash }).lean();
+  const now = new Date();
+  if (link) {
+    if (!link.active || link.revokedAt || !link.expiresAt || new Date(link.expiresAt) <= now) {
+      return { kind: 'unavailable' };
+    }
+    if (link.usedAt) return { kind: 'used' };
+    const [business, member] = await Promise.all([
+      Business.findOne({
+        _id: link.businessId,
+        tenantId: link.tenantId,
+        businessType: 'Personal Trainer'
+      }).select('businessName').lean(),
+      Member.findOne({
+        _id: link.memberId,
+        tenantId: link.tenantId,
+        businessId: link.businessId,
+        deletedAt: null
+      }).select('_id fullName phone').lean()
+    ]);
+    return business && member
+      ? { kind: 'member', link, business, member }
+      : { kind: 'unavailable' };
+  }
+
+  const settings = await FeedbackSettings.findOne({ tokenHash, active: true })
+    .select('tenantId businessId createdBy')
+    .lean();
+  if (!settings) return { kind: 'unavailable' };
+  const business = await Business.findOne({
+    _id: settings.businessId,
+    tenantId: settings.tenantId,
+    businessType: 'Personal Trainer'
+  }).select('businessName').lean();
+  return business
+    ? { kind: 'business', settings, business }
+    : { kind: 'unavailable' };
+};
 
 exports.getFeedbackSettings = async (req, res) => {
   try {
@@ -2334,9 +2785,7 @@ exports.getFeedbackSettings = async (req, res) => {
       settings.publicToken = token;
     }
     const publicToken = settings.publicToken || null;
-    const url = publicToken
-      ? `${config.frontendUrl.replace(/\/$/, '')}/public/feedback/${encodeURIComponent(publicToken)}`
-      : null;
+    const url = publicToken ? makePublicFeedbackUrl(publicToken) : null;
     return res.json({
       success: true,
       feedbackUrl: url,
@@ -2368,11 +2817,63 @@ exports.regenerateFeedbackToken = async (req, res) => {
     );
     return res.json({
       success: true,
-      feedbackUrl: `${config.frontendUrl.replace(/\/$/, '')}/public/feedback/${encodeURIComponent(token)}`
+      feedbackUrl: makePublicFeedbackUrl(token)
     });
   } catch (error) {
     console.error('Regenerate feedback token error:', error);
     return res.status(500).json({ success: false, message: 'Unable to regenerate feedback URL' });
+  }
+};
+
+exports.createMemberFeedbackLink = async (req, res) => {
+  let session;
+  try {
+    const business = await ensurePersonalTrainer(req, res);
+    if (!business) return;
+    const memberId = String(req.params.memberId || '');
+    if (!validId(memberId)) return res.status(400).json({ success: false, message: 'Invalid client ID' });
+    const member = await Member.findOne({
+      _id: memberId,
+      tenantId: req.tenantId,
+      businessId: req.owner.businessId,
+      deletedAt: null
+    }).select('_id').lean();
+    if (!member) return res.status(404).json({ success: false, message: 'Client not found' });
+
+    const token = crypto.randomBytes(32).toString('base64url');
+    const issuedAt = new Date();
+    const expiresAt = new Date(issuedAt.getTime() + 30 * 24 * 60 * 60 * 1000);
+    session = await mongoose.startSession();
+    await session.withTransaction(async () => {
+      await TrainerFeedbackLink.updateMany({
+        tenantId: req.tenantId,
+        businessId: req.owner.businessId,
+        memberId: member._id,
+        active: true
+      }, {
+        $set: { active: false, revokedAt: issuedAt }
+      }, { session });
+      await TrainerFeedbackLink.create([{
+        tenantId: req.tenantId,
+        businessId: req.owner.businessId,
+        trainerId: req.owner._id,
+        memberId: member._id,
+        tokenHash: hashPublicToken(token),
+        expiresAt,
+        active: true,
+        createdBy: req.owner._id
+      }], { session });
+    });
+    return res.status(201).json({
+      success: true,
+      feedbackUrl: makePublicFeedbackUrl(token),
+      expiresAt
+    });
+  } catch (error) {
+    console.error('Create PT feedback link error:', error);
+    return res.status(500).json({ success: false, message: 'Unable to create feedback link' });
+  } finally {
+    if (session) await session.endSession();
   }
 };
 
@@ -2420,62 +2921,111 @@ exports.deleteFeedback = async (req, res) => {
 };
 
 exports.getPublicFeedbackForm = async (req, res) => {
-  const token = String(req.params.token || '').trim();
-  if (!token || token.length > 128) return res.status(404).json({ success: false, message: 'Feedback form not found' });
-  const settings = await FeedbackSettings.findOne({ tokenHash: hashPublicToken(token), active: true })
-    .select('tenantId businessId')
-    .lean();
-  if (!settings) return res.status(404).json({ success: false, message: 'Feedback form not found or has been revoked' });
-  const business = await Business.findOne({
-    _id: settings.businessId,
-    tenantId: settings.tenantId,
-    businessType: 'Personal Trainer'
-  }).select('businessName').lean();
-  if (!business) return res.status(404).json({ success: false, message: 'Feedback form not found' });
-  return res.json({ success: true, businessName: business.businessName || 'Personal Trainer' });
-};
-
-exports.submitPublicFeedback = async (req, res) => {
   try {
     const token = String(req.params.token || '').trim();
-    if (!token || token.length > 128) return res.status(404).json({ success: false, message: 'Feedback form not found' });
-    const settings = await FeedbackSettings.findOne({ tokenHash: hashPublicToken(token), active: true })
-      .select('tenantId businessId')
-      .lean();
-    if (!settings) return res.status(404).json({ success: false, message: 'Feedback form not found or has been revoked' });
-    const clientName = String(req.body?.clientName || '').trim();
-    const phone = String(req.body?.phone || '').trim();
-    const rating = Number(req.body?.rating);
-    const message = String(req.body?.message || '').trim();
-    if (!clientName || clientName.length > 120) return res.status(400).json({ success: false, message: 'Enter a valid client name' });
-    if (!Number.isInteger(rating) || rating < 1 || rating > 5) return res.status(400).json({ success: false, message: 'Select a rating from 1 to 5' });
-    if (!message || message.length > 3000) return res.status(400).json({ success: false, message: 'Enter feedback between 1 and 3000 characters' });
-    const ip = String(req.ip || req.socket?.remoteAddress || 'unknown');
-    const ipHash = crypto.createHash('sha256').update(ip).digest('hex');
-    const rateKey = `${ipHash}:${settings.businessId}`;
-    const now = Date.now();
-    const previous = publicFeedbackSubmissions.get(rateKey);
-    if (previous && now - previous < 60 * 1000) {
-      return res.status(429).json({ success: false, message: 'Please wait before submitting another feedback response' });
+    if (!isValidPublicFeedbackToken(token)) {
+      return res.status(404).json({ success: false, message: 'Feedback form not found or no longer available' });
     }
-    publicFeedbackSubmissions.set(rateKey, now);
-    await Feedback.create({
-      tenantId: settings.tenantId,
-      businessId: settings.businessId,
-      clientName,
-      phone: phone.slice(0, 30),
-      rating,
-      message,
-      sourceIpHash: ipHash
+    const target = await loadPublicFeedbackTarget(token);
+    if (target.kind !== 'business' && target.kind !== 'member') {
+      return res.status(404).json({ success: false, message: 'Feedback form not found or no longer available' });
+    }
+    return res.json({
+      success: true,
+      businessName: target.business.businessName || 'Personal Trainer',
+      clientName: target.kind === 'member' ? target.member.fullName || '' : ''
     });
-    return res.status(201).json({ success: true, message: 'Thank you for your feedback' });
   } catch (error) {
-    console.error('Submit public feedback error:', error);
-    return res.status(500).json({ success: false, message: 'Unable to submit feedback' });
+    console.error('Get public PT feedback form error:', error);
+    return res.status(500).json({ success: false, message: 'Unable to load feedback form' });
   }
 };
 
-const getPersonalTrainerPendingDueSummary = async (tenantId, businessId, now) => {
+exports.submitPublicFeedback = async (req, res) => {
+  let session;
+  try {
+    const token = String(req.params.token || '').trim();
+    if (!isValidPublicFeedbackToken(token)) {
+      return res.status(404).json({ success: false, message: 'Feedback form not found or no longer available' });
+    }
+    const target = await loadPublicFeedbackTarget(token);
+    if (target.kind === 'used') {
+      return res.status(409).json({ success: false, message: 'This feedback link has already been used' });
+    }
+    if (target.kind !== 'business' && target.kind !== 'member') {
+      return res.status(404).json({ success: false, message: 'Feedback form not found or no longer available' });
+    }
+    const submittedName = sanitizeFeedbackValue(req.body?.clientName).replace(/[<>]/g, '');
+    const submittedPhone = sanitizeFeedbackValue(req.body?.phone);
+    const rating = Number(req.body?.rating);
+    const message = sanitizeFeedbackValue(req.body?.message).replace(/[<>]/g, '');
+    if (
+      (target.kind === 'business' && (!submittedName || submittedName.length > 120))
+      || (target.kind === 'business' && (
+        submittedPhone.length > 30 || !/^[+\d().\-\s]*$/.test(submittedPhone)
+      ))
+    ) return res.status(400).json({ success: false, message: 'Enter a valid client name and phone number' });
+    if (!Number.isInteger(rating) || rating < 1 || rating > 5) return res.status(400).json({ success: false, message: 'Select a rating from 1 to 5' });
+    if (!message || message.length > 3000) return res.status(400).json({ success: false, message: 'Enter feedback between 1 and 3000 characters' });
+    const linkedMember = target.kind === 'member' ? target.member : null;
+    const settings = target.kind === 'business' ? target.settings : null;
+    const feedback = {
+      tenantId: target.kind === 'member' ? target.link.tenantId : settings.tenantId,
+      businessId: target.kind === 'member' ? target.link.businessId : settings.businessId,
+      trainerId: target.kind === 'member' ? target.link.trainerId : settings.createdBy,
+      memberId: linkedMember?._id || null,
+      clientName: linkedMember?.fullName || submittedName,
+      phone: linkedMember?.phone || submittedPhone,
+      rating,
+      message
+    };
+
+    if (target.kind === 'member') {
+      const submittedAt = new Date();
+      session = await mongoose.startSession();
+      await session.withTransaction(async () => {
+        const claimed = await TrainerFeedbackLink.findOneAndUpdate({
+          _id: target.link._id,
+          tenantId: target.link.tenantId,
+          businessId: target.link.businessId,
+          active: true,
+          revokedAt: null,
+          usedAt: null,
+          expiresAt: { $gt: submittedAt }
+        }, {
+          $set: { usedAt: submittedAt }
+        }, { new: true, session });
+        if (!claimed) {
+          const error = new Error('This feedback link has already been used or revoked');
+          error.statusCode = 409;
+          throw error;
+        }
+        await Feedback.create([{
+          ...feedback,
+          tokenId: target.link._id
+        }], { session });
+      });
+    } else {
+      await Feedback.create(feedback);
+    }
+    return res.status(201).json({
+      success: true,
+      message: 'Thank you! Your feedback has been submitted successfully.'
+    });
+  } catch (error) {
+    if (error.statusCode) return res.status(error.statusCode).json({ success: false, message: error.message });
+    if (error.code === 11000) {
+      return res.status(409).json({ success: false, message: 'This feedback link has already been used' });
+    }
+    console.error('Submit public feedback error:', error);
+    return res.status(500).json({ success: false, message: 'Unable to submit feedback' });
+  } finally {
+    if (session) await session.endSession();
+  }
+};
+
+const getPersonalTrainerPendingDueSummary = async (tenantId, businessId, now, timeZone) => {
+  const today = dateString(getLocalDateParts(now, timeZone));
   const [totals] = await TrainerMonthlyDue.aggregate([
     {
       $match: {
@@ -2483,6 +3033,34 @@ const getPersonalTrainerPendingDueSummary = async (tenantId, businessId, now) =>
         businessId,
         status: { $ne: 'PAID' },
         remainingMinor: { $gt: 0 }
+      }
+    },
+    {
+      $lookup: {
+        from: TrainerPTPackage.collection.name,
+        let: { packageId: '$packageId', tenantId: '$tenantId', businessId: '$businessId' },
+        pipeline: [
+          {
+            $match: {
+              $expr: {
+                $and: [
+                  { $eq: ['$_id', '$$packageId'] },
+                  { $eq: ['$tenantId', '$$tenantId'] },
+                  { $eq: ['$businessId', '$$businessId'] }
+                ]
+              }
+            }
+          },
+          { $project: { endDate: 1 } }
+        ],
+        as: 'trainingPlan'
+      }
+    },
+    {
+      $addFields: {
+        effectiveDueDate: {
+          $ifNull: [{ $arrayElemAt: ['$trainingPlan.endDate', 0] }, null]
+        }
       }
     },
     {
@@ -2494,7 +3072,24 @@ const getPersonalTrainerPendingDueSummary = async (tenantId, businessId, now) =>
         overdueCount: {
           $sum: {
             $cond: [
-              { $and: [{ $lt: ['$dueDate', now] }, { $ne: ['$status', 'PAID'] }] },
+              {
+                $and: [
+                  { $ne: ['$effectiveDueDate', null] },
+                  {
+                    $lt: [
+                      {
+                        $dateToString: {
+                          format: '%Y-%m-%d',
+                          date: '$effectiveDueDate',
+                          timezone: 'UTC'
+                        }
+                      },
+                      today
+                    ]
+                  },
+                  { $ne: ['$status', 'PAID'] }
+                ]
+              },
               1,
               0
             ]
@@ -2527,10 +3122,12 @@ exports.getPersonalTrainerPendingDueSummary = async (req, res) => {
   try {
     const business = await ensurePersonalTrainer(req, res);
     if (!business) return;
+    const timeZone = isValidTimeZone(business.timeZone) ? business.timeZone : DEFAULT_TIME_ZONE;
     const summary = await getPersonalTrainerPendingDueSummary(
       req.tenantId,
       req.owner.businessId,
-      new Date()
+      new Date(),
+      timeZone
     );
     return res.json({ success: true, summary });
   } catch (error) {
@@ -2558,6 +3155,8 @@ exports.listPersonalTrainerPendingDues = async (req, res) => {
     if (!business) return;
     const now = new Date();
     const timeZone = isValidTimeZone(business.timeZone) ? business.timeZone : DEFAULT_TIME_ZONE;
+    const todayParts = getLocalDateParts(now, timeZone);
+    const todayDate = new Date(Date.UTC(todayParts.year, todayParts.month - 1, todayParts.day));
     const page = Math.max(1, Number.parseInt(req.query.page, 10) || 1);
     const limit = Math.min(50, Math.max(1, Number.parseInt(req.query.limit, 10) || 25));
     const filter = {
@@ -2569,15 +3168,23 @@ exports.listPersonalTrainerPendingDues = async (req, res) => {
     if (req.query.month) filter.billingMonth = Number(req.query.month);
     if (req.query.year) filter.billingYear = Number(req.query.year);
     const statusFilter = String(req.query.status || '').trim().toUpperCase();
+    const filterOverdue = statusFilter === 'OVERDUE'
+      || String(req.query.overdue).toLowerCase() === 'true';
     if (statusFilter === 'OVERDUE') {
-      filter.dueDate = { $lt: now };
       filter.status = { $in: ['UNPAID', 'PARTIALLY PAID'] };
     } else if (statusFilter) {
       filter.status = statusFilter;
     }
     if (String(req.query.overdue).toLowerCase() === 'true') {
-      filter.dueDate = { $lt: now };
       filter.status = { $in: ['UNPAID', 'PARTIALLY PAID'] };
+    }
+    if (filterOverdue) {
+      const expiredPackageIds = await TrainerPTPackage.distinct('_id', {
+        tenantId: req.tenantId,
+        businessId: req.owner.businessId,
+        endDate: { $lt: todayDate }
+      });
+      filter.packageId = { $in: expiredPackageIds };
     }
     const search = String(req.query.search || '').trim().slice(0, 100);
     if (search) {
@@ -2596,12 +3203,13 @@ exports.listPersonalTrainerPendingDues = async (req, res) => {
     }
     const includeSummary = String(req.query.includeSummary).toLowerCase() !== 'false';
     const summaryRequest = includeSummary
-      ? getPersonalTrainerPendingDueSummary(req.tenantId, req.owner.businessId, now)
+      ? getPersonalTrainerPendingDueSummary(req.tenantId, req.owner.businessId, now, timeZone)
       : Promise.resolve(null);
     const [rows, total, summary] = await Promise.all([
       TrainerMonthlyDue.find(filter)
-        .select('_id memberId billingMonth billingYear dueDate agreedFeeMinor confirmedPaidMinor remainingMinor status')
+        .select('_id memberId packageId billingMonth billingYear dueDate agreedFeeMinor confirmedPaidMinor remainingMinor status')
         .populate('memberId', 'fullName phone legacyMemberId')
+        .populate('packageId', 'endDate')
         .sort({ dueDate: 1, billingYear: 1, billingMonth: 1 })
         .skip((page - 1) * limit)
         .limit(limit)
@@ -2609,14 +3217,22 @@ exports.listPersonalTrainerPendingDues = async (req, res) => {
       TrainerMonthlyDue.countDocuments(filter),
       summaryRequest
     ]);
-    const duesWithDisplayStatus = rows.map(due => ({
-      ...due,
-      status: due.status === 'PAID'
-        ? 'PAID'
-        : due.dueDate && new Date(due.dueDate) < now
-          ? 'OVERDUE'
-          : due.status
-    }));
+    const duesWithDisplayStatus = rows.map(due => {
+      const planExpiry = due.packageId && typeof due.packageId === 'object'
+        ? due.packageId.endDate
+        : null;
+      const dueDate = planExpiry || null;
+      const { packageId, ...dueData } = due;
+      return {
+        ...dueData,
+        dueDate,
+        status: due.status === 'PAID'
+          ? 'PAID'
+          : isDueDateOverdue(dueDate, now, timeZone)
+            ? 'OVERDUE'
+            : due.status
+      };
+    });
     const response = {
       success: true,
       dues: duesWithDisplayStatus,

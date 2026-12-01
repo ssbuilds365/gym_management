@@ -3,6 +3,9 @@ const mongoose = require('mongoose');
 const feedbackSchema = new mongoose.Schema({
   tenantId: { type: mongoose.Schema.Types.ObjectId, ref: 'Business', required: true, index: true },
   businessId: { type: mongoose.Schema.Types.ObjectId, ref: 'Business', required: true, index: true },
+  trainerId: { type: mongoose.Schema.Types.ObjectId, ref: 'Owner', default: null },
+  memberId: { type: mongoose.Schema.Types.ObjectId, ref: 'Member', default: null },
+  tokenId: { type: mongoose.Schema.Types.ObjectId, ref: 'TrainerFeedbackLink', default: null },
   clientName: { type: String, required: true, trim: true, maxlength: 120 },
   phone: { type: String, trim: true, maxlength: 30, default: '' },
   rating: { type: Number, required: true, min: 1, max: 5 },
@@ -12,5 +15,9 @@ const feedbackSchema = new mongoose.Schema({
 
 feedbackSchema.index({ tenantId: 1, businessId: 1, createdAt: -1 });
 feedbackSchema.index({ tenantId: 1, businessId: 1, clientName: 1 });
+feedbackSchema.index(
+  { tokenId: 1 },
+  { unique: true, partialFilterExpression: { tokenId: { $type: 'objectId' } } }
+);
 
 module.exports = mongoose.model('Feedback', feedbackSchema);
