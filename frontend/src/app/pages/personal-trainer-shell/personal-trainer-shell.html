@@ -31,6 +31,18 @@
       <button type="button" class="trainer-menu-toggle" (click)="toggleMenu()" aria-label="Open navigation">☰</button>
       <div><h1>{{ currentTitle }}</h1><p>Welcome back, {{ ownerName }}.</p></div>
       <div class="trainer-profile"><span>{{ ownerName.charAt(0).toUpperCase() }}</span><strong>{{ ownerName }}</strong></div>
+      <ng-container *ngIf="reminderSnapshot$ | async as reminderSnapshot">
+        <button
+          type="button"
+          class="trainer-reminder-indicator"
+          *ngIf="reminderSnapshot.reminders.length"
+          (click)="openReminderDashboard()"
+          aria-label="Open due session reminders">
+          <span aria-hidden="true">🔔</span>
+          <strong>{{ reminderSnapshot.reminders.length }}</strong>
+          <span>Session reminder{{ reminderSnapshot.reminders.length === 1 ? '' : 's' }}</span>
+        </button>
+      </ng-container>
       <button type="button" class="trainer-logout" (click)="logout()">Log Out</button>
     </header>
     <section class="trainer-feature">

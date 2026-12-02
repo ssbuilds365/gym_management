@@ -11,6 +11,37 @@ const isSmtpConfigured = smtp =>
     typeof smtp.from === 'string' && smtp.from.trim()
   );
 
+const createSmtpTransport = (smtp, createTransport = nodemailer.createTransport) =>
+  createTransport({
+    host: smtp.host,
+    port: smtp.port,
+    secure: smtp.port === 465,
+    requireTLS: smtp.port === 587,
+    tls: { minVersion: 'TLSv1.2' },
+    auth: { user: smtp.user, pass: smtp.pass }
+  });
+
+const smtpErrorDetails = error => {
+  const code = typeof error?.code === 'string' && /^[A-Z0-9_]+$/.test(error.code)
+    ? error.code
+    : null;
+  const responseCode = Number.isInteger(error?.responseCode) ? error.responseCode : null;
+  const category = code === 'EAUTH' || [534, 535].includes(responseCode)
+    ? 'authentication'
+    : code === 'SMTP_RECIPIENT_NOT_ACCEPTED'
+      ? 'recipient_rejected'
+      : ['ECONNECTION', 'ECONNREFUSED', 'EHOSTUNREACH', 'ENETUNREACH', 'ENOTFOUND',
+        'ESOCKET', 'ETIMEDOUT', 'EAI_AGAIN'].includes(code)
+        ? 'connection'
+        : 'delivery';
+  return {
+    category,
+    errorName: typeof error?.name === 'string' ? error.name : 'Error',
+    errorCode: code,
+    responseCode
+  };
+};
+
 const escapeHtml = value => String(value).replace(/[&<>"']/g, character => ({
   '&': '&amp;',
   '<': '&lt;',
@@ -58,6 +89,7 @@ const sendPasswordResetEmail = async ({
   email,
   ownerName,
   resetUrl,
+  requestId,
   smtp = config.smtp,
   createTransport = nodemailer.createTransport
 }) => {
@@ -66,26 +98,73 @@ const sendPasswordResetEmail = async ({
     error.code = 'SMTP_NOT_CONFIGURED';
     throw error;
   }
-  const transport = createTransport({
-    host: smtp.host,
-    port: smtp.port,
-    secure: smtp.port === 465,
-    requireTLS: smtp.port === 587,
-    tls: { minVersion: 'TLSv1.2' },
-    auth: { user: smtp.user, pass: smtp.pass }
-  });
+  let transport;
+  try {
+    transport = createSmtpTransport(smtp, createTransport);
+  } catch (error) {
+    console.error('[FORGOT_PASSWORD] SMTP transporter initialization failed', {
+      requestId,
+      ...smtpErrorDetails(error)
+    });
+    throw error;
+  }
+  console.info('[FORGOT_PASSWORD] SMTP transporter initialized', { requestId });
   const message = createPasswordResetEmail({ resetUrl, ownerName });
-  return transport.sendMail({
-    from: smtp.from,
-    to: email,
-    subject: message.subject,
-    text: message.text,
-    html: message.html
-  });
+  try {
+    console.info('[FORGOT_PASSWORD] sendMail called', { requestId });
+    const info = await transport.sendMail({
+      from: smtp.from,
+      to: email,
+      subject: message.subject,
+      text: message.text,
+      html: message.html
+    });
+    const accepted = Array.isArray(info?.accepted) && info.accepted.some(
+      recipient => String(recipient).toLowerCase() === email.toLowerCase()
+    );
+    if (!accepted) {
+      const error = new Error('SMTP_RECIPIENT_NOT_ACCEPTED');
+      error.code = 'SMTP_RECIPIENT_NOT_ACCEPTED';
+      throw error;
+    }
+    console.info('[FORGOT_PASSWORD] SMTP authentication successful', { requestId });
+    console.info('[FORGOT_PASSWORD] Email accepted by SMTP', { requestId });
+    console.info('[FORGOT_PASSWORD] Message ID received', {
+      requestId,
+      messageId: typeof info.messageId === 'string' ? info.messageId : null
+    });
+    return info;
+  } catch (error) {
+    console.error('[FORGOT_PASSWORD] SMTP delivery failed', {
+      requestId,
+      ...smtpErrorDetails(error)
+    });
+    throw error;
+  }
+};
+
+const verifySmtpConnection = async ({
+  smtp = config.smtp,
+  createTransport = nodemailer.createTransport
+} = {}) => {
+  if (!isSmtpConfigured(smtp)) {
+    const error = new Error('SMTP_NOT_CONFIGURED');
+    error.code = 'SMTP_NOT_CONFIGURED';
+    throw error;
+  }
+  const transport = createSmtpTransport(smtp, createTransport);
+  try {
+    await transport.verify();
+    return true;
+  } finally {
+    transport.close?.();
+  }
 };
 
 module.exports = {
   isSmtpConfigured,
+  smtpErrorDetails,
   createPasswordResetEmail,
-  sendPasswordResetEmail
+  sendPasswordResetEmail,
+  verifySmtpConnection
 };

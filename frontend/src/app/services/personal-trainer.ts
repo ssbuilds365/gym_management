@@ -149,6 +149,23 @@ export class PersonalTrainerService {
     return this.http.get(`${this.apiUrl}/sessions`, { params });
   }
 
+  listDueSessionReminders(): Observable<any> {
+    return this.http.get(`${this.apiUrl}/sessions/reminders`);
+  }
+
+  listSessionReminderHistory(): Observable<any> {
+    return this.http.get(`${this.apiUrl}/sessions/reminders/history`);
+  }
+
+  markSessionReminderOpened(data: {
+    sessionId?: string;
+    scheduleId?: string;
+    occurrenceDate?: string;
+  }): Observable<any> {
+    return this.http.post(`${this.apiUrl}/sessions/reminders/opened`, data)
+      .pipe(tap(() => this.invalidateDashboardSessionsCache()));
+  }
+
   listSessionHistory(filters: {
     memberId?: string;
     from?: string;

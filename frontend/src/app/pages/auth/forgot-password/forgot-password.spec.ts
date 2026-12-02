@@ -1,6 +1,6 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
-import { of } from 'rxjs';
+import { of, throwError } from 'rxjs';
 import { AuthService } from '../../../services/auth';
 import { ForgotPassword } from './forgot-password';
 
@@ -32,5 +32,20 @@ describe('ForgotPassword', () => {
 
     expect(forgotPassword).toHaveBeenCalledWith('owner@example.test');
     expect(component.successMessage).toContain('If an account exists');
+  });
+
+  it('does not show success when the API reports a delivery failure', () => {
+    forgotPassword.mockReturnValue(throwError(() => ({
+      error: {
+        message: 'We could not send a password reset email right now. Please try again later.',
+        requestId: 'request-reference'
+      }
+    })));
+    component.form.controls.email.setValue('owner@example.test');
+
+    component.submit();
+
+    expect(component.successMessage).toBe('');
+    expect(component.errorMessage).toContain('could not send a password reset email');
   });
 });

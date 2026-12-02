@@ -8,6 +8,7 @@ const trainerSessionSchema = new mongoose.Schema({
   scheduleId: { type: mongoose.Schema.Types.ObjectId, ref: 'TrainerSessionSchedule', default: null, index: true },
   occurrenceDate: { type: String, default: null },
   completedAt: { type: Date, default: null },
+  whatsAppOpenedAt: { type: Date, default: null },
   rescheduled: { type: Boolean, default: false },
   title: { type: String, required: true, trim: true, maxlength: 120 },
   startAt: { type: Date, required: true },
@@ -24,6 +25,15 @@ const trainerSessionSchema = new mongoose.Schema({
 trainerSessionSchema.index({ tenantId: 1, ownerId: 1, startAt: 1, status: 1 });
 trainerSessionSchema.index({ tenantId: 1, memberId: 1, startAt: 1 });
 trainerSessionSchema.index({ tenantId: 1, businessId: 1, ownerId: 1, status: 1, endAt: 1, startAt: 1 });
+trainerSessionSchema.index({ tenantId: 1, businessId: 1, ownerId: 1, status: 1, startAt: 1 });
+trainerSessionSchema.index(
+  { tenantId: 1, businessId: 1, ownerId: 1, memberId: 1, startAt: 1, endAt: 1 },
+  {
+    name: 'trainer_session_active_client_slot_unique',
+    unique: true,
+    partialFilterExpression: { status: 'Scheduled', scheduleId: null }
+  }
+);
 trainerSessionSchema.index(
   { scheduleId: 1, occurrenceDate: 1 },
   {

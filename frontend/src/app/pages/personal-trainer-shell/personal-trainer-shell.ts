@@ -10,8 +10,9 @@ import {
   RouterLinkActive,
   RouterOutlet
 } from '@angular/router';
-import { Subscription } from 'rxjs';
+import { Observable, Subscription } from 'rxjs';
 import { environment } from '../../../environments/environment';
+import { PersonalTrainerReminders, SessionReminderSnapshot } from '../../services/personal-trainer-reminders';
 
 interface PersonalTrainerNavItem {
   label: string;
@@ -63,10 +64,14 @@ export class PersonalTrainerShell implements OnDestroy {
   private memberConversionResult: any = null;
   private enquiryComponent: any = null;
   private memberComponent: any = null;
+  readonly reminderSnapshot$: Observable<SessionReminderSnapshot>;
 
   constructor(
-    private readonly router: Router
+    private readonly router: Router,
+    private readonly reminders: PersonalTrainerReminders
   ) {
+    this.reminderSnapshot$ = this.reminders.snapshot$;
+    this.reminders.startPolling();
     this.routeErrorSubscription = this.router.events.subscribe(event => {
       if (event instanceof NavigationStart && event.url.startsWith('/trainer/')) {
         this.routeLoading = true;
@@ -101,6 +106,7 @@ export class PersonalTrainerShell implements OnDestroy {
   ngOnDestroy(): void {
     this.featureSubscriptions.unsubscribe();
     this.routeErrorSubscription.unsubscribe();
+    this.reminders.stopPolling();
   }
 
   get activePath(): string {
@@ -183,7 +189,12 @@ export class PersonalTrainerShell implements OnDestroy {
   }
 
   logout(): void {
+    this.reminders.stopPolling();
     this.loggedOut.emit();
+  }
+
+  openReminderDashboard(): void {
+    void this.router.navigate(['/trainer', 'dashboard']);
   }
 
   private navigateToLabel(label: string): void {

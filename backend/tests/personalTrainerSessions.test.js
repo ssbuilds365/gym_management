@@ -7,10 +7,14 @@ const TrainerSessionSchedule = require('../models/TrainerSessionSchedule');
 const {
   listSessions,
   createSession,
+  updateSession,
+  completeSession,
   completeSessionOccurrence,
   updateSessionOccurrence,
   cancelSessionOccurrence,
-  listSessionHistory
+  listSessionHistory,
+  listDueSessionReminders,
+  markSessionReminderOpened
 } = require('../controllers/personalTrainerController');
 
 const tenantId = '507f1f77bcf86cd799439011';
@@ -65,17 +69,18 @@ const setupMocks = (t, options = {}) => {
   const sessionQueries = [];
   const scheduleCreates = [];
   const sessionCreates = [];
+  const sessionExistsQueries = [];
   t.mock.method(Business, 'findById', () => ({
     select() {
       return this;
     },
     lean: async () => ({ businessType: 'Personal Trainer', timeZone: 'Asia/Kolkata' })
   }));
-  t.mock.method(Member, 'findOne', () => ({
+  t.mock.method(Member, 'findOne', query => ({
     select() {
       return this;
     },
-    lean: async () => ({ _id: memberId })
+    lean: async () => ({ _id: query._id || memberId })
   }));
   t.mock.method(TrainerSessionSchedule, 'find', query => {
     scheduleQueries.push(query);
@@ -109,7 +114,11 @@ const setupMocks = (t, options = {}) => {
     sessionCreates.push(document);
     return { ...document, _id: '507f1f77bcf86cd799439016' };
   });
-  return { scheduleQueries, sessionQueries, scheduleCreates, sessionCreates };
+  t.mock.method(TrainerSession, 'exists', async query => {
+    sessionExistsQueries.push(query);
+    return options.duplicateSession || null;
+  });
+  return { scheduleQueries, sessionQueries, scheduleCreates, sessionCreates, sessionExistsQueries };
 };
 
 const validPayload = overrides => ({
@@ -142,6 +151,154 @@ test('stores a recurring weekly rule once and creates no per-date session docume
   assert.equal(mocks.sessionCreates.length, 0);
 });
 
+test('accepts minute-level times, identical client slots, and overlapping sessions', async t => {
+  const mocks = setupMocks(t);
+  const slots = [
+    { memberId, startTime: '05:00', endTime: '06:00' },
+    { memberId: '507f1f77bcf86cd799439020', startTime: '05:30', endTime: '06:30' },
+    { memberId: '507f1f77bcf86cd799439021', startTime: '06:00', endTime: '07:00' },
+    { memberId: '507f1f77bcf86cd799439022', startTime: '05:00', endTime: '06:00' },
+    { memberId, startTime: '06:15', endTime: '07:45' },
+    { memberId, startTime: '07:10', endTime: '08:40' }
+  ];
+
+  for (const slot of slots) {
+    const res = createResponse();
+    await createSession(createRequest(validPayload({
+      ...slot,
+      repeat: 'none',
+      weekdays: []
+    })), res);
+    assert.equal(res.statusCode, 201);
+  }
+
+  assert.equal(mocks.sessionCreates.length, slots.length);
+  assert.equal(mocks.sessionCreates[3].startAt.toISOString(), '2026-11-29T23:30:00.000Z');
+  assert.equal(mocks.sessionCreates[3].endAt.toISOString(), '2026-11-30T00:30:00.000Z');
+  assert.equal(mocks.sessionCreates[4].startAt.toISOString(), '2026-11-30T00:45:00.000Z');
+  assert.equal(mocks.sessionCreates[4].endAt.toISOString(), '2026-11-30T02:15:00.000Z');
+  assert.equal(mocks.sessionCreates[5].startAt.toISOString(), '2026-11-30T01:40:00.000Z');
+  assert.equal(mocks.sessionCreates[5].endAt.toISOString(), '2026-11-30T03:10:00.000Z');
+  assert.equal(mocks.sessionExistsQueries.length, slots.length);
+  assert.equal(mocks.sessionExistsQueries[0].tenantId, tenantId);
+  assert.equal(mocks.sessionExistsQueries[0].businessId, businessId);
+  assert.equal(mocks.sessionExistsQueries[0].ownerId, ownerId);
+});
+
+test('rejects a repeated active one-off session for the same client and exact time', async t => {
+  const mocks = setupMocks(t, { duplicateSession: { _id: 'existing-session' } });
+  const res = createResponse();
+
+  await createSession(createRequest(validPayload({
+    repeat: 'none',
+    weekdays: [],
+    startTime: '05:15',
+    endTime: '06:15'
+  })), res);
+
+  assert.equal(res.statusCode, 409);
+  assert.equal(res.body.code, 'SESSION_DUPLICATE');
+  assert.equal(mocks.sessionCreates.length, 0);
+  assert.equal(mocks.sessionExistsQueries[0].memberId, memberId);
+  assert.equal(mocks.sessionExistsQueries[0].status, 'Scheduled');
+});
+
+test('rejects overnight sessions with an explicit same-day validation message', async t => {
+  const mocks = setupMocks(t);
+  const res = createResponse();
+
+  await createSession(createRequest(validPayload({
+    repeat: 'none',
+    startTime: '23:30',
+    endTime: '00:30'
+  })), res);
+
+  assert.equal(res.statusCode, 400);
+  assert.match(res.body.message, /overnight sessions are not supported/i);
+  assert.equal(mocks.sessionCreates.length, 0);
+});
+
+test('updates a one-off session without rejecting other overlapping sessions', async t => {
+  const sessionId = '507f1f77bcf86cd799439023';
+  const existingSession = {
+    _id: sessionId,
+    memberId,
+    title: 'Strength Training',
+    status: 'Scheduled',
+    startAt: new Date('2026-11-30T01:30:00.000Z'),
+    endAt: new Date('2026-11-30T02:30:00.000Z'),
+    save: async function () { return this; }
+  };
+  let duplicateQuery;
+  t.mock.method(Business, 'findById', () => ({
+    select() { return this; },
+    lean: async () => ({ businessType: 'Personal Trainer', timeZone: 'Asia/Kolkata' })
+  }));
+  t.mock.method(TrainerSession, 'findOne', async () => existingSession);
+  t.mock.method(TrainerSession, 'exists', async query => {
+    duplicateQuery = query;
+    return null;
+  });
+  t.mock.method(TrainerSession, 'findById', () => ({
+    populate() { return this; },
+    lean: async () => ({ ...existingSession, memberId: member })
+  }));
+
+  const res = createResponse();
+  await updateSession(createRequest({
+    date: '2026-11-30',
+    startTime: '05:15',
+    endTime: '06:15'
+  }, {}, { id: sessionId }), res);
+
+  assert.equal(res.statusCode, 200);
+  assert.equal(existingSession.startAt.toISOString(), '2026-11-29T23:45:00.000Z');
+  assert.equal(existingSession.endAt.toISOString(), '2026-11-30T00:45:00.000Z');
+  assert.equal(duplicateQuery._id.$ne, sessionId);
+});
+
+test('completes only the selected client session occurrence', async t => {
+  const sessionId = '507f1f77bcf86cd799439024';
+  const otherSession = { _id: 'other-client-session', status: 'Scheduled' };
+  let updateQuery;
+  t.mock.method(Business, 'findById', () => ({
+    select() { return this; },
+    lean: async () => ({ businessType: 'Personal Trainer', timeZone: 'Asia/Kolkata' })
+  }));
+  t.mock.method(TrainerSession, 'findOneAndUpdate', async (query, update) => {
+    updateQuery = { query, update };
+    return { _id: sessionId, status: 'Completed' };
+  });
+
+  const res = createResponse();
+  await completeSession(createRequest({}, {}, { id: sessionId }), res);
+
+  assert.equal(res.statusCode, 200);
+  assert.equal(updateQuery.query._id, sessionId);
+  assert.equal(updateQuery.query.status, 'Scheduled');
+  assert.equal(updateQuery.query.tenantId, tenantId);
+  assert.equal(otherSession.status, 'Scheduled');
+});
+
+test('uses client-scoped one-off uniqueness and preserves recurring schedule/date uniqueness', () => {
+  const indexes = TrainerSession.schema.indexes();
+  const activeClientIndex = indexes.find(([, options]) =>
+    options.name === 'trainer_session_active_client_slot_unique'
+  );
+  const recurringOccurrenceIndex = indexes.find(([key]) =>
+    key.scheduleId === 1 && key.occurrenceDate === 1
+  );
+
+  assert.ok(activeClientIndex);
+  assert.equal(activeClientIndex[1].unique, true);
+  assert.deepEqual(activeClientIndex[1].partialFilterExpression, {
+    status: 'Scheduled',
+    scheduleId: null
+  });
+  assert.ok(recurringOccurrenceIndex);
+  assert.equal(recurringOccurrenceIndex[1].unique, true);
+});
+
 test('daily and weekly rules render only matching selected dates and return all same-day clients sorted by time', async t => {
   const mondaySchedules = Array.from({ length: 5 }, (_, index) => schedule({
     _id: `507f1f77bcf86cd79943901${index}`,
@@ -170,6 +327,124 @@ test('daily and weekly rules render only matching selected dates and return all 
   await listSessions(createRequest({}, { date: '2026-12-01', status: 'Scheduled' }), dailyResponse);
   assert.equal(dailyResponse.body.sessions.length, 1);
   assert.equal(dailyMocks.scheduleQueries[0].ownerId, ownerId);
+});
+
+test('due reminder polling returns all scheduled clients in the 30-minute window without writing records', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-12-05T00:30:00.000Z') });
+  const clients = [
+    { ...member, _id: '507f1f77bcf86cd799439030', fullName: 'Thirty Minutes' },
+    { ...member, _id: '507f1f77bcf86cd799439031', fullName: 'Twenty Nine Minutes' },
+    { ...member, _id: '507f1f77bcf86cd799439032', fullName: 'Ten Minutes' },
+    { ...member, _id: '507f1f77bcf86cd799439033', fullName: 'Five Minutes' },
+    { ...member, _id: '507f1f77bcf86cd799439034', fullName: 'Completed' },
+    { ...member, _id: '507f1f77bcf86cd799439035', fullName: 'Shared Client One' },
+    { ...member, _id: '507f1f77bcf86cd799439036', fullName: 'Shared Client Two' },
+    { ...member, _id: '507f1f77bcf86cd799439037', fullName: 'Cancelled' }
+  ];
+  const scheduledSessions = [
+    { _id: 'session-30', memberId: clients[0], startAt: new Date('2026-12-05T01:00:00.000Z'), endAt: new Date('2026-12-05T02:00:00.000Z'), status: 'Scheduled' },
+    { _id: 'session-29', memberId: clients[1], startAt: new Date('2026-12-05T00:59:00.000Z'), endAt: new Date('2026-12-05T01:59:00.000Z'), status: 'Scheduled' },
+    { _id: 'session-10', memberId: clients[2], startAt: new Date('2026-12-05T00:50:00.000Z'), endAt: new Date('2026-12-05T01:50:00.000Z'), status: 'Scheduled' },
+    { _id: 'session-5', memberId: clients[3], startAt: new Date('2026-12-05T00:45:00.000Z'), endAt: new Date('2026-12-05T01:45:00.000Z'), status: 'Scheduled' },
+    { _id: 'session-completed', memberId: clients[4], startAt: new Date('2026-12-05T01:00:00.000Z'), endAt: new Date('2026-12-05T02:00:00.000Z'), status: 'Completed' },
+    { _id: 'session-shared-one', memberId: clients[5], startAt: new Date('2026-12-05T01:00:00.000Z'), endAt: new Date('2026-12-05T02:00:00.000Z'), status: 'Scheduled' },
+    { _id: 'session-shared-two', memberId: clients[6], startAt: new Date('2026-12-05T01:00:00.000Z'), endAt: new Date('2026-12-05T02:00:00.000Z'), status: 'Scheduled' },
+    { _id: 'session-cancelled', memberId: clients[7], startAt: new Date('2026-12-05T01:00:00.000Z'), endAt: new Date('2026-12-05T02:00:00.000Z'), status: 'Cancelled' }
+  ];
+  const dailySchedule = schedule({
+    repeat: 'daily',
+    weekdays: [],
+    startDate: '2026-12-01',
+    startTime: '06:30',
+    endTime: '07:30'
+  });
+  const sessionQueries = [];
+  t.mock.method(Business, 'findById', () => ({
+    select() { return this; },
+    lean: async () => ({ businessType: 'Personal Trainer', timeZone: 'Asia/Kolkata' })
+  }));
+  t.mock.method(TrainerSessionSchedule, 'find', query => ({
+    populate() { return this; },
+    lean: async () => {
+      assert.equal(query.tenantId, tenantId);
+      assert.equal(query.businessId, businessId);
+      assert.equal(query.ownerId, ownerId);
+      return [dailySchedule];
+    }
+  }));
+  t.mock.method(TrainerSession, 'find', query => {
+    sessionQueries.push(query);
+    const records = query.scheduleId ? [] : scheduledSessions;
+    return {
+      populate() { return this; },
+      sort() { return this; },
+      select() { return this; },
+      lean: async () => records
+    };
+  });
+
+  const first = createResponse();
+  await listDueSessionReminders(createRequest(), first);
+  const second = createResponse();
+  await listDueSessionReminders(createRequest(), second);
+
+  assert.equal(first.statusCode, 200);
+  assert.deepEqual(first.body.reminders.map(item => item.client.fullName), [
+    'Five Minutes',
+    'Ten Minutes',
+    'Twenty Nine Minutes',
+    'Thirty Minutes',
+    'Shared Client One',
+    'Shared Client Two',
+    'Member One'
+  ]);
+  assert.deepEqual(second.body.reminders.map(item => item._id), first.body.reminders.map(item => item._id));
+  assert.equal(sessionQueries[0].tenantId, tenantId);
+  assert.equal(sessionQueries[0].ownerId, ownerId);
+  assert.equal(sessionQueries[0].status, 'Scheduled');
+  assert.equal(sessionQueries[0].startAt.$gt.toISOString(), '2026-12-05T00:30:00.000Z');
+  assert.equal(sessionQueries[0].startAt.$lte.toISOString(), '2026-12-05T01:00:00.000Z');
+});
+
+test('records WhatsApp opened on only the selected in-window recurring occurrence', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-12-05T00:30:00.000Z') });
+  const recurring = schedule({
+    memberId,
+    repeat: 'daily',
+    weekdays: [],
+    startDate: '2026-12-01',
+    startTime: '06:30',
+    endTime: '07:30'
+  });
+  let savedOccurrence;
+  t.mock.method(Business, 'findById', () => ({
+    select() { return this; },
+    lean: async () => ({ businessType: 'Personal Trainer', timeZone: 'Asia/Kolkata' })
+  }));
+  t.mock.method(TrainerSessionSchedule, 'findOne', async query => {
+    assert.equal(query.tenantId, tenantId);
+    assert.equal(query.businessId, businessId);
+    assert.equal(query.ownerId, ownerId);
+    return recurring;
+  });
+  t.mock.method(TrainerSession, 'findOne', async () => null);
+  t.mock.method(TrainerSession.prototype, 'save', async function () {
+    savedOccurrence = this.toObject();
+    return this;
+  });
+
+  const res = createResponse();
+  await markSessionReminderOpened(createRequest({
+    scheduleId,
+    occurrenceDate: '2026-12-05'
+  }), res);
+
+  assert.equal(res.statusCode, 200);
+  assert.equal(res.body.success, true);
+  assert.equal(savedOccurrence.scheduleId.toString(), scheduleId);
+  assert.equal(savedOccurrence.occurrenceDate, '2026-12-05');
+  assert.equal(savedOccurrence.status, 'Scheduled');
+  assert.equal(savedOccurrence.whatsAppOpenedAt.toISOString(), '2026-12-05T00:30:00.000Z');
 });
 
 test('a persisted occurrence exception suppresses only its matching recurring date', async t => {
@@ -379,6 +654,6 @@ test('editing an entire recurring schedule starts a new future rule and leaves c
   assert.equal(pendingExceptionsUpdate.query.status, 'Scheduled');
   assert.equal(pendingExceptionsUpdate.query.ownerId, ownerId);
   assert.deepEqual(pendingExceptionsUpdate.update, {
-    $set: { scheduleId: newRule._id }
+    $set: { scheduleId: newRule._id, whatsAppOpenedAt: null }
   });
 });

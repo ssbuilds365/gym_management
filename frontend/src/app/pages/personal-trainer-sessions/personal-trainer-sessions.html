@@ -33,10 +33,10 @@
       <input name="date" type="date" [(ngModel)]="form.date" required [disabled]="saving">
     </label>
     <label>Start Time
-      <input name="startTime" type="time" [(ngModel)]="form.startTime" required [disabled]="saving">
+      <input name="startTime" type="time" step="60" [(ngModel)]="form.startTime" required [disabled]="saving">
     </label>
     <label>End Time
-      <input name="endTime" type="time" [(ngModel)]="form.endTime" required [disabled]="saving">
+      <input name="endTime" type="time" step="60" [(ngModel)]="form.endTime" required [disabled]="saving">
     </label>
     <label *ngIf="!editingId || (editingOccurrence && editingScope === 'future')">Repeat
       <select name="repeat" [(ngModel)]="form.repeat" [disabled]="saving">
@@ -113,10 +113,37 @@
   </div>
 
   <p class="history-count" *ngIf="pageMode === 'history' && !loading">{{ historyTotal }} sessions</p>
+  <section class="reminder-history-section">
+    <button type="button" class="reminder-history-toggle" (click)="toggleReminderHistory()">
+      {{ showReminderHistory ? 'Hide' : 'Show' }} Reminder History
+    </button>
+    <div *ngIf="showReminderHistory">
+      <p class="error" *ngIf="reminderHistoryError" role="alert">
+        {{ reminderHistoryError }} <button type="button" (click)="loadReminderHistory()">Retry</button>
+      </p>
+      <p class="loading-state" *ngIf="reminderHistoryLoading" role="status">Loading reminder history…</p>
+      <div class="desktop-table" *ngIf="!reminderHistoryLoading && !reminderHistoryError">
+        <table>
+          <thead><tr><th>Client</th><th>Session Date</th><th>Session Time</th><th>Reminder Due</th><th>Reminder Action</th><th>Status</th></tr></thead>
+          <tbody>
+            <tr *ngFor="let reminder of reminderHistory; trackBy: trackBySession">
+              <td>{{ reminder.client?.fullName || '—' }}</td>
+              <td>{{ reminder.startAt | date:'mediumDate':timeZone }}</td>
+              <td>{{ reminder.startAt | date:'shortTime':timeZone }}</td>
+              <td>{{ reminder.reminderDueAt | date:'shortTime':timeZone }}</td>
+              <td>{{ reminder.reminderAction }}</td>
+              <td><span class="status-badge" [ngClass]="reminder.reminderStatus.toLowerCase().replace(' ', '-')">{{ reminder.reminderStatus }}</span></td>
+            </tr>
+            <tr *ngIf="!reminderHistory.length"><td colspan="6" class="empty">No reminder history in the last 30 days.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </section>
   <p class="loading-state" *ngIf="loading" role="status" aria-live="polite">Loading sessions…</p>
   <div class="desktop-table" *ngIf="!loading && !sessionError">
     <table>
-      <thead><tr><th>Client</th><th>Phone</th><th>Date</th><th>Start</th><th>End</th><th>Type</th><th>Status</th><th *ngIf="pageMode === 'upcoming'">Actions</th></tr></thead>
+      <thead><tr><th>Client</th><th>Phone</th><th>Date</th><th>Start</th><th>End</th><th>Type</th><th>Status</th><th *ngIf="pageMode === 'upcoming'">Reminder</th><th *ngIf="pageMode === 'upcoming'">Actions</th></tr></thead>
       <tbody>
         <tr *ngFor="let session of sessions; trackBy: trackBySession">
           <td>{{ session.client?.fullName || '—' }}</td>
@@ -126,13 +153,24 @@
           <td>{{ session.endAt | date:'shortTime':timeZone }}</td>
           <td>{{ session.title }}</td>
           <td><span class="status-badge" [ngClass]="displayStatus(session).toLowerCase()">{{ displayStatus(session) }}</span></td>
+          <td *ngIf="pageMode === 'upcoming'">
+            <span class="status-badge reminder-status" [ngClass]="reminderStatus(session).toLowerCase().replace(' ', '-')">{{ reminderStatus(session) }}</span>
+            <button type="button" class="whatsapp-reminder-button" *ngIf="session.reminderAvailable && hasValidReminderPhone(session)" (click)="openWhatsAppReminder(session)">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M20.52 3.48A11.85 11.85 0 0 0 12.08 0C5.55 0 .23 5.32.23 11.85c0 2.09.55 4.13 1.59 5.93L0 24l6.39-1.68a11.8 11.8 0 0 0 5.68 1.45h.01c6.53 0 11.85-5.32 11.85-11.85a11.8 11.8 0 0 0-3.41-8.44ZM12.08 21.75a9.9 9.9 0 0 1-5.04-1.38l-.36-.21-3.79 1 1.01-3.69-.23-.38a9.85 9.85 0 1 1 8.41 4.66Z"/>
+                <path d="M17.03 14.35c-.27-.14-1.6-.79-1.85-.88-.25-.09-.43-.14-.61.14-.18.27-.7.88-.86 1.06-.16.18-.32.2-.59.07a7.47 7.47 0 0 1-2.19-1.35 8.2 8.2 0 0 1-1.52-1.89c-.16-.27-.02-.42.12-.56.12-.12.27-.32.41-.48.14-.16.18-.27.27-.45.09-.18.05-.34-.02-.48-.07-.14-.61-1.47-.84-2.02-.22-.53-.45-.46-.61-.47h-.52c-.18 0-.48.07-.73.34-.25.27-.95.93-.95 2.26s.98 2.62 1.11 2.8c.14.18 1.92 2.93 4.65 4.1.65.28 1.15.45 1.54.57.65.21 1.24.18 1.71.11.52-.08 1.6-.66 1.83-1.3.23-.64.23-1.18.16-1.3-.07-.11-.25-.18-.52-.32Z"/>
+              </svg>
+              WhatsApp Reminder
+            </button>
+            <small class="reminder-phone-error" *ngIf="session.reminderAvailable && !hasValidReminderPhone(session)">WhatsApp unavailable: enter a valid Indian mobile number.</small>
+          </td>
           <td *ngIf="pageMode === 'upcoming'" class="session-actions">
-            <button type="button" (click)="edit(session)">Edit</button>
+            <button type="button" *ngIf="session.status !== 'Completed'" (click)="edit(session)">Edit / Reschedule</button>
             <button type="button" class="complete" *ngIf="session.status === 'Scheduled'" (click)="markCompleted(session)">Mark Completed</button>
             <button type="button" class="danger" *ngIf="session.status === 'Scheduled'" (click)="skipSession(session)">Skip / Cancel</button>
           </td>
         </tr>
-        <tr *ngIf="!sessions.length"><td [attr.colspan]="pageMode === 'upcoming' ? 8 : 7" class="empty">No sessions found for this selection.</td></tr>
+        <tr *ngIf="!sessions.length"><td [attr.colspan]="pageMode === 'upcoming' ? 9 : 7" class="empty">No sessions found for this selection.</td></tr>
       </tbody>
     </table>
   </div>
@@ -145,8 +183,13 @@
       <p>{{ session.client?.phone || '—' }}</p>
       <p>{{ session.startAt | date:'mediumDate':timeZone }} · {{ session.startAt | date:'shortTime':timeZone }}–{{ session.endAt | date:'shortTime':timeZone }}</p>
       <p>{{ session.title }}</p>
+      <div class="mobile-reminder-actions" *ngIf="pageMode === 'upcoming'">
+        <span class="status-badge reminder-status" [ngClass]="reminderStatus(session).toLowerCase().replace(' ', '-')">{{ reminderStatus(session) }}</span>
+        <button type="button" class="whatsapp-reminder-button" *ngIf="session.reminderAvailable && hasValidReminderPhone(session)" (click)="openWhatsAppReminder(session)">WhatsApp Reminder</button>
+        <small class="reminder-phone-error" *ngIf="session.reminderAvailable && !hasValidReminderPhone(session)">WhatsApp unavailable: enter a valid Indian mobile number.</small>
+      </div>
       <div *ngIf="pageMode === 'upcoming'">
-        <button type="button" (click)="edit(session)">Edit</button>
+        <button type="button" *ngIf="session.status !== 'Completed'" (click)="edit(session)">Edit / Reschedule</button>
         <button type="button" class="complete" *ngIf="session.status === 'Scheduled'" (click)="markCompleted(session)">Mark Completed</button>
         <button type="button" class="danger" *ngIf="session.status === 'Scheduled'" (click)="skipSession(session)">Skip / Cancel</button>
       </div>

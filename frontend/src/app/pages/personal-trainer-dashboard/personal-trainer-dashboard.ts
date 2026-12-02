@@ -2,10 +2,11 @@ import { CommonModule } from '@angular/common';
 import { ChangeDetectorRef, Component, EventEmitter, Input, OnDestroy, OnInit, Output } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { PersonalTrainerService } from '../../services/personal-trainer';
-import { finalize, Subscription, timeout } from 'rxjs';
+import { finalize, Observable, Subscription, timeout } from 'rxjs';
 import { createWhatsAppUrl } from '../../utils/global-message';
 import { debounceTime, distinctUntilChanged, Subject } from 'rxjs';
 import { DashboardService } from '../../services/dashboard';
+import { PersonalTrainerReminders, SessionReminderSnapshot } from '../../services/personal-trainer-reminders';
 
 const getTrainerDateParts = (): { month: number; year: number } => {
   const parts = new Intl.DateTimeFormat('en-US', {
@@ -87,13 +88,19 @@ export class PersonalTrainerDashboard implements OnInit, OnDestroy {
   private birthdaysRequest?: Subscription;
   private pendingRequest?: Subscription;
   private refreshSubscription?: Subscription;
+  private reminderAction?: Subscription;
   private destroyed = false;
+  readonly reminderSnapshot$: Observable<SessionReminderSnapshot>;
+  reminderActionMessage = '';
 
   constructor(
     private readonly service: PersonalTrainerService,
     private readonly dashboardService: DashboardService,
-    private readonly changeDetector: ChangeDetectorRef
-  ) {}
+    private readonly changeDetector: ChangeDetectorRef,
+    private readonly reminders: PersonalTrainerReminders
+  ) {
+    this.reminderSnapshot$ = this.reminders.snapshot$;
+  }
 
   ngOnInit(): void {
     this.load();
@@ -106,6 +113,7 @@ export class PersonalTrainerDashboard implements OnInit, OnDestroy {
         this.loadPendingPayments();
         this.loadExpiringPlans();
         this.loadSessions();
+        this.reminders.refresh();
       });
     this.attendanceSearchSubscription = this.attendanceSearchSubject.pipe(
       debounceTime(250),
@@ -126,6 +134,7 @@ export class PersonalTrainerDashboard implements OnInit, OnDestroy {
     this.attendanceSearchRequest?.unsubscribe();
     this.attendanceReportRequest?.unsubscribe();
     this.attendanceSearchSubscription?.unsubscribe();
+    this.reminderAction?.unsubscribe();
   }
 
   load(): void {
@@ -237,6 +246,31 @@ export class PersonalTrainerDashboard implements OnInit, OnDestroy {
           : error.error?.message || 'Unable to load upcoming sessions.'
       });
     this.sessionsRequest = request;
+  }
+
+  openSessionReminder(session: any, timeZone = 'Asia/Kolkata'): void {
+    if (this.reminderAction && !this.reminderAction.closed) return;
+    this.reminderActionMessage = '';
+    try {
+      this.reminderAction = this.reminders.openWhatsAppReminder(session, timeZone)
+        .subscribe({
+          next: () => {
+            this.reminderActionMessage = 'WhatsApp opened. Review the message and press Send.';
+            this.markViewForCheck();
+          },
+          error: error => {
+            this.reminderActionMessage = error?.error?.message || error?.message || 'Unable to open WhatsApp reminder.';
+            this.markViewForCheck();
+          }
+        });
+    } catch (error: any) {
+      this.reminderActionMessage = error?.message || 'Unable to open WhatsApp reminder.';
+      this.markViewForCheck();
+    }
+  }
+
+  reminderMinutesRemaining(session: any): number {
+    return Math.max(1, Math.ceil((new Date(session.startAt).getTime() - Date.now()) / 60000));
   }
 
   loadExpiringPlans(): void {

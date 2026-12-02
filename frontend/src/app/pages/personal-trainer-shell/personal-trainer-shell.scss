@@ -245,6 +245,30 @@
   background: #fff;
 }
 
+.trainer-reminder-indicator {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 9px 11px;
+  border: 1px solid #bbf7d0;
+  border-radius: 9px;
+  color: #166534;
+  background: #f0fdf4;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.trainer-reminder-indicator strong {
+  display: grid;
+  width: 20px;
+  height: 20px;
+  place-items: center;
+  border-radius: 50%;
+  color: #fff;
+  background: #16a34a;
+  font-size: 11px;
+}
+
 .trainer-feature {
   min-width: 0;
 }
@@ -352,6 +376,20 @@
   }
 
   .trainer-profile strong {
+    display: none;
+  }
+}
+
+@media (max-width: 600px) {
+  .trainer-topbar {
+    gap: 8px;
+  }
+
+  .trainer-topbar h1 {
+    font-size: 16px;
+  }
+
+  .trainer-reminder-indicator > span:last-child {
     display: none;
   }
 }

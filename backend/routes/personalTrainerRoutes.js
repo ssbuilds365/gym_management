@@ -4,6 +4,9 @@ const {
   getDashboard,
   listSessions,
   listSessionHistory,
+  listDueSessionReminders,
+  listSessionReminderHistory,
+  markSessionReminderOpened,
   createSession,
   updateSession,
   deleteSession,
@@ -76,6 +79,9 @@ router.get('/dues/pending/summary', getPersonalTrainerPendingDueSummary);
 router.get('/dues/pending', listPersonalTrainerPendingDues);
 router.post('/dues/collect', collectPersonalTrainerDuePayment);
 router.get('/sessions', listSessions);
+router.get('/sessions/reminders', listDueSessionReminders);
+router.get('/sessions/reminders/history', listSessionReminderHistory);
+router.post('/sessions/reminders/opened', markSessionReminderOpened);
 router.get('/sessions/history', listSessionHistory);
 router.post('/sessions', createSession);
 router.post('/sessions/:id/complete', completeSession);

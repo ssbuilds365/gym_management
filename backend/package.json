@@ -7,10 +7,12 @@
     "test": "node --test",
     "start": "node server.js",
     "dev": "node --watch server.js",
+    "diagnose:forgot-password-smtp": "node scripts/verifyPasswordResetSmtp.js",
     "migrate:business-type": "node scripts/migrateDanceAcademyBusinessType.js",
     "migrate:kiosk-idempotency-index": "node scripts/migrateKioskIdempotencyIndex.js",
     "migrate:biometric-duplicate-index": "node scripts/migrateBiometricDuplicateIndex.js",
-    "migrate:trainer-staff-ids": "node scripts/migrateTrainerStaffIds.js"
+    "migrate:trainer-staff-ids": "node scripts/migrateTrainerStaffIds.js",
+    "migrate:trainer-session-duplicate-index": "node scripts/migrateTrainerSessionDuplicateIndex.js"
   },
   "keywords": [],
   "author": "",

@@ -5,6 +5,8 @@ import { catchError, map, Observable, of, Subject, Subscription, switchMap, take
 import { DashboardService } from '../../services/dashboard';
 import { MemberService } from '../../services/member';
 import { PersonalTrainerService } from '../../services/personal-trainer';
+import { PersonalTrainerReminders } from '../../services/personal-trainer-reminders';
+import { normalizeIndianMobile } from '../../utils/global-message';
 
 interface SessionForm {
   memberId: string;
@@ -59,6 +61,11 @@ export class PersonalTrainerSessions implements OnInit, OnDestroy {
   historyPage = 1;
   historyPages = 1;
   historyTotal = 0;
+  showReminderHistory = false;
+  reminderHistoryLoaded = false;
+  reminderHistoryLoading = false;
+  reminderHistory: any[] = [];
+  reminderHistoryError = '';
   showForm = false;
   editingId = '';
   editingOccurrence: { scheduleId: string; date: string } | null = null;
@@ -85,12 +92,15 @@ export class PersonalTrainerSessions implements OnInit, OnDestroy {
   private readonly sessionRequests = new Subject<{ filters: SessionFilters; debounce: boolean }>();
   private readonly destroy$ = new Subject<void>();
   private historyRequest?: Subscription;
+  private reminderHistoryRequest?: Subscription;
+  private reminderAction?: Subscription;
 
   constructor(
     private readonly service: PersonalTrainerService,
     private readonly members: MemberService,
     private readonly changeDetector: ChangeDetectorRef,
-    private readonly dashboard: DashboardService
+    private readonly dashboard: DashboardService,
+    private readonly reminders: PersonalTrainerReminders
   ) {}
 
   ngOnInit(): void {
@@ -129,6 +139,8 @@ export class PersonalTrainerSessions implements OnInit, OnDestroy {
 
   ngOnDestroy(): void {
     this.historyRequest?.unsubscribe();
+    this.reminderHistoryRequest?.unsubscribe();
+    this.reminderAction?.unsubscribe();
     this.destroy$.next();
     this.destroy$.complete();
   }
@@ -322,6 +334,7 @@ export class PersonalTrainerSessions implements OnInit, OnDestroy {
         this.success = isEditing ? 'Session updated.' : 'Session created.';
         this.cancel();
         this.dashboard.requestRefresh();
+        this.reminders.refresh();
         this.load();
         this.changeDetector.markForCheck();
       },
@@ -399,6 +412,7 @@ export class PersonalTrainerSessions implements OnInit, OnDestroy {
               : item)
             : this.sessions.filter(item => String(item._id) !== String(session._id));
           this.dashboard.requestRefresh();
+          this.reminders.refresh();
         }
         this.changeDetector.markForCheck();
       },
@@ -429,6 +443,7 @@ export class PersonalTrainerSessions implements OnInit, OnDestroy {
         }
         this.success = 'Session deleted.';
         this.dashboard.requestRefresh();
+        this.reminders.refresh();
         this.load();
       },
       error: error => {
@@ -441,7 +456,7 @@ export class PersonalTrainerSessions implements OnInit, OnDestroy {
   pause(session: any): void {
     if (!session.scheduleId) return;
     this.service.pauseSessionSchedule(session.scheduleId).subscribe({
-      next: () => { this.success = 'Schedule paused.'; this.load(); },
+      next: () => { this.success = 'Schedule paused.'; this.reminders.refresh(); this.load(); },
       error: error => { this.error = error.error?.message || 'Unable to pause schedule'; this.changeDetector.markForCheck(); }
     });
   }
@@ -449,7 +464,7 @@ export class PersonalTrainerSessions implements OnInit, OnDestroy {
   resume(session: any): void {
     if (!session.scheduleId) return;
     this.service.resumeSessionSchedule(session.scheduleId).subscribe({
-      next: () => { this.success = 'Schedule resumed.'; this.load(); },
+      next: () => { this.success = 'Schedule resumed.'; this.reminders.refresh(); this.load(); },
       error: error => { this.error = error.error?.message || 'Unable to resume schedule'; this.changeDetector.markForCheck(); }
     });
   }
@@ -457,7 +472,7 @@ export class PersonalTrainerSessions implements OnInit, OnDestroy {
   deleteSchedule(session: any): void {
     if (!session.scheduleId || !window.confirm('Delete this recurring schedule? Future sessions will be removed.')) return;
     this.service.deleteSessionSchedule(session.scheduleId).subscribe({
-      next: () => { this.success = 'Schedule deleted.'; this.load(); },
+      next: () => { this.success = 'Schedule deleted.'; this.reminders.refresh(); this.load(); },
       error: error => { this.error = error.error?.message || 'Unable to delete schedule'; this.changeDetector.markForCheck(); }
     });
   }
@@ -479,6 +494,70 @@ export class PersonalTrainerSessions implements OnInit, OnDestroy {
   changeHistoryPage(page: number): void {
     this.historyPage = Math.max(1, Math.min(this.historyPages, page));
     this.loadHistory();
+  }
+
+  toggleReminderHistory(): void {
+    this.showReminderHistory = !this.showReminderHistory;
+    if (this.showReminderHistory && !this.reminderHistoryLoaded) this.loadReminderHistory();
+  }
+
+  loadReminderHistory(): void {
+    this.reminderHistoryRequest?.unsubscribe();
+    this.reminderHistoryLoading = true;
+    this.reminderHistoryError = '';
+    this.reminderHistoryRequest = this.service.listSessionReminderHistory()
+      .pipe(timeout(12000), takeUntil(this.destroy$))
+      .subscribe({
+        next: response => {
+          this.reminderHistoryLoading = false;
+          if (response?.success) {
+            this.reminderHistory = response.reminders || [];
+            this.timeZone = response.timeZone || this.timeZone;
+            this.reminderHistoryLoaded = true;
+          } else {
+            this.reminderHistoryError = response?.message || 'Unable to load reminder history.';
+          }
+          this.changeDetector.markForCheck();
+        },
+        error: error => {
+          this.reminderHistoryLoading = false;
+          this.reminderHistoryError = error?.name === 'TimeoutError'
+            ? 'Loading reminder history timed out.'
+            : error.error?.message || 'Unable to load reminder history.';
+          this.changeDetector.markForCheck();
+        }
+      });
+  }
+
+  openWhatsAppReminder(session: any): void {
+    if (this.reminderAction && !this.reminderAction.closed) return;
+    this.error = '';
+    this.success = '';
+    try {
+      this.reminderAction = this.reminders.openWhatsAppReminder(session, this.timeZone)
+        .pipe(takeUntil(this.destroy$))
+        .subscribe({
+          next: () => {
+            this.success = 'WhatsApp opened. Review the message and press Send.';
+            this.changeDetector.markForCheck();
+          },
+          error: error => {
+            this.error = error?.error?.message || error?.message || 'Unable to open WhatsApp reminder.';
+            this.changeDetector.markForCheck();
+          }
+        });
+    } catch (error: any) {
+      this.error = error?.message || 'Unable to open WhatsApp reminder.';
+      this.changeDetector.markForCheck();
+    }
+  }
+
+  reminderStatus(session: any): string {
+    return session.reminderStatus || 'Upcoming';
+  }
+
+  hasValidReminderPhone(session: any): boolean {
+    return Boolean(normalizeIndianMobile(session.client?.phone || ''));
   }
 
   displayStatus(session: any): string {

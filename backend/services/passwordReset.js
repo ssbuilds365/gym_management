@@ -31,6 +31,7 @@ const createResetUrl = (frontendUrl, token, nodeEnv = 'development') => {
 
 const requestPasswordReset = async ({
   email,
+  requestId = crypto.randomUUID(),
   ownerModel = Owner,
   resetTokenModel = PasswordResetToken,
   emailSender = sendPasswordResetEmail,
@@ -58,10 +59,20 @@ const requestPasswordReset = async ({
     throw configurationError;
   }
 
-  const owner = await ownerModel.findOne({
+  const owners = await ownerModel.find({
     email,
     isActive: true
-  }).select('_id tenantId name email');
+  }).select('_id tenantId name email').limit(2);
+  console.info('[FORGOT_PASSWORD] Account lookup completed', {
+    requestId,
+    accountCount: Math.min(owners.length, 2)
+  });
+  if (owners.length > 1) {
+    const error = new Error('PASSWORD_RESET_ACCOUNT_AMBIGUOUS');
+    error.code = 'PASSWORD_RESET_ACCOUNT_AMBIGUOUS';
+    throw error;
+  }
+  const owner = owners[0];
   if (!owner) return { success: true };
 
   await resetTokenModel.updateMany({
@@ -74,6 +85,7 @@ const requestPasswordReset = async ({
 
   const token = createResetToken();
   const resetUrl = createResetUrl(frontendUrl, token, nodeEnv);
+  console.info('[FORGOT_PASSWORD] Reset token generated', { requestId });
   const resetRecord = await resetTokenModel.create({
     ownerId: owner._id,
     tenantId: owner.tenantId,
@@ -86,15 +98,24 @@ const requestPasswordReset = async ({
       email: owner.email,
       ownerName: owner.name,
       resetUrl,
+      requestId,
       smtp
     });
-  } catch (error) {
-    await resetTokenModel.updateOne({
-      _id: resetRecord._id,
-      usedAt: null
-    }, {
-      $set: { usedAt: now }
-    });
+  } catch {
+    try {
+      await resetTokenModel.updateOne({
+        _id: resetRecord._id,
+        usedAt: null
+      }, {
+        $set: { usedAt: now }
+      });
+    } catch (cleanupError) {
+      console.error('[FORGOT_PASSWORD] Reset token cleanup failed', {
+        requestId,
+        errorName: cleanupError?.name || 'Error',
+        errorCode: typeof cleanupError?.code === 'string' ? cleanupError.code : null
+      });
+    }
     const deliveryError = new Error('PASSWORD_RESET_EMAIL_DELIVERY_FAILED');
     deliveryError.code = 'PASSWORD_RESET_EMAIL_DELIVERY_FAILED';
     throw deliveryError;

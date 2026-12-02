@@ -1,5 +1,6 @@
 const bcrypt = require('bcryptjs');
 const mongoose = require('mongoose');
+const { randomUUID } = require('node:crypto');
 const OwnerSession = require('../models/OwnerSession');
 
 const Owner = require('../models/Owner');
@@ -728,8 +729,11 @@ exports.forgotPassword = async (req, res) => {
     });
   }
 
+  const requestId = randomUUID();
+  res.set('X-Request-ID', requestId);
+  console.info('[FORGOT_PASSWORD] Request received', { requestId });
   try {
-    await requestPasswordReset({ email });
+    await requestPasswordReset({ email, requestId });
     return res.status(200).json({
       success: true,
       message: GENERIC_FORGOT_PASSWORD_MESSAGE
@@ -739,12 +743,19 @@ exports.forgotPassword = async (req, res) => {
       'SMTP_NOT_CONFIGURED',
       'RESET_URL_MUST_USE_HTTPS',
       'RESET_URL_INVALID',
+      'PASSWORD_RESET_ACCOUNT_AMBIGUOUS',
       'PASSWORD_RESET_EMAIL_DELIVERY_FAILED'
     ].includes(error.code) ? error.code : 'REQUEST_FAILED';
-    console.error('Password reset request could not be completed:', safeErrorCode);
-    return res.status(200).json({
-      success: true,
-      message: GENERIC_FORGOT_PASSWORD_MESSAGE
+    console.error('[FORGOT_PASSWORD] Request could not be completed', {
+      requestId,
+      errorCode: safeErrorCode,
+      errorName: error?.name || 'Error'
+    });
+    return res.status(503).json({
+      success: false,
+      code: 'PASSWORD_RESET_UNAVAILABLE',
+      requestId,
+      message: 'We could not send a password reset email right now. Please try again later.'
     });
   }
 };

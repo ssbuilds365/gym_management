@@ -290,6 +290,102 @@ const serializeSession = session => {
   };
 };
 
+const getReminderStatus = (session, now) => {
+  if (session.status === 'Completed') return 'Completed';
+  if (session.status === 'Cancelled') return 'Cancelled';
+  if (session.status === 'Paused') return 'Skipped';
+  if (session.whatsAppOpenedAt) return 'WhatsApp Opened';
+  if (session.rescheduled) return 'Rescheduled';
+  return new Date(session.startAt).getTime() - 30 * 60 * 1000 <= now.getTime()
+    ? 'Reminder Due'
+    : 'Upcoming';
+};
+
+const serializeSessionReminder = (session, now) => {
+  const reminderDueAt = new Date(new Date(session.startAt).getTime() - 30 * 60 * 1000);
+  return {
+    ...session,
+    reminderDueAt,
+    reminderStatus: getReminderStatus(session, now),
+    reminderAvailable: session.status === 'Scheduled'
+      && reminderDueAt <= now
+      && new Date(session.startAt) > now
+  };
+};
+
+const getDueTrainerSessionReminders = async (req, business, now) => {
+  const timeZone = isValidTimeZone(business.timeZone) ? business.timeZone : DEFAULT_TIME_ZONE;
+  const until = new Date(now.getTime() + 30 * 60 * 1000);
+  const fromDate = dateString(getLocalDateParts(now, timeZone));
+  const toDate = dateString(getLocalDateParts(until, timeZone));
+  const occurrenceDates = [...new Set([fromDate, toDate])];
+  const scope = {
+    tenantId: req.tenantId,
+    businessId: req.owner.businessId,
+    ownerId: req.owner._id
+  };
+  const schedules = await TrainerSessionSchedule.find({
+    ...scope,
+    status: 'Active',
+    startDate: { $lte: toDate },
+    $or: [{ endDate: '' }, { endDate: { $gte: fromDate } }]
+  }).populate('memberId', 'fullName phone memberId').lean();
+
+  const virtualOccurrences = [];
+  for (const schedule of schedules) {
+    const scheduleTimeZone = isValidTimeZone(schedule.timezone) ? schedule.timezone : timeZone;
+    for (const occurrenceDate of occurrenceDates) {
+      if (!scheduleMatchesDate(schedule, occurrenceDate)) continue;
+      const startAt = parseLocalDateTime(occurrenceDate, schedule.startTime, scheduleTimeZone);
+      const endAt = parseLocalDateTime(occurrenceDate, schedule.endTime, scheduleTimeZone);
+      if (!startAt || !endAt || endAt <= startAt || startAt <= now || startAt > until) continue;
+      virtualOccurrences.push({
+        _id: `occ_${schedule._id}_${occurrenceDate}`,
+        scheduleId: schedule._id,
+        occurrenceDate,
+        tenantId: schedule.tenantId,
+        businessId: schedule.businessId,
+        ownerId: schedule.ownerId,
+        memberId: schedule.memberId,
+        title: schedule.title,
+        startAt,
+        endAt,
+        notes: schedule.notes || '',
+        status: 'Scheduled',
+        rescheduled: false,
+        whatsAppOpenedAt: null
+      });
+    }
+  }
+
+  const sessions = await TrainerSession.find({
+    ...scope,
+    status: 'Scheduled',
+    startAt: { $gt: now, $lte: until }
+  }).populate('memberId', 'fullName phone memberId').sort({ startAt: 1 }).lean();
+  const exceptions = virtualOccurrences.length
+    ? await TrainerSession.find({
+      ...scope,
+      scheduleId: { $in: [...new Set(virtualOccurrences.map(session => session.scheduleId))] },
+      occurrenceDate: { $in: [...new Set(virtualOccurrences.map(session => session.occurrenceDate))] }
+    }).select('scheduleId occurrenceDate').lean()
+    : [];
+  const suppressed = new Set(exceptions.map(session => `${session.scheduleId}:${session.occurrenceDate}`));
+  const results = new Map(sessions.map(session => [String(session._id), serializeSession(session)]));
+  virtualOccurrences.forEach(session => {
+    if (!suppressed.has(`${session.scheduleId}:${session.occurrenceDate}`)) {
+      results.set(session._id, serializeSession(session));
+    }
+  });
+
+  return [...results.values()]
+    .filter(session => session.status === 'Scheduled'
+      && new Date(session.startAt) > now
+      && new Date(session.startAt) <= until)
+    .sort((left, right) => new Date(left.startAt) - new Date(right.startAt))
+    .map(session => serializeSessionReminder(session, now));
+};
+
 const synchronizePersonalTrainerMonthlyDues = (req, timeZone, frequencyOnly = false) => {
   const syncKey = `${req.tenantId}:${req.owner.businessId}:${frequencyOnly ? 'frequency' : 'all-monthly'}`;
   const inFlight = monthlyDueSyncs.get(syncKey);
@@ -1352,10 +1448,152 @@ exports.listSessions = async (req, res) => {
       status: req.query.status,
       search: req.query.search
     });
-    return res.json({ success: true, timeZone, from, to, sessions: sessions || [] });
+    const now = new Date();
+    return res.json({
+      success: true,
+      timeZone,
+      from,
+      to,
+      sessions: (sessions || []).map(session => serializeSessionReminder(session, now))
+    });
   } catch (error) {
     console.error('List trainer sessions error:', error);
     return res.status(500).json({ success: false, message: 'Unable to load sessions' });
+  }
+};
+
+exports.listDueSessionReminders = async (req, res) => {
+  try {
+    const business = await ensurePersonalTrainer(req, res);
+    if (!business) return;
+    const timeZone = isValidTimeZone(business.timeZone) ? business.timeZone : DEFAULT_TIME_ZONE;
+    const reminders = await getDueTrainerSessionReminders(req, business, new Date());
+    return res.json({ success: true, timeZone, reminders });
+  } catch (error) {
+    console.error('List Personal Trainer session reminders error:', error);
+    return res.status(500).json({ success: false, message: 'Unable to load session reminders' });
+  }
+};
+
+exports.listSessionReminderHistory = async (req, res) => {
+  try {
+    const business = await ensurePersonalTrainer(req, res);
+    if (!business) return;
+    const timeZone = isValidTimeZone(business.timeZone) ? business.timeZone : DEFAULT_TIME_ZONE;
+    const now = new Date();
+    const today = dateString(getLocalDateParts(now, timeZone));
+    const from = nextDateString(today, -30);
+    const sessions = await getTrainerSessionsForRange(req, business, from, today);
+    const reminders = (sessions || [])
+      .filter(session => new Date(session.startAt) <= now
+        && new Date(session.startAt).getTime() - 30 * 60 * 1000 <= now.getTime())
+      .map(session => serializeSessionReminder(session, now))
+      .sort((left, right) => new Date(right.startAt) - new Date(left.startAt))
+      .slice(0, 50)
+      .map(session => ({
+        ...session,
+        reminderAction: session.whatsAppOpenedAt
+          ? 'WhatsApp Opened'
+          : session.status === 'Completed'
+            ? 'Session Completed'
+            : session.status === 'Cancelled'
+              ? 'Cancelled'
+              : session.rescheduled
+                ? 'Rescheduled'
+                : 'Reminder Due'
+      }));
+    return res.json({ success: true, timeZone, reminders });
+  } catch (error) {
+    console.error('List Personal Trainer reminder history error:', error);
+    return res.status(500).json({ success: false, message: 'Unable to load reminder history' });
+  }
+};
+
+exports.markSessionReminderOpened = async (req, res) => {
+  try {
+    const business = await ensurePersonalTrainer(req, res);
+    if (!business) return;
+    const now = new Date();
+    const until = new Date(now.getTime() + 30 * 60 * 1000);
+    const scope = {
+      tenantId: req.tenantId,
+      businessId: req.owner.businessId,
+      ownerId: req.owner._id
+    };
+    const { sessionId, scheduleId, occurrenceDate } = req.body || {};
+    if (sessionId && (scheduleId || occurrenceDate)) {
+      return res.status(400).json({ success: false, message: 'Provide one session occurrence only' });
+    }
+
+    if (sessionId) {
+      if (!validId(sessionId)) return res.status(400).json({ success: false, message: 'Invalid session ID' });
+      const session = await TrainerSession.findOne({
+        ...scope,
+        _id: sessionId,
+        scheduleId: null,
+        status: 'Scheduled'
+      }).populate('memberId', 'fullName phone memberId');
+      if (!session) return res.status(404).json({ success: false, message: 'Scheduled session not found' });
+      if (new Date(session.startAt) <= now || new Date(session.startAt) > until) {
+        return res.status(409).json({ success: false, message: 'WhatsApp reminders are available during the 30 minutes before a session starts' });
+      }
+      if (!session.whatsAppOpenedAt) {
+        session.whatsAppOpenedAt = now;
+        await session.save();
+      }
+      const record = session.toObject ? session.toObject() : session;
+      return res.json({ success: true, session: serializeSession(record) });
+    }
+
+    if (!validId(scheduleId) || !parseDateParts(occurrenceDate)) {
+      return res.status(400).json({ success: false, message: 'Select a valid recurring session occurrence' });
+    }
+    const schedule = await TrainerSessionSchedule.findOne({
+      _id: scheduleId,
+      ...scope
+    });
+    if (!schedule) return res.status(404).json({ success: false, message: 'Schedule not found' });
+    if (schedule.status !== 'Active') {
+      return res.status(409).json({ success: false, message: 'This recurring schedule is not active' });
+    }
+    const occurrence = await getOccurrencePayload(req, res, schedule, occurrenceDate);
+    if (!occurrence) return;
+    const timeZone = isValidTimeZone(schedule.timezone)
+      ? schedule.timezone
+      : isValidTimeZone(business.timeZone) ? business.timeZone : DEFAULT_TIME_ZONE;
+    const startAt = occurrence.existing?.startAt
+      || parseLocalDateTime(occurrenceDate, schedule.startTime, timeZone);
+    const endAt = occurrence.existing?.endAt
+      || parseLocalDateTime(occurrenceDate, schedule.endTime, timeZone);
+    if (!startAt || !endAt || endAt <= startAt) {
+      return res.status(400).json({ success: false, message: 'Recurring occurrence time is invalid' });
+    }
+    if (startAt <= now || startAt > until) {
+      return res.status(409).json({ success: false, message: 'WhatsApp reminders are available during the 30 minutes before a session starts' });
+    }
+    const session = occurrence.existing || new TrainerSession({
+      ...occurrence.scope,
+      ...scope,
+      memberId: schedule.memberId,
+      title: schedule.title,
+      startAt,
+      endAt,
+      notes: schedule.notes || '',
+      status: 'Scheduled',
+      rescheduled: false
+    });
+    if (!session.whatsAppOpenedAt) {
+      session.whatsAppOpenedAt = now;
+      await session.save();
+    }
+    const record = session.toObject ? session.toObject() : session;
+    return res.json({ success: true, session: serializeSession(record) });
+  } catch (error) {
+    console.error('Mark Personal Trainer reminder opened error:', error);
+    if (error?.code === 11000) {
+      return res.status(409).json({ success: false, message: 'This session occurrence was already updated' });
+    }
+    return res.status(500).json({ success: false, message: 'Unable to record WhatsApp reminder action' });
   }
 };
 
@@ -1431,7 +1669,12 @@ exports.createSession = async (req, res) => {
     const startAt = parseLocalDateTime(date, startTime, timeZone);
     const endAt = parseLocalDateTime(date, endTime, timeZone);
     if (!startAt || !endAt) return res.status(400).json({ success: false, message: 'Enter a valid date and time' });
-    if (endAt <= startAt) return res.status(400).json({ success: false, message: 'End time must be later than start time' });
+    if (endAt <= startAt) {
+      return res.status(400).json({
+        success: false,
+        message: 'End time must be later than start time; overnight sessions are not supported'
+      });
+    }
     const member = await Member.findOne({
       _id: memberId,
       tenantId: req.tenantId,
@@ -1440,19 +1683,24 @@ exports.createSession = async (req, res) => {
     }).select('_id').lean();
     if (!member) return res.status(404).json({ success: false, message: 'Client not found in this business' });
 
-    const overlappingSessions = await getTrainerSessionsForRange(req, business, date, date, { status: 'Scheduled' });
-    const overlap = (overlappingSessions || []).find(session =>
-      new Date(session.startAt) < endAt && new Date(session.endAt) > startAt
-    );
-    if (overlap) {
-      return res.status(409).json({
-        success: false,
-        code: 'SESSION_OVERLAP',
-        message: `This time overlaps another session on ${date}`
-      });
-    }
-
     if (repeat === 'none') {
+      const duplicate = await TrainerSession.exists({
+        tenantId: req.tenantId,
+        businessId: req.owner.businessId,
+        ownerId: req.owner._id,
+        memberId: member._id,
+        scheduleId: null,
+        status: 'Scheduled',
+        startAt,
+        endAt
+      });
+      if (duplicate) {
+        return res.status(409).json({
+          success: false,
+          code: 'SESSION_DUPLICATE',
+          message: 'This client already has an active session at this exact time'
+        });
+      }
       const session = await TrainerSession.create({
         tenantId: req.tenantId,
         businessId: req.owner.businessId,
@@ -1486,6 +1734,13 @@ exports.createSession = async (req, res) => {
     return res.status(201).json({ success: true, scheduleId: schedule._id, sessionsCreated: 1, schedule });
   } catch (error) {
     console.error('Create trainer session error:', error);
+    if (error?.code === 11000) {
+      return res.status(409).json({
+        success: false,
+        code: 'SESSION_DUPLICATE',
+        message: 'This client already has an active session at this exact time'
+      });
+    }
     if (error?.name === 'ValidationError') {
       const validationMessage = Object.values(error.errors || {})
         .map(item => item.message)
@@ -1509,6 +1764,9 @@ exports.updateSession = async (req, res) => {
       ownerId: req.owner._id
     });
     if (!session) return res.status(404).json({ success: false, message: 'Session not found' });
+    if (session.status === 'Completed') {
+      return res.status(409).json({ success: false, message: 'Completed sessions cannot be edited' });
+    }
 
     const timeZone = isValidTimeZone(business.timeZone) ? business.timeZone : DEFAULT_TIME_ZONE;
     const next = { ...req.body };
@@ -1516,6 +1774,7 @@ exports.updateSession = async (req, res) => {
       if (!validId(next.memberId)) return res.status(400).json({ success: false, message: 'Select a valid client' });
       const member = await Member.findOne({ _id: next.memberId, tenantId: req.tenantId, businessId: req.owner.businessId, deletedAt: null }).select('_id').lean();
       if (!member) return res.status(404).json({ success: false, message: 'Client not found in this business' });
+      if (String(session.memberId) !== String(member._id)) session.whatsAppOpenedAt = null;
       session.memberId = member._id;
     }
     if (next.title !== undefined) {
@@ -1530,27 +1789,53 @@ exports.updateSession = async (req, res) => {
     if (next.date !== undefined || next.startTime !== undefined || next.endTime !== undefined) {
       const originalDate = dateString(getLocalDateParts(session.startAt, timeZone));
       const date = next.date || getLocalDateParts(session.startAt, timeZone);
-      const dateString = typeof date === 'string'
+      const targetDate = typeof date === 'string'
         ? date
         : `${date.year}-${String(date.month).padStart(2, '0')}-${String(date.day).padStart(2, '0')}`;
       const startParts = getLocalDateParts(session.startAt, timeZone);
       const endParts = getLocalDateParts(session.endAt, timeZone);
       const startTime = next.startTime || `${String(startParts.hour).padStart(2, '0')}:${String(startParts.minute).padStart(2, '0')}`;
       const endTime = next.endTime || `${String(endParts.hour).padStart(2, '0')}:${String(endParts.minute).padStart(2, '0')}`;
-      const startAt = parseLocalDateTime(dateString, startTime, timeZone);
-      const endAt = parseLocalDateTime(dateString, endTime, timeZone);
-      if (!startAt || !endAt || endAt <= startAt) return res.status(400).json({ success: false, message: 'End time must be later than start time' });
+      const startAt = parseLocalDateTime(targetDate, startTime, timeZone);
+      const endAt = parseLocalDateTime(targetDate, endTime, timeZone);
+      if (!startAt || !endAt) return res.status(400).json({ success: false, message: 'Enter a valid date and time' });
+      if (endAt <= startAt) {
+        return res.status(400).json({
+          success: false,
+          message: 'End time must be later than start time; overnight sessions are not supported'
+        });
+      }
+      if (!session.scheduleId) {
+        const memberId = next.memberId === undefined ? session.memberId : next.memberId;
+        const duplicate = await TrainerSession.exists({
+          _id: { $ne: session._id },
+          tenantId: req.tenantId,
+          businessId: req.owner.businessId,
+          ownerId: req.owner._id,
+          memberId,
+          scheduleId: null,
+          status: 'Scheduled',
+          startAt,
+          endAt
+        });
+        if (duplicate) {
+          return res.status(409).json({
+            success: false,
+            code: 'SESSION_DUPLICATE',
+            message: 'This client already has an active session at this exact time'
+          });
+        }
+      }
       const actualDate = dateString(getLocalDateParts(startAt, timeZone));
-      const sessionsOnDate = await getTrainerSessionsForRange(req, business, actualDate, actualDate, { status: 'Scheduled' });
-      const overlap = (sessionsOnDate || []).find(existing =>
-        String(existing._id) !== String(session._id)
-        && new Date(existing.startAt) < endAt
-        && new Date(existing.endAt) > startAt
-      );
-      if (overlap) return res.status(409).json({ success: false, code: 'SESSION_OVERLAP', message: 'This time overlaps another scheduled session' });
+      const timeChanged = new Date(session.startAt).getTime() !== startAt.getTime()
+        || new Date(session.endAt).getTime() !== endAt.getTime();
       session.startAt = startAt;
       session.endAt = endAt;
-      if (dateString(getLocalDateParts(startAt, timeZone)) !== originalDate) {
+      if (timeChanged) {
+        session.whatsAppOpenedAt = null;
+        session.rescheduled = true;
+      }
+      if (actualDate !== originalDate) {
         session.occurrenceDate = session.occurrenceDate || originalDate;
         session.rescheduled = true;
       }
@@ -1560,6 +1845,13 @@ exports.updateSession = async (req, res) => {
     return res.json({ success: true, session: serializeSession(result) });
   } catch (error) {
     console.error('Update trainer session error:', error);
+    if (error?.code === 11000) {
+      return res.status(409).json({
+        success: false,
+        code: 'SESSION_DUPLICATE',
+        message: 'This client already has an active session at this exact time'
+      });
+    }
     return res.status(500).json({ success: false, message: 'Unable to update session' });
   }
 };
@@ -1836,22 +2128,20 @@ exports.updateSessionOccurrence = async (req, res) => {
         scheduleId: schedule._id,
         occurrenceDate: { $gte: next.targetDate },
         status: 'Scheduled'
-      }, { $set: { scheduleId: newSchedule._id } });
+      }, { $set: { scheduleId: newSchedule._id, whatsAppOpenedAt: null } });
       return res.json({ success: true, schedule: newSchedule });
     }
     if (scope !== 'this') return res.status(400).json({ success: false, message: 'Choose whether to edit this session or the future schedule' });
     const occurrence = await getOccurrencePayload(req, res, schedule, sourceDate);
     if (!occurrence) return;
     const actualDay = dateString(getLocalDateParts(next.startAt, timeZone));
-    const otherSessions = await getTrainerSessionsForRange(req, business, actualDay, actualDay, { status: 'Scheduled' });
-    const overlap = (otherSessions || []).some(session =>
-      session._id !== `occ_${schedule._id}_${sourceDate}`
-      && !(String(session.scheduleId) === String(schedule._id)
-        && (session.occurrenceDate || dateString(getLocalDateParts(session.startAt, timeZone))) === sourceDate)
-      && new Date(session.startAt) < next.endAt
-      && new Date(session.endAt) > next.startAt
-    );
-    if (overlap) return res.status(409).json({ success: false, code: 'SESSION_OVERLAP', message: 'This time overlaps another scheduled session' });
+    const originalStartAt = parseLocalDateTime(sourceDate, schedule.startTime, timeZone);
+    const originalEndAt = parseLocalDateTime(sourceDate, schedule.endTime, timeZone);
+    const isRescheduled = actualDay !== sourceDate
+      || !originalStartAt
+      || !originalEndAt
+      || next.startAt.getTime() !== originalStartAt.getTime()
+      || next.endAt.getTime() !== originalEndAt.getTime();
     const session = occurrence.existing || new TrainerSession(occurrence.scope);
     Object.assign(session, {
       tenantId: req.tenantId,
@@ -1866,7 +2156,8 @@ exports.updateSessionOccurrence = async (req, res) => {
       notes: next.notes,
       status: 'Scheduled',
       completedAt: null,
-      rescheduled: actualDay !== sourceDate
+      whatsAppOpenedAt: null,
+      rescheduled: isRescheduled
     });
     await session.save();
     return res.json({ success: true, session });

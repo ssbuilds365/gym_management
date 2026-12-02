@@ -4,6 +4,7 @@ import { vi } from 'vitest';
 import { DashboardService } from '../../services/dashboard';
 import { MemberService } from '../../services/member';
 import { PersonalTrainerService } from '../../services/personal-trainer';
+import { PersonalTrainerReminders } from '../../services/personal-trainer-reminders';
 import { PersonalTrainerSessions } from './personal-trainer-sessions';
 
 describe('PersonalTrainerSessions', () => {
@@ -17,6 +18,7 @@ describe('PersonalTrainerSessions', () => {
   };
   let members: { getMembers: ReturnType<typeof vi.fn> };
   let dashboard: { requestRefresh: ReturnType<typeof vi.fn> };
+  let reminders: { refresh: ReturnType<typeof vi.fn>; openWhatsAppReminder: ReturnType<typeof vi.fn> };
   let changeDetector: { markForCheck: ReturnType<typeof vi.fn> };
 
   beforeEach(() => {
@@ -33,12 +35,17 @@ describe('PersonalTrainerSessions', () => {
     };
     members = { getMembers: vi.fn(() => of({ members: [{ _id: 'member-1', fullName: 'Member One' }] })) };
     dashboard = { requestRefresh: vi.fn() };
+    reminders = {
+      refresh: vi.fn(),
+      openWhatsAppReminder: vi.fn(() => of({ success: true }))
+    };
     changeDetector = { markForCheck: vi.fn() };
     component = new PersonalTrainerSessions(
       service as unknown as PersonalTrainerService,
       members as unknown as MemberService,
       changeDetector as unknown as ChangeDetectorRef,
-      dashboard as unknown as DashboardService
+      dashboard as unknown as DashboardService,
+      reminders as unknown as PersonalTrainerReminders
     );
     component.ngOnInit();
   });
@@ -105,6 +112,44 @@ describe('PersonalTrainerSessions', () => {
 
     expect(service.createSession).not.toHaveBeenCalled();
     expect(component.error).toBe('End time must be later than start time.');
+  });
+
+  it('accepts minute-level time ranges without rounding them', () => {
+    component.form = {
+      memberId: 'member-1',
+      title: 'Training',
+      date: '2026-12-01',
+      startTime: '06:15',
+      endTime: '07:45',
+      repeat: 'none',
+      endDate: '',
+      weekdays: [],
+      notes: ''
+    };
+
+    component.save();
+
+    expect(service.createSession).toHaveBeenCalledWith(expect.objectContaining({
+      startTime: '06:15',
+      endTime: '07:45'
+    }));
+    expect(component.error).toBe('');
+  });
+
+  it('validates Indian mobile numbers and marks only the selected reminder as opened', () => {
+    const session = {
+      _id: 'session-one',
+      startAt: '2026-12-01T04:30:00.000Z',
+      client: { fullName: 'Member One', phone: '+91 98765 43210' },
+      reminderAvailable: true
+    };
+
+    expect(component.hasValidReminderPhone(session)).toBe(true);
+    component.openWhatsAppReminder(session);
+
+    expect(reminders.openWhatsAppReminder).toHaveBeenCalledWith(session, 'Asia/Kolkata');
+    expect(component.success).toContain('press Send');
+    expect(component.hasValidReminderPhone({ client: { phone: '12345' } })).toBe(false);
   });
 
   it('preserves form values and reports backend errors when creation fails', () => {

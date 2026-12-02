@@ -1,8 +1,9 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { of, Subject, throwError } from 'rxjs';
+import { BehaviorSubject, of, Subject, throwError } from 'rxjs';
 import { vi } from 'vitest';
 import { DashboardService } from '../../services/dashboard';
 import { PersonalTrainerService } from '../../services/personal-trainer';
+import { PersonalTrainerReminders } from '../../services/personal-trainer-reminders';
 import { PersonalTrainerDashboard } from './personal-trainer-dashboard';
 
 describe('PersonalTrainerDashboard overview', () => {
@@ -20,6 +21,8 @@ describe('PersonalTrainerDashboard overview', () => {
   let expiringPlansRequest: ReturnType<typeof vi.fn>;
   let birthdaysRequest: ReturnType<typeof vi.fn>;
   let pendingDuesRequest: ReturnType<typeof vi.fn>;
+  let reminderSnapshot: BehaviorSubject<any>;
+  let openReminderRequest: ReturnType<typeof vi.fn>;
 
   beforeEach(async () => {
     summaryResponse = new Subject<any>();
@@ -34,6 +37,13 @@ describe('PersonalTrainerDashboard overview', () => {
     expiringPlansRequest = vi.fn().mockReturnValue(of({ success: true, expiringPlans: [] }));
     birthdaysRequest = vi.fn().mockReturnValue(of({ success: true, members: [] }));
     pendingDuesRequest = vi.fn().mockReturnValue(pendingResponse);
+    reminderSnapshot = new BehaviorSubject({ reminders: [], error: '' });
+    openReminderRequest = vi.fn().mockReturnValue(of({ success: true }));
+    const reminderService = {
+      snapshot$: reminderSnapshot.asObservable(),
+      refresh: vi.fn(),
+      openWhatsAppReminder: openReminderRequest
+    };
     const service = {
       getDashboardSummary: dashboardSummaryRequest,
       getDashboardAttendanceSummary: attendanceSummaryRequest,
@@ -51,6 +61,7 @@ describe('PersonalTrainerDashboard overview', () => {
       imports: [PersonalTrainerDashboard],
       providers: [
         { provide: PersonalTrainerService, useValue: service },
+        { provide: PersonalTrainerReminders, useValue: reminderService },
         { provide: DashboardService, useValue: { refreshRequested$: new Subject<void>() } }
       ]
     }).compileComponents();
@@ -158,6 +169,26 @@ describe('PersonalTrainerDashboard overview', () => {
     expect(root.querySelector('.attendance-status.present')?.textContent?.trim()).toBe('Present');
     expect(root.querySelector('.attendance-status.absent')?.textContent?.trim()).toBe('Absent');
     expect(root.textContent).not.toContain('Not Scheduled/Future');
+  });
+
+  it('shows each due client independently and opens that occurrence in WhatsApp', () => {
+    const reminder = {
+      _id: 'session-one',
+      startAt: new Date(Date.now() + 10 * 60_000).toISOString(),
+      client: { fullName: 'Praveen', phone: '9876543210' }
+    };
+    reminderSnapshot.next({ reminders: [reminder], error: '' });
+    fixture.detectChanges();
+
+    const root = fixture.nativeElement as HTMLElement;
+    expect(root.textContent).toContain('Session Reminder');
+    expect(root.textContent).toContain('Praveen');
+    expect(root.textContent).toContain('Open WhatsApp');
+
+    component.openSessionReminder(reminder);
+
+    expect(openReminderRequest).toHaveBeenCalledWith(reminder, 'Asia/Kolkata');
+    expect(component.reminderActionMessage).toContain('press Send');
   });
 
   it('shows the empty-month message without fabricating attendance records', () => {

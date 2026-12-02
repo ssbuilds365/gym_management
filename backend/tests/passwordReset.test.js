@@ -9,6 +9,8 @@ const {
   resetOwnerPassword
 } = require('../services/passwordReset');
 const {
+  smtpErrorDetails,
+  verifySmtpConnection,
   createPasswordResetEmail,
   sendPasswordResetEmail
 } = require('../services/passwordResetEmail');
@@ -40,6 +42,17 @@ const createHarness = async () => {
   const audits = [];
   let transactionEnded = false;
   const ownerModel = {
+    find: filter => ({
+      select: () => ({
+        limit: async max => {
+          const matches = filter._id
+            ? filter._id === owner._id && filter.tenantId === owner.tenantId &&
+              filter.isActive === true ? [owner] : []
+            : filter.email === owner.email && filter.isActive === true ? [owner] : [];
+          return matches.slice(0, max);
+        }
+      })
+    }),
     findOne: (filter) => ({
       select: async () => filter._id
         ? filter._id === owner._id && filter.tenantId === owner.tenantId &&
@@ -172,6 +185,88 @@ test('unknown email receives the same generic service result without creating a 
   assert.equal(harness.records.length, 0);
 });
 
+test('Gym Owner and Personal Trainer accounts resolve independently through the shared Owner model', async () => {
+  const harness = await createHarness();
+  const trainer = {
+    _id: 'trainer-owner',
+    tenantId: 'trainer-tenant',
+    email: 'trainer@example.test',
+    name: 'Trainer',
+    isActive: true
+  };
+  const ownerModel = {
+    find: filter => ({
+      select: () => ({
+        limit: async max => [harness.owner, trainer].filter(account =>
+          account.email === filter.email && account.isActive === filter.isActive
+        ).slice(0, max)
+      })
+    })
+  };
+  const deliveredTo = [];
+  const emailSender = async payload => {
+    deliveredTo.push({ email: payload.email, requestId: payload.requestId });
+  };
+
+  await Promise.all([
+    requestPasswordReset({
+      email: harness.owner.email,
+      requestId: 'owner-request',
+      smtp,
+      frontendUrl: 'http://localhost:4200',
+      ownerModel,
+      resetTokenModel: harness.dependencies.resetTokenModel,
+      emailSender
+    }),
+    requestPasswordReset({
+      email: trainer.email,
+      requestId: 'trainer-request',
+      smtp,
+      frontendUrl: 'http://localhost:4200',
+      ownerModel,
+      resetTokenModel: harness.dependencies.resetTokenModel,
+      emailSender
+    })
+  ]);
+
+  assert.deepEqual(deliveredTo.map(item => item.email).sort(), [
+    'owner@example.test',
+    'trainer@example.test'
+  ]);
+  assert.deepEqual(harness.records.map(record => [record.ownerId, record.tenantId]).sort(), [
+    ['owner-a', 'tenant-a'],
+    ['trainer-owner', 'trainer-tenant']
+  ]);
+});
+
+test('ambiguous active email matches are rejected without sending or creating a token', async () => {
+  const harness = await createHarness();
+  const matchingOwners = [
+    harness.owner,
+    { ...harness.owner, _id: 'duplicate-owner', tenantId: 'duplicate-tenant' }
+  ];
+  let emailSent = false;
+  await assert.rejects(requestPasswordReset({
+    email: harness.owner.email,
+    smtp,
+    frontendUrl: 'http://localhost:4200',
+    ownerModel: {
+      find: filter => ({
+        select: () => ({
+          limit: async max => matchingOwners
+            .filter(account => account.email === filter.email && account.isActive === filter.isActive)
+            .slice(0, max)
+        })
+      })
+    },
+    resetTokenModel: harness.dependencies.resetTokenModel,
+    emailSender: async () => { emailSent = true; }
+  }), error => error.code === 'PASSWORD_RESET_ACCOUNT_AMBIGUOUS');
+
+  assert.equal(emailSent, false);
+  assert.equal(harness.records.length, 0);
+});
+
 test('production reset links reject non-HTTPS frontend configuration before owner lookup', async () => {
   const harness = await createHarness();
   let queriedOwners = false;
@@ -298,7 +393,12 @@ test('reset email is branded and SMTP credentials remain transport-only', async 
     smtp: { ...smtp, port: 465 },
     createTransport: settings => {
       transportConfig = settings;
-      return { sendMail: async message => { sentMessage = message; } };
+      return {
+        sendMail: async message => {
+          sentMessage = message;
+          return { accepted: ['owner@example.test'], messageId: '<message@example.test>' };
+        }
+      };
     }
   });
   assert.equal(transportConfig.secure, true);
@@ -315,12 +415,62 @@ test('reset email is branded and SMTP credentials remain transport-only', async 
     smtp,
     createTransport: settings => {
       transportConfig = settings;
-      return { sendMail: async () => {} };
+      return {
+        sendMail: async () => ({
+          accepted: ['owner@example.test'],
+          messageId: '<message@example.test>'
+        })
+      };
     }
   });
   assert.equal(transportConfig.secure, false);
   assert.equal(transportConfig.requireTLS, true);
   assert.equal(transportConfig.tls.minVersion, 'TLSv1.2');
+});
+
+test('SMTP delivery requires the recipient to be accepted and supports safe connectivity verification', async () => {
+  await assert.rejects(sendPasswordResetEmail({
+    email: 'owner@example.test',
+    resetUrl: 'https://gym.example.test/reset-password?token=secret',
+    smtp,
+    createTransport: () => ({
+      sendMail: async () => ({ accepted: [], rejected: ['owner@example.test'] })
+    })
+  }), error => error.code === 'SMTP_RECIPIENT_NOT_ACCEPTED');
+
+  let transportConfig;
+  let verified = false;
+  let closed = false;
+  const result = await verifySmtpConnection({
+    smtp,
+    createTransport: settings => {
+      transportConfig = settings;
+      return {
+        verify: async () => { verified = true; },
+        close: () => { closed = true; }
+      };
+    }
+  });
+
+  assert.equal(result, true);
+  assert.equal(verified, true);
+  assert.equal(closed, true);
+  assert.equal(transportConfig.secure, false);
+  assert.equal(transportConfig.requireTLS, true);
+});
+
+test('SMTP diagnostics classify failures without returning server messages', () => {
+  assert.deepEqual(smtpErrorDetails({
+    name: 'Error',
+    code: 'EAUTH',
+    responseCode: 535,
+    message: 'Sensitive server response'
+  }), {
+    category: 'authentication',
+    errorName: 'Error',
+    errorCode: 'EAUTH',
+    responseCode: 535
+  });
 });
 
 test('SMTP is unavailable unless credentials are complete and TLS-capable ports are selected', async () => {
