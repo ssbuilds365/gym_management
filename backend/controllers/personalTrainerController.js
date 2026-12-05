@@ -58,7 +58,7 @@ const ensurePersonalTrainer = async (req, res) => {
   return business;
 };
 
-const getOwnedPTMember = async (req, memberId) => {
+const getOwnedPTMember = async (req, memberId, { allowMissingPackage = false } = {}) => {
   if (!validId(memberId)) return { error: 'INVALID_MEMBER', status: 400 };
   const member = await Member.findOne({
     _id: memberId,
@@ -73,8 +73,8 @@ const getOwnedPTMember = async (req, memberId) => {
     memberId: member._id,
     status: { $ne: 'Cancelled' }
   }).sort({ startDate: -1, createdAt: -1 }).lean();
-  if (!packageRow) return { error: 'PT_PLAN_NOT_FOUND', status: 404 };
-  if (packageRow.trainerId && String(packageRow.trainerId) !== String(req.owner._id)) {
+  if (!packageRow && !allowMissingPackage) return { error: 'PT_PLAN_NOT_FOUND', status: 404 };
+  if (packageRow?.trainerId && String(packageRow.trainerId) !== String(req.owner._id)) {
     const assignedToTrainer = member.assignedTrainerId &&
       String(member.assignedTrainerId) === String(req.owner._id);
     if (!assignedToTrainer) return { error: 'MEMBER_NOT_OWNED', status: 403 };
@@ -912,7 +912,7 @@ exports.ptFaceAttendance = async (req, res) => {
     if ((record.subjectType || 'Member') !== 'Member' || !record.memberId) {
       return res.status(404).json({ success: false, code: 'UNKNOWN_FACE', message: 'Face not recognized.' });
     }
-    const owned = await getOwnedPTMember(req, record.memberId);
+    const owned = await getOwnedPTMember(req, record.memberId, { allowMissingPackage: true });
     if (owned.error) {
       return res.status(owned.status).json({
         success: false,
@@ -920,27 +920,8 @@ exports.ptFaceAttendance = async (req, res) => {
         message: owned.error === 'MEMBER_NOT_OWNED' ? 'Member belongs to another trainer.' : 'Personal Training client not found.'
       });
     }
-    const timeZone = isValidTimeZone(business.timeZone) ? business.timeZone : DEFAULT_TIME_ZONE;
     const now = new Date();
-    const plan = getPTPlanValidity(owned.packageRow, now, timeZone);
-    if (action === 'check-in' && plan.status === 'Expired') {
-      return res.status(409).json({
-        success: false,
-        code: 'PT_PLAN_EXPIRED',
-        message: 'Your Personal Training Plan Has Expired. Please Renew Your Plan.',
-        member: { id: String(owned.member._id), fullName: owned.member.fullName },
-        plan
-      });
-    }
-    if (action === 'check-in' && plan.status === 'NotStarted') {
-      return res.status(409).json({
-        success: false,
-        code: 'PT_PLAN_NOT_STARTED',
-        message: 'Your Personal Training Plan Has Not Started Yet.',
-        member: { id: String(owned.member._id), fullName: owned.member.fullName },
-        plan
-      });
-    }
+    const timeZone = isValidTimeZone(business.timeZone) ? business.timeZone : DEFAULT_TIME_ZONE;
     const dayStart = getAttendanceDayBounds(now, timeZone).start;
     if (action === 'check-out') {
       const openAttendance = await Attendance.findOne({
@@ -1014,7 +995,6 @@ exports.ptFaceAttendance = async (req, res) => {
       code: 'ATTENDANCE_SUCCESS',
       message: 'Attendance Marked Successfully',
       member: { id: String(owned.member._id), fullName: owned.member.fullName },
-      plan,
       checkInTime: attendance.checkIn
     });
   } catch (error) {

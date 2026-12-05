@@ -546,7 +546,7 @@ exports.identifyFace = async (req, res) => {
   }
 };
 
-const validateMembershipAndDuplicate = async (req, memberId) => {
+const validateMembershipAndDuplicate = async (req, memberId, { allowPersonalTrainerFaceAttendance = false } = {}) => {
   const member = await Member.findOne({
     _id: memberId,
     tenantId: req.kiosk.tenantId,
@@ -563,32 +563,37 @@ const validateMembershipAndDuplicate = async (req, memberId) => {
     };
   }
 
-  const business = await Business.findById(req.kiosk.tenantId).select('timeZone');
+  const business = await Business.findById(req.kiosk.tenantId).select('timeZone businessType');
   const timeZone = isValidTimeZone(business?.timeZone) ? business.timeZone : 'Asia/Kolkata';
   const now = new Date();
-  const expiryWindow = getMembershipExpiryWindow(now, timeZone);
-  const membership = await MemberMembership.findOne({
-    tenantId: req.kiosk.tenantId,
-    businessId: req.kiosk.businessId,
-    memberId: member._id,
-    status: 'Active',
-    startDate: { $lt: expiryWindow.tomorrowStart },
-    endDate: { $gte: expiryWindow.todayStart }
-  }).sort({ endDate: -1, createdAt: -1 }).populate('planId', 'planName').lean();
-  if (!membership) {
-    const latestMembership = await MemberMembership.findOne({
+  const skipMembershipEligibility = allowPersonalTrainerFaceAttendance &&
+    business?.businessType === 'Personal Trainer';
+  let membership = null;
+  if (!skipMembershipEligibility) {
+    const expiryWindow = getMembershipExpiryWindow(now, timeZone);
+    membership = await MemberMembership.findOne({
       tenantId: req.kiosk.tenantId,
       businessId: req.kiosk.businessId,
       memberId: member._id,
-      status: { $in: ['Active', 'Expired'] }
-    }).sort({ endDate: -1, createdAt: -1 }).lean();
-    return {
-      code: 'MEMBERSHIP_EXPIRED',
-      status: 409,
-      message: 'Membership Expired',
-      member: { id: String(member._id), fullName: member.fullName },
-      expiryDate: latestMembership?.endDate || null
-    };
+      status: 'Active',
+      startDate: { $lt: expiryWindow.tomorrowStart },
+      endDate: { $gte: expiryWindow.todayStart }
+    }).sort({ endDate: -1, createdAt: -1 }).populate('planId', 'planName').lean();
+    if (!membership) {
+      const latestMembership = await MemberMembership.findOne({
+        tenantId: req.kiosk.tenantId,
+        businessId: req.kiosk.businessId,
+        memberId: member._id,
+        status: { $in: ['Active', 'Expired'] }
+      }).sort({ endDate: -1, createdAt: -1 }).lean();
+      return {
+        code: 'MEMBERSHIP_EXPIRED',
+        status: 409,
+        message: 'Membership Expired',
+        member: { id: String(member._id), fullName: member.fullName },
+        expiryDate: latestMembership?.endDate || null
+      };
+    }
   }
 
   const dayStart = getAttendanceDayBounds(now, timeZone).start;
@@ -784,7 +789,9 @@ exports.faceCheckIn = async (req, res) => {
       });
     }
 
-    const validation = await validateMembershipAndDuplicate(req, memberId);
+    const validation = await validateMembershipAndDuplicate(req, memberId, {
+      allowPersonalTrainerFaceAttendance: true
+    });
     if (validation.code) return res.status(validation.status).json({ success: false, ...validation });
 
     try {
@@ -831,10 +838,12 @@ exports.faceCheckIn = async (req, res) => {
         code: 'ATTENDANCE_SUCCESS',
         message: 'Attendance Marked Successfully',
         member: { id: String(validation.member._id), fullName: validation.member.fullName },
-        membership: {
-          planName: validation.membership?.planId?.planName || 'Membership',
-          validUntil: validation.membership?.endDate || null
-        },
+        ...(validation.membership ? {
+          membership: {
+            planName: validation.membership.planId?.planName || 'Membership',
+            validUntil: validation.membership.endDate
+          }
+        } : {}),
         checkInTime: attendance.checkIn
       });
     } catch (error) {

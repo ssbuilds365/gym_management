@@ -21,9 +21,6 @@
           <strong>{{ faceScanResult.member.fullName }}</strong>
           <span *ngIf="faceScanResult.checkInTime">Check-in: {{ faceScanResult.checkInTime | date:'shortTime':'Asia/Kolkata' }}</span>
           <span *ngIf="faceScanResult.checkOutTime">Check-out: {{ faceScanResult.checkOutTime | date:'shortTime':'Asia/Kolkata' }}</span>
-          <span *ngIf="faceScanResult.plan">Plan: {{ faceScanResult.plan.status }}</span>
-          <span *ngIf="faceScanResult.plan?.startDate">Start: {{ faceScanResult.plan.startDate }}</span>
-          <span *ngIf="faceScanResult.plan?.endDate">Expiry: {{ faceScanResult.plan.endDate }}</span>
         </div>
         <div class="scanner-actions">
           <button type="button" class="start-scanner-btn" *ngIf="!faceCameraActive && !faceProcessing" (click)="startFaceScanner()">Start Camera</button>

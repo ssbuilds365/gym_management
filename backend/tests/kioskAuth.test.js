@@ -474,6 +474,8 @@ test('face check-in records only the member bound to the active matched template
       populate: () => ({
         lean: async () => ({
           endDate: new Date(Date.now() + 86400000),
+          paymentStatus: 'Pending',
+          paidAmount: 0,
           planId: { planName: 'Monthly' }
         })
       }),
@@ -524,6 +526,100 @@ test('face check-in records only the member bound to the active matched template
 
   assert.equal(res.statusCode, 201);
   assert.equal(String(attendanceDocument.memberId), surajId);
+  assert.equal(attendanceDocument.attendanceType, 'Biometric');
+});
+
+test('Personal Trainer kiosk biometric attendance skips Gym Owner membership eligibility', async t => {
+  const originals = {
+    businessFindById: Business.findById,
+    credentialFindOne: BiometricCredential.findOne,
+    attendanceFindOne: Attendance.findOne,
+    attendanceCreate: Attendance.create,
+    memberFindOne: Member.findOne,
+    membershipFindOne: MemberMembership.findOne,
+    startSession: mongoose.startSession,
+    lockUpdateOne: require('../models/BiometricEnrollmentLock').updateOne
+  };
+  const memberId = '507f1f77bcf86cd799439011';
+  const templateId = '507f1f77bcf86cd799439099';
+  let attendanceDocument;
+  Business.findById = () => ({
+    select: async () => ({
+      faceAttendanceEnabled: true,
+      businessType: 'Personal Trainer',
+      timeZone: 'Asia/Kolkata'
+    })
+  });
+  BiometricCredential.findOne = () => ({
+    select() { return this; },
+    session: async () => ({ _id: templateId }),
+    then(resolve, reject) {
+      return Promise.resolve({ _id: templateId }).then(resolve, reject);
+    }
+  });
+  Attendance.findOne = () => ({
+    select: async () => null,
+    sort: async () => null
+  });
+  Attendance.create = async (documents, options) => {
+    assert.ok(options?.session);
+    attendanceDocument = documents[0];
+    return [{ _id: 'attendance-pt-kiosk', checkIn: documents[0].checkIn }];
+  };
+  Member.findOne = async filter => ({
+    _id: filter._id,
+    status: 'Active',
+    fullName: 'PT Client'
+  });
+  MemberMembership.findOne = () => {
+    throw new Error('PT biometric attendance must not query Gym Owner memberships.');
+  };
+  const biometricLock = require('../models/BiometricEnrollmentLock');
+  biometricLock.updateOne = async () => ({ acknowledged: true });
+  mongoose.startSession = async () => ({
+    withTransaction: callback => callback(),
+    endSession: async () => {}
+  });
+  t.after(() => {
+    Business.findById = originals.businessFindById;
+    BiometricCredential.findOne = originals.credentialFindOne;
+    Attendance.findOne = originals.attendanceFindOne;
+    Attendance.create = originals.attendanceCreate;
+    Member.findOne = originals.memberFindOne;
+    MemberMembership.findOne = originals.membershipFindOne;
+    mongoose.startSession = originals.startSession;
+    biometricLock.updateOne = originals.lockUpdateOne;
+  });
+
+  const matchToken = jwt.sign({
+    purpose: 'face-match',
+    tenantId: 'pt-tenant',
+    businessId: 'pt-business',
+    credentialId: 'kiosk_pt',
+    memberId,
+    templateId
+  }, config.kioskTokenSecret, {
+    expiresIn: '60s',
+    issuer: 'ss-fitness-manager'
+  });
+  const res = response();
+  await faceCheckIn({
+    body: {
+      memberId,
+      idempotencyKey: 'pt-no-membership-test',
+      matchToken
+    },
+    kiosk: {
+      tenantId: 'pt-tenant',
+      businessId: 'pt-business',
+      credentialId: 'kiosk_pt'
+    }
+  }, res);
+
+  assert.equal(res.statusCode, 201);
+  assert.equal(res.body.code, 'ATTENDANCE_SUCCESS');
+  assert.equal(Object.hasOwn(res.body, 'membership'), false);
+  assert.equal(String(attendanceDocument.memberId), memberId);
   assert.equal(attendanceDocument.attendanceType, 'Biometric');
 });
 

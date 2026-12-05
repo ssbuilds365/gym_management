@@ -231,7 +231,7 @@ export class Attendance implements OnInit, OnDestroy, OnChanges {
     if (!video || this.faceProcessing) return;
     this.faceProcessing = true;
     this.faceScanning = false;
-    this.faceStatusMessage = 'Verifying face and Personal Training plan…';
+    this.faceStatusMessage = 'Verifying face and recording attendance…';
     try {
       const image = this.faceRecognition.captureImage(video);
       const response = await firstValueFrom(
