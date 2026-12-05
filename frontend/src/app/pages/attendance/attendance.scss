@@ -488,6 +488,170 @@ table {
   color: #333;
 }
 
+.face-scan-btn {
+  border: none;
+  border-radius: 8px;
+  padding: 11px 19px;
+  background: #d92332;
+  color: #fff;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.face-checkout-btn {
+  background: #252525;
+}
+
+.face-scanner-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 10000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 18px;
+  background: rgba(0, 0, 0, 0.75);
+}
+
+.face-scanner-modal {
+  position: relative;
+  width: 100%;
+  max-width: 460px;
+  padding: 30px 25px;
+  border-radius: 16px;
+  background: #fff;
+  text-align: center;
+
+  h2 {
+    margin: 5px 0 8px;
+  }
+
+  > p {
+    color: #777;
+    font-size: 13px;
+  }
+}
+
+.face-close-btn {
+  position: absolute;
+  top: 12px;
+  right: 15px;
+  border: 0;
+  background: transparent;
+  color: #777;
+  font-size: 28px;
+  cursor: pointer;
+}
+
+.face-camera-container {
+  width: 100%;
+  max-width: 350px;
+  height: 260px;
+  margin: 18px auto;
+  overflow: hidden;
+  border-radius: 12px;
+  background: #171717;
+
+  video {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+}
+
+.face-plan-result {
+  display: grid;
+  gap: 5px;
+  padding: 12px;
+  border-radius: 8px;
+  background: #f7f8fc;
+  color: #555;
+  font-size: 12px;
+
+  strong {
+    color: #252525;
+  }
+}
+
+.pt-biometric-card {
+  margin-bottom: 22px;
+  padding: 23px;
+  border-radius: 13px;
+  background: #fff;
+  box-shadow: 0 3px 15px rgba(0, 0, 0, 0.04);
+}
+
+.pt-biometric-header,
+.pt-biometric-controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 18px;
+
+  h2 {
+    margin: 0 0 6px;
+  }
+
+  p {
+    margin: 0;
+    color: #888;
+    font-size: 13px;
+  }
+}
+
+.pt-biometric-summary {
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  gap: 10px;
+  margin-bottom: 18px;
+
+  div {
+    padding: 12px;
+    border-radius: 8px;
+    background: #f7f8fc;
+  }
+
+  span,
+  strong {
+    display: block;
+  }
+
+  span {
+    color: #777;
+    font-size: 11px;
+  }
+
+  strong {
+    margin-top: 5px;
+    font-size: 20px;
+  }
+}
+
+.pt-biometric-controls input,
+.pt-biometric-controls select {
+  min-height: 40px;
+  border: 1px solid #ddd;
+  border-radius: 8px;
+  background: #fff;
+  padding: 8px 11px;
+}
+
+.pt-biometric-controls input {
+  flex: 1;
+}
+
+.pt-biometric-table-wrap {
+  overflow-x: auto;
+}
+
+.pt-biometric-table td small {
+  display: block;
+  color: #888;
+  margin-top: 3px;
+}
+
 /* Responsive */
 
 @media (max-width: 768px) {
@@ -505,7 +669,8 @@ table {
   }
 
   .checkin-btn,
-  .qr-scan-btn {
+  .qr-scan-btn,
+  .face-scan-btn {
     width: 100%;
   }
 
@@ -547,5 +712,19 @@ table {
       flex: 1 1 42%;
       padding: 11px 10px;
     }
+  }
+
+  .pt-biometric-summary {
+    grid-template-columns: repeat(2, 1fr);
+  }
+
+  .pt-biometric-controls {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .pt-biometric-controls input,
+  .pt-biometric-controls select {
+    width: 100%;
   }
 }

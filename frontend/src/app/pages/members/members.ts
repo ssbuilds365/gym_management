@@ -375,6 +375,16 @@ totalDueAmount = 0;
     this.qrSubscription?.unsubscribe();
   }
 
+  private isPersonalTrainerModule(): boolean {
+    if (this.businessType === 'Personal Trainer') return true;
+    try {
+      const business = JSON.parse(localStorage.getItem('business') || '{}');
+      return business?.businessType === 'Personal Trainer';
+    } catch {
+      return false;
+    }
+  }
+
   private registrationDate(value: string | null | undefined): string {
     if (!value) return '';
     const date = new Date(value);
@@ -1274,7 +1284,10 @@ totalDueAmount = 0;
       this.members.forEach(member => this.requestFaceStatus(member._id, false));
       return;
     }
-    this.faceStatusBatchRequest = this.memberService.getFaceStatuses(memberIds).subscribe({
+    const statusRequest = this.isPersonalTrainerModule()
+      ? this.memberService.getPTFaceStatuses(memberIds)
+      : this.memberService.getFaceStatuses(memberIds);
+    this.faceStatusBatchRequest = statusRequest.subscribe({
       next: response => {
         const statuses = response?.statuses || {};
         this.members.forEach(member => {
@@ -1311,7 +1324,10 @@ totalDueAmount = 0;
     }
     if (updateForm && this.selectedMemberId === memberId) this.faceStatus = 'Loading';
 
-    this.memberService.getFaceStatus(memberId).subscribe({
+    const statusRequest = this.isPersonalTrainerModule()
+      ? this.memberService.getPTFaceStatus(memberId)
+      : this.memberService.getFaceStatus(memberId);
+    statusRequest.subscribe({
       next: response => {
         if (this.faceStatusRequestIds.get(memberId) !== requestId) return;
         const status = response?.success === true &&
@@ -1430,12 +1446,20 @@ totalDueAmount = 0;
       this.faceRecognition.validateEnrollmentSamples(samples);
       this.faceEnrollmentMessage = 'Three samples captured · Processing securely…';
       this.changeDetector.markForCheck();
-      const response = await firstValueFrom(this.memberService.registerFace(
-        memberId,
-        samples,
-        'face-biometric-consent-v2',
-        this.faceReplacementAuthorized
-      ));
+      const registrationRequest = this.isPersonalTrainerModule()
+        ? this.memberService.registerPTFace(
+            memberId,
+            samples,
+            'pt-face-biometric-consent-v1',
+            this.faceReplacementAuthorized
+          )
+        : this.memberService.registerFace(
+            memberId,
+            samples,
+            'face-biometric-consent-v2',
+            this.faceReplacementAuthorized
+          );
+      const response = await firstValueFrom(registrationRequest);
       if (response?.success !== true) {
         throw new Error(response?.message || 'Unable to save face registration.');
       }
@@ -1457,7 +1481,10 @@ totalDueAmount = 0;
     if (!confirm(`Remove ${member.fullName || 'this member'}'s face registration and withdraw biometric consent?`)) return;
     this.faceRemovingMemberId = memberId;
     this.biometricActionError = '';
-    this.memberService.removeFace(memberId).pipe(
+    const removalRequest = this.isPersonalTrainerModule()
+      ? this.memberService.removePTFace(memberId)
+      : this.memberService.removeFace(memberId);
+    removalRequest.pipe(
       finalize(() => {
         this.faceRemovingMemberId = '';
         this.changeDetector.markForCheck();

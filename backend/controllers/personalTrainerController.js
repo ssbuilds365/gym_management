@@ -15,6 +15,7 @@ const FeedbackSettings = require('../models/FeedbackSettings');
 const Feedback = require('../models/Feedback');
 const TrainerFeedbackLink = require('../models/TrainerFeedbackLink');
 const TrainerMonthlyDue = require('../models/TrainerMonthlyDue');
+const BiometricCredential = require('../models/BiometricCredential');
 const { isValidTimeZone, DEFAULT_TIME_ZONE } = require('../utils/membershipExpiry');
 const { localDateTimeToUtc, getLocalDateParts } = require('../utils/dashboardPeriods');
 const { getDashboardPeriods } = require('../utils/dashboardPeriods');
@@ -28,6 +29,17 @@ const {
   serializePTReceiptSnapshot,
   sumNetSuccessfulPTPayments
 } = require('../utils/trainerPTReceipt');
+const { getAttendanceDayBounds } = require('../utils/attendanceDates');
+const { getPTPlanValidity } = require('../services/ptBiometricPlan');
+const faceRecognition = require('../services/faceRecognition');
+const {
+  FACE_MODEL_VERSION,
+  BiometricIdentityError,
+  enrollFaceTemplate,
+  getActiveCredentials,
+  revokeFaceTemplates,
+  compareFaceDescriptor
+} = require('../services/biometricIdentity');
 
 const monthlyDueSyncs = new Map();
 
@@ -44,6 +56,30 @@ const ensurePersonalTrainer = async (req, res) => {
     return null;
   }
   return business;
+};
+
+const getOwnedPTMember = async (req, memberId) => {
+  if (!validId(memberId)) return { error: 'INVALID_MEMBER', status: 400 };
+  const member = await Member.findOne({
+    _id: memberId,
+    tenantId: req.tenantId,
+    businessId: req.owner.businessId,
+    deletedAt: null
+  }).lean();
+  if (!member) return { error: 'MEMBER_NOT_FOUND', status: 404 };
+  const packageRow = await TrainerPTPackage.findOne({
+    tenantId: req.tenantId,
+    businessId: req.owner.businessId,
+    memberId: member._id,
+    status: { $ne: 'Cancelled' }
+  }).sort({ startDate: -1, createdAt: -1 }).lean();
+  if (!packageRow) return { error: 'PT_PLAN_NOT_FOUND', status: 404 };
+  if (packageRow.trainerId && String(packageRow.trainerId) !== String(req.owner._id)) {
+    const assignedToTrainer = member.assignedTrainerId &&
+      String(member.assignedTrainerId) === String(req.owner._id);
+    if (!assignedToTrainer) return { error: 'MEMBER_NOT_OWNED', status: 403 };
+  }
+  return { member, packageRow };
 };
 
 const parseTime = value => {
@@ -546,6 +582,461 @@ exports.searchPTMembersForAttendance = async (req, res) => {
   } catch (error) {
     console.error('PT attendance member search error:', error);
     return res.status(500).json({ success: false, message: 'Unable to search Personal Training clients' });
+  }
+};
+
+exports.getPTBiometricStatus = async (req, res) => {
+  try {
+    const business = await ensurePersonalTrainer(req, res);
+    if (!business) return;
+    if (!validId(req.params.memberId)) {
+      return res.status(400).json({ success: false, code: 'INVALID_MEMBER', message: 'Invalid member ID.' });
+    }
+    const owned = await getOwnedPTMember(req, req.params.memberId);
+    if (owned.error) {
+      return res.status(owned.status).json({
+        success: false,
+        code: owned.error,
+        message: owned.error === 'MEMBER_NOT_OWNED' ? 'Member belongs to another trainer.' : 'Personal Training client not found.'
+      });
+    }
+    const credential = await BiometricCredential.findOne({
+      tenantId: req.tenantId,
+      businessId: req.owner.businessId,
+      memberId: owned.member._id,
+      biometricType: 'Face',
+      registrationStatus: 'Active',
+      consentStatus: 'Granted'
+    }).sort({ updatedAt: -1 }).select('registrationStatus modelVersion registeredAt updatedAt');
+    const timeZone = isValidTimeZone(business.timeZone) ? business.timeZone : DEFAULT_TIME_ZONE;
+    const plan = getPTPlanValidity(owned.packageRow, new Date(), timeZone);
+    return res.json({
+      success: true,
+      status: !credential ? 'NotRegistered'
+        : credential.modelVersion !== FACE_MODEL_VERSION ? 'MigrationRequired' : 'Registered',
+      registeredAt: credential?.registeredAt || null,
+      plan
+    });
+  } catch (error) {
+    console.error('PT biometric status error:', error);
+    return res.status(500).json({ success: false, code: 'BIOMETRIC_STATUS_FAILED', message: 'Unable to load biometric status.' });
+  }
+};
+
+exports.getPTBiometricStatuses = async (req, res) => {
+  try {
+    const business = await ensurePersonalTrainer(req, res);
+    if (!business) return;
+    const rawIds = String(req.query.memberIds || '').split(',').map(id => id.trim()).filter(Boolean).slice(0, 100);
+    const memberIds = [...new Set(rawIds)].filter(validId);
+    if (!memberIds.length) return res.json({ success: true, statuses: {} });
+    const members = await Member.find({
+      _id: { $in: memberIds },
+      tenantId: req.tenantId,
+      businessId: req.owner.businessId,
+      deletedAt: null
+    }).select('_id assignedTrainerId').lean();
+    const authorizedIds = new Set();
+    for (const member of members) {
+      const owned = await getOwnedPTMember(req, member._id);
+      if (!owned.error) authorizedIds.add(String(member._id));
+    }
+    const credentials = await BiometricCredential.find({
+      tenantId: req.tenantId,
+      businessId: req.owner.businessId,
+      memberId: { $in: [...authorizedIds].map(id => new mongoose.Types.ObjectId(id)) },
+      biometricType: 'Face',
+      registrationStatus: 'Active',
+      consentStatus: 'Granted'
+    }).sort({ memberId: 1, updatedAt: -1 })
+      .select('memberId registrationStatus modelVersion registeredAt updatedAt').lean();
+    const byMember = new Map();
+    for (const credential of credentials) {
+      const key = String(credential.memberId);
+      if (!byMember.has(key)) byMember.set(key, credential);
+    }
+    const statuses = {};
+    for (const memberId of authorizedIds) {
+      const credential = byMember.get(memberId);
+      statuses[memberId] = !credential
+        ? { status: 'NotRegistered', registeredAt: null }
+        : credential.modelVersion !== FACE_MODEL_VERSION
+          ? { status: 'MigrationRequired', registeredAt: credential.registeredAt }
+          : { status: 'Registered', registeredAt: credential.registeredAt };
+    }
+    return res.json({ success: true, statuses });
+  } catch (error) {
+    console.error('PT biometric statuses error:', error);
+    return res.status(500).json({ success: false, code: 'BIOMETRIC_STATUS_FAILED', message: 'Unable to load biometric statuses.' });
+  }
+};
+
+exports.registerPTFace = async (req, res) => {
+  try {
+    const business = await ensurePersonalTrainer(req, res);
+    if (!business) return;
+    const owned = await getOwnedPTMember(req, req.params.memberId);
+    if (owned.error) {
+      return res.status(owned.status).json({
+        success: false,
+        code: owned.error,
+        message: owned.error === 'MEMBER_NOT_OWNED' ? 'Member belongs to another trainer.' : 'Personal Training client not found.'
+      });
+    }
+    const { images, consentGranted, consentTextVersion } = req.body || {};
+    if (!Array.isArray(images) || images.length !== 3 || images.some(image => typeof image !== 'string')) {
+      return res.status(400).json({ success: false, code: 'INVALID_FACE_IMAGES', message: 'Three valid camera samples are required for face registration.' });
+    }
+    if (consentGranted !== true) {
+      return res.status(400).json({ success: false, code: 'CONSENT_REQUIRED', message: 'Informed member consent is required.' });
+    }
+    const consentVersion = String(consentTextVersion || '').trim();
+    if (!consentVersion || consentVersion.length > 100) {
+      return res.status(400).json({ success: false, code: 'CONSENT_VERSION_REQUIRED', message: 'Consent text version is required.' });
+    }
+    if (!config.biometricTemplateKeyConfigured) {
+      return res.status(503).json({ success: false, code: 'BIOMETRIC_ENCRYPTION_UNAVAILABLE', message: 'Face registration is temporarily unavailable.' });
+    }
+    if (owned.member.status !== 'Active') {
+      return res.status(403).json({ success: false, code: 'MEMBER_INACTIVE', message: 'Only active Personal Training members can register a face.' });
+    }
+    const descriptor = faceRecognition.assertGeneratedDescriptor(await faceRecognition.descriptorFromImages(images));
+    const outcome = await enrollFaceTemplate({
+      tenantId: req.tenantId,
+      businessId: req.owner.businessId,
+      memberId: owned.member._id,
+      descriptor,
+      consentTextVersion: consentVersion,
+      createdBy: req.owner._id,
+      replaceExisting: req.body?.replaceExisting === true
+    });
+    if (outcome.status === 'duplicate-face') {
+      return res.status(409).json({ success: false, code: 'DUPLICATE_FACE_DETECTED', message: 'This face is already registered with another member.' });
+    }
+    if (outcome.status === 'already-registered') {
+      return res.status(409).json({ success: false, code: 'FACE_ALREADY_REGISTERED', message: 'This member already has a registered face.' });
+    }
+    if (outcome.status === 'migration-required') {
+      return res.status(409).json({ success: false, code: 'FACE_REREGISTRATION_REQUIRED', message: 'This member must be re-enrolled with the current face recognition model.' });
+    }
+    return res.status(201).json({
+      success: true,
+      status: 'Registered',
+      registeredAt: outcome.registeredAt,
+      modelVersion: FACE_MODEL_VERSION,
+      message: 'Face registration saved securely.'
+    });
+  } catch (error) {
+    if (error instanceof faceRecognition.FaceRecognitionError || error instanceof BiometricIdentityError) {
+      return res.status(error.status || 503).json({
+        success: false,
+        code: error.code,
+        message: error.code === 'NO_FACE' || error.code === 'MULTIPLE_FACES'
+          ? 'Unable to process face. Please try again.'
+          : 'Face registration is temporarily unavailable.'
+      });
+    }
+    console.error('PT face registration failed:', { code: error?.code || 'BIOMETRIC_ERROR' });
+    return res.status(503).json({ success: false, code: 'BIOMETRIC_SAVE_FAILED', message: 'Face registration could not be saved. Please retry.' });
+  }
+};
+
+exports.removePTFace = async (req, res) => {
+  try {
+    const business = await ensurePersonalTrainer(req, res);
+    if (!business) return;
+    const owned = await getOwnedPTMember(req, req.params.memberId);
+    if (owned.error) {
+      return res.status(owned.status).json({ success: false, code: owned.error, message: 'Personal Training client not found.' });
+    }
+    await revokeFaceTemplates(req.tenantId, req.owner.businessId, owned.member._id, req.owner._id);
+    return res.json({ success: true, message: 'Face registration removed.' });
+  } catch (error) {
+    console.error('PT face removal failed:', error);
+    return res.status(503).json({ success: false, code: 'BIOMETRIC_REMOVE_FAILED', message: 'Face registration could not be removed.' });
+  }
+};
+
+exports.getPTBiometricManagement = async (req, res) => {
+  try {
+    const business = await ensurePersonalTrainer(req, res);
+    if (!business) return;
+    const timeZone = isValidTimeZone(business.timeZone) ? business.timeZone : DEFAULT_TIME_ZONE;
+    const today = getLocalDateParts(new Date(), timeZone);
+    const todayKey = `${today.year}-${String(today.month).padStart(2, '0')}-${String(today.day).padStart(2, '0')}`;
+    const dayBounds = getAttendanceDayBounds(new Date(), timeZone);
+    const search = String(req.query.search || '').trim().slice(0, 100);
+    const filter = String(req.query.filter || 'all');
+    const packages = await TrainerPTPackage.find({
+      tenantId: req.tenantId,
+      businessId: req.owner.businessId,
+      status: { $ne: 'Cancelled' }
+    }).sort({ memberId: 1, startDate: -1, createdAt: -1 }).lean();
+    const latestByMember = new Map();
+    for (const packageRow of packages) {
+      const key = String(packageRow.memberId);
+      if (!latestByMember.has(key)) latestByMember.set(key, packageRow);
+    }
+    const memberIds = [...latestByMember.keys()].map(id => new mongoose.Types.ObjectId(id));
+    if (!memberIds.length) {
+      return res.json({
+        success: true,
+        timeZone,
+        summary: { total: 0, registered: 0, activePlan: 0, expiredPlan: 0, notRegistered: 0, attendanceToday: 0 },
+        members: []
+      });
+    }
+    const memberFilter = {
+      _id: { $in: memberIds },
+      tenantId: req.tenantId,
+      businessId: req.owner.businessId,
+      deletedAt: null
+    };
+    if (search) {
+      const escaped = search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      memberFilter.$or = [
+        { fullName: { $regex: escaped, $options: 'i' } },
+        { phone: { $regex: escaped, $options: 'i' } },
+        { legacyMemberId: { $regex: escaped, $options: 'i' } }
+      ];
+    }
+    const [members, credentials, attendance] = await Promise.all([
+      Member.find(memberFilter).select('_id fullName phone legacyMemberId status assignedTrainerId').lean(),
+      BiometricCredential.find({
+        tenantId: req.tenantId,
+        businessId: req.owner.businessId,
+        memberId: { $in: memberIds },
+        biometricType: 'Face',
+        registrationStatus: 'Active',
+        consentStatus: 'Granted'
+      }).sort({ memberId: 1, updatedAt: -1 })
+        .select('memberId modelVersion registeredAt updatedAt').lean(),
+      Attendance.find({
+        tenantId: req.tenantId,
+        businessId: req.owner.businessId,
+        memberId: { $in: memberIds },
+        attendanceDate: { $gte: dayBounds.start, $lt: dayBounds.nextStart }
+      }).sort({ checkIn: -1 }).select('memberId checkIn checkOut attendanceType').lean()
+    ]);
+    const credentialByMember = new Map();
+    for (const credential of credentials) {
+      const key = String(credential.memberId);
+      if (!credentialByMember.has(key)) credentialByMember.set(key, credential);
+    }
+    const attendanceByMember = new Map();
+    for (const row of attendance) {
+      const key = String(row.memberId);
+      if (!attendanceByMember.has(key)) attendanceByMember.set(key, row);
+    }
+    const rows = [];
+    for (const member of members) {
+      const key = String(member._id);
+      const packageRow = latestByMember.get(key);
+      if (!packageRow) continue;
+      if (packageRow.trainerId && String(packageRow.trainerId) !== String(req.owner._id)) {
+        if (!member.assignedTrainerId || String(member.assignedTrainerId) === String(req.owner._id)) continue;
+      }
+      const credential = credentialByMember.get(key);
+      const plan = getPTPlanValidity(packageRow, new Date(), timeZone);
+      const registrationStatus = !credential
+        ? 'Not Registered'
+        : credential.modelVersion !== FACE_MODEL_VERSION ? 'Migration Required' : 'Registered';
+      const lastAttendance = attendanceByMember.get(key);
+      const row = {
+        memberId: key,
+        publicId: member.legacyMemberId || key,
+        name: member.fullName,
+        phone: member.phone,
+        registrationStatus,
+        registeredAt: credential?.registeredAt || null,
+        planStartDate: plan.startDate,
+        planEndDate: plan.endDate,
+        planStatus: plan.status,
+        lastAttendance: lastAttendance?.checkIn || null,
+        lastAttendanceType: lastAttendance?.attendanceType || null
+      };
+      if (filter === 'registered' && registrationStatus === 'Not Registered') continue;
+      if (filter === 'not-registered' && registrationStatus !== 'Not Registered') continue;
+      if (filter === 'active' && plan.status !== 'Active') continue;
+      if (filter === 'expired' && plan.status !== 'Expired') continue;
+      if (filter === 'not-started' && plan.status !== 'NotStarted') continue;
+      rows.push(row);
+    }
+    rows.sort((left, right) => left.name.localeCompare(right.name));
+    const summary = {
+      total: rows.length,
+      registered: rows.filter(row => row.registrationStatus === 'Registered').length,
+      activePlan: rows.filter(row => row.planStatus === 'Active').length,
+      expiredPlan: rows.filter(row => row.planStatus === 'Expired').length,
+      notRegistered: rows.filter(row => row.registrationStatus === 'Not Registered').length,
+      attendanceToday: rows.filter(row => row.lastAttendance).length
+    };
+    return res.json({ success: true, timeZone, today: todayKey, summary, members: rows });
+  } catch (error) {
+    console.error('PT biometric management error:', error);
+    return res.status(500).json({ success: false, code: 'BIOMETRIC_MANAGEMENT_FAILED', message: 'Unable to load biometric management data.' });
+  }
+};
+
+exports.ptFaceAttendance = async (req, res) => {
+  try {
+    const business = await ensurePersonalTrainer(req, res);
+    if (!business) return;
+    const action = req.params.action === 'check-out' ? 'check-out' : 'check-in';
+    if (!['check-in', 'check-out'].includes(req.params.action)) {
+      return res.status(400).json({ success: false, code: 'INVALID_BIOMETRIC_ACTION', message: 'Invalid biometric attendance action.' });
+    }
+    const image = req.body?.image;
+    if (typeof image !== 'string') {
+      return res.status(400).json({ success: false, code: 'INVALID_FACE_IMAGE', message: 'A valid camera image is required.' });
+    }
+    if (!config.biometricTemplateKeyConfigured) {
+      return res.status(503).json({ success: false, code: 'BIOMETRIC_ENCRYPTION_UNAVAILABLE', message: 'Face recognition is temporarily unavailable.' });
+    }
+    const descriptor = faceRecognition.assertGeneratedDescriptor(await faceRecognition.descriptorFromImage(image));
+    const records = await getActiveCredentials(req.tenantId, req.owner.businessId);
+    if (!records.length) {
+      return res.status(404).json({ success: false, code: 'UNKNOWN_FACE', message: 'Face not recognized. Please register the member first.' });
+    }
+    const comparison = compareFaceDescriptor(descriptor, records);
+    if (comparison.status === 'unknown') {
+      return res.status(404).json({ success: false, code: 'UNKNOWN_FACE', message: 'Face not recognized. Please try again.' });
+    }
+    if (comparison.status === 'duplicate-identity') {
+      return res.status(409).json({ success: false, code: 'DUPLICATE_BIOMETRIC_IDENTITY', message: 'Unable to verify identity. Please contact staff.' });
+    }
+    if (comparison.status === 'ambiguous') {
+      return res.status(409).json({ success: false, code: 'AMBIGUOUS_FACE', message: 'Unable to verify identity. Please reposition your face.' });
+    }
+    const record = comparison.best.record;
+    if ((record.subjectType || 'Member') !== 'Member' || !record.memberId) {
+      return res.status(404).json({ success: false, code: 'UNKNOWN_FACE', message: 'Face not recognized.' });
+    }
+    const owned = await getOwnedPTMember(req, record.memberId);
+    if (owned.error) {
+      return res.status(owned.status).json({
+        success: false,
+        code: owned.error,
+        message: owned.error === 'MEMBER_NOT_OWNED' ? 'Member belongs to another trainer.' : 'Personal Training client not found.'
+      });
+    }
+    const timeZone = isValidTimeZone(business.timeZone) ? business.timeZone : DEFAULT_TIME_ZONE;
+    const now = new Date();
+    const plan = getPTPlanValidity(owned.packageRow, now, timeZone);
+    if (action === 'check-in' && plan.status === 'Expired') {
+      return res.status(409).json({
+        success: false,
+        code: 'PT_PLAN_EXPIRED',
+        message: 'Your Personal Training Plan Has Expired. Please Renew Your Plan.',
+        member: { id: String(owned.member._id), fullName: owned.member.fullName },
+        plan
+      });
+    }
+    if (action === 'check-in' && plan.status === 'NotStarted') {
+      return res.status(409).json({
+        success: false,
+        code: 'PT_PLAN_NOT_STARTED',
+        message: 'Your Personal Training Plan Has Not Started Yet.',
+        member: { id: String(owned.member._id), fullName: owned.member.fullName },
+        plan
+      });
+    }
+    const dayStart = getAttendanceDayBounds(now, timeZone).start;
+    if (action === 'check-out') {
+      const openAttendance = await Attendance.findOne({
+        tenantId: req.tenantId,
+        businessId: req.owner.businessId,
+        memberId: owned.member._id,
+        attendanceDate: dayStart,
+        checkOut: null
+      }).sort({ checkIn: -1 });
+      if (!openAttendance) {
+        return res.status(409).json({
+          success: false,
+          code: 'CHECK_OUT_WITHOUT_CHECK_IN',
+          message: 'No open check-in found for this member.',
+          member: { id: String(owned.member._id), fullName: owned.member.fullName }
+        });
+      }
+      const checkOutAt = new Date(Math.max(now.getTime(), openAttendance.checkIn.getTime()));
+      const durationMinutes = Math.max(0, Math.floor((checkOutAt.getTime() - openAttendance.checkIn.getTime()) / 60000));
+      await Attendance.updateOne({
+        _id: openAttendance._id,
+        tenantId: req.tenantId,
+        businessId: req.owner.businessId,
+        checkOut: null
+      }, {
+        $set: { checkOut: checkOutAt, checkoutType: 'MANUAL', durationMinutes }
+      });
+      return res.json({
+        success: true,
+        code: 'CHECK_OUT_SUCCESS',
+        message: 'Member check-out successful.',
+        member: { id: String(owned.member._id), fullName: owned.member.fullName },
+        checkOutTime: checkOutAt
+      });
+    }
+    if (owned.member.status !== 'Active') {
+      return res.status(403).json({ success: false, code: 'MEMBER_INACTIVE', message: 'Member access is inactive or blocked.' });
+    }
+    const openAttendance = await Attendance.findOne({
+      tenantId: req.tenantId,
+      businessId: req.owner.businessId,
+      memberId: owned.member._id,
+      attendanceDate: dayStart,
+      checkOut: null
+    }).sort({ checkIn: -1 });
+    if (openAttendance) {
+      return res.status(409).json({
+        success: false,
+        code: 'ALREADY_CHECKED_IN',
+        message: 'Member is already checked in.',
+        member: { id: String(owned.member._id), fullName: owned.member.fullName },
+        checkInTime: openAttendance.checkIn
+      });
+    }
+    const [attendance] = await Attendance.create([{
+      tenantId: req.tenantId,
+      businessId: req.owner.businessId,
+      memberId: owned.member._id,
+      subjectType: 'Member',
+      subjectId: owned.member._id,
+      subjectRef: 'Member',
+      attendanceDate: dayStart,
+      checkIn: now,
+      attendanceType: 'Biometric',
+      status: 'Present',
+      notes: 'Personal Trainer face recognition check-in',
+      createdBy: req.owner._id
+    }]);
+    return res.status(201).json({
+      success: true,
+      code: 'ATTENDANCE_SUCCESS',
+      message: 'Attendance Marked Successfully',
+      member: { id: String(owned.member._id), fullName: owned.member.fullName },
+      plan,
+      checkInTime: attendance.checkIn
+    });
+  } catch (error) {
+    if (error?.code === 11000) {
+      return res.status(409).json({
+        success: false,
+        code: 'ALREADY_CHECKED_IN',
+        message: 'Duplicate check-in is not allowed.'
+      });
+    }
+    if (error instanceof faceRecognition.FaceRecognitionError) {
+      return res.status(error.status).json({
+        success: false,
+        code: error.code,
+        message: error.code === 'NO_FACE' ? 'Face not recognized. Please try again.' : 'Unable to verify identity. Please reposition your face.'
+      });
+    }
+    if (error instanceof BiometricIdentityError) {
+      return res.status(error.status).json({ success: false, code: error.code, message: 'Unable to verify the face.' });
+    }
+    console.error('PT face attendance failed:', { code: error?.code || 'BIOMETRIC_ERROR' });
+    return res.status(503).json({ success: false, code: 'BIOMETRIC_SERVICE_UNAVAILABLE', message: 'Face attendance is temporarily unavailable.' });
   }
 };
 

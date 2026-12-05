@@ -133,6 +133,34 @@ export class MemberService {
     return this.http.delete(`${environment.apiUrl}/biometric/credentials/member/${memberId}/face`);
   }
 
+  getPTFaceStatus(memberId: string): Observable<any> {
+    return this.http.get(`${environment.apiUrl}/personal-trainer/biometric/status/${memberId}`);
+  }
+
+  getPTFaceStatuses(memberIds: string[]): Observable<any> {
+    return this.http.get(`${environment.apiUrl}/personal-trainer/biometric/status`, {
+      params: { memberIds: memberIds.join(',') }
+    });
+  }
+
+  registerPTFace(
+    memberId: string,
+    images: string[],
+    consentTextVersion: string,
+    replaceExisting = false
+  ): Observable<any> {
+    return this.http.post(`${environment.apiUrl}/personal-trainer/biometric/members/${memberId}/face`, {
+      images,
+      consentGranted: true,
+      consentTextVersion,
+      replaceExisting
+    });
+  }
+
+  removePTFace(memberId: string): Observable<any> {
+    return this.http.delete(`${environment.apiUrl}/personal-trainer/biometric/members/${memberId}/face`);
+  }
+
   generateMemberQR(memberId: string): Observable<any> {
   return this.http.post(
     `${this.apiUrl}/${memberId}/generate-qr`,

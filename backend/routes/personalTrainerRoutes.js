@@ -40,6 +40,12 @@ const {
   searchPTMembersForAttendance,
   getPTMemberAttendanceReport,
   getPTBirthdays,
+  getPTBiometricStatus,
+  getPTBiometricStatuses,
+  getPTBiometricManagement,
+  registerPTFace,
+  removePTFace,
+  ptFaceAttendance,
   generatePersonalTrainerMonthlyDues,
   getPersonalTrainerPendingDueSummary,
   listPersonalTrainerPendingDues,
@@ -62,6 +68,12 @@ router.get('/dashboard/expiring-plans', getDashboardExpiringPlans);
 router.get('/dashboard/birthdays', getPTBirthdays);
 router.get('/attendance/search', searchPTMembersForAttendance);
 router.get('/attendance/report', getPTMemberAttendanceReport);
+router.get('/biometric/status', getPTBiometricStatuses);
+router.get('/biometric/status/:memberId', getPTBiometricStatus);
+router.get('/biometric/management', getPTBiometricManagement);
+router.post('/biometric/members/:memberId/face', registerPTFace);
+router.delete('/biometric/members/:memberId/face', removePTFace);
+router.post('/biometric/face/:action', ptFaceAttendance);
 router.get('/feedback/settings', getFeedbackSettings);
 router.post('/feedback/regenerate', regenerateFeedbackToken);
 router.post('/feedback/members/:memberId/link', createMemberFeedbackLink);

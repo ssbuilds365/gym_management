@@ -32,6 +32,18 @@ export class PersonalTrainerService {
     this.attendanceReportCache.clear();
   }
 
+  getPTBiometricManagement(search = '', filter = 'all'): Observable<any> {
+    let params = new HttpParams();
+    if (search) params = params.set('search', search);
+    if (filter !== 'all') params = params.set('filter', filter);
+    return this.http.get(`${this.apiUrl}/biometric/management`, { params });
+  }
+
+  facePTAttendance(action: 'check-in' | 'check-out', image: string): Observable<any> {
+    return this.http.post(`${this.apiUrl}/biometric/face/${action}`, { image })
+      .pipe(tap(() => this.invalidateAttendanceReportCache()));
+  }
+
   generateMonthlyDues(): Observable<any> {
     return this.http.post(`${this.apiUrl}/dues/generate`, {});
   }

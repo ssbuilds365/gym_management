@@ -18,7 +18,10 @@ import type { BrowserMultiFormatReader, IScannerControls } from '@zxing/browser'
 import { AttendanceService } from '../../services/attendance';
 import { MemberService } from '../../services/member';
 import { environment } from '../../../environments/environment';
-import { Observable, finalize, map } from 'rxjs';
+import { Observable, finalize, map, firstValueFrom } from 'rxjs';
+import { PersonalTrainerService } from '../../services/personal-trainer';
+import { CameraError, CameraService } from '../../services/camera';
+import { FaceRecognitionError, FaceRecognitionService } from '../../services/face-recognition';
 
 class QRImageLoadError extends Error {}
 
@@ -35,7 +38,21 @@ export class Attendance implements OnInit, OnDestroy, OnChanges {
   qrVideo!: ElementRef<HTMLVideoElement>;
   @ViewChild('qrImageInput')
   qrImageInput!: ElementRef<HTMLInputElement>;
+  @ViewChild('faceVideo') faceVideo?: ElementRef<HTMLVideoElement>;
   @Input() active = false;
+  isPersonalTrainer = false;
+  faceScannerOpen = false;
+  faceScanning = false;
+  faceProcessing = false;
+  faceCameraActive = false;
+  faceAction: 'check-in' | 'check-out' = 'check-in';
+  faceStatusMessage = '';
+  faceScanResult: any = null;
+  biometricManagement: any[] = [];
+  biometricManagementSummary: any = null;
+  biometricManagementLoading = false;
+  biometricSearch = '';
+  biometricFilter = 'all';
 
   members: any[] = [];
   attendanceList: any[] = [];
@@ -79,14 +96,19 @@ export class Attendance implements OnInit, OnDestroy, OnChanges {
   constructor(
     private attendanceService: AttendanceService,
     private memberService: MemberService,
+    private personalTrainerService: PersonalTrainerService,
+    private cameraService: CameraService,
+    private faceRecognition: FaceRecognitionService,
     private changeDetector: ChangeDetectorRef
   ) {}
 
   ngOnInit(): void {
     this.businessTimeZone = this.getStoredBusinessTimeZone();
+    this.isPersonalTrainer = this.isPersonalTrainerBusiness();
     this.selectedDate = this.getTodayDate();
     this.loadMembers();
     this.loadDailyAttendance();
+    if (this.isPersonalTrainer) this.loadBiometricManagement();
   }
 
   ngOnChanges(changes: SimpleChanges): void {
@@ -108,6 +130,133 @@ export class Attendance implements OnInit, OnDestroy, OnChanges {
   ngOnDestroy(): void {
     this.stopQRScanner();
     this.clearQRImagePreview();
+    this.stopFaceCamera();
+  }
+
+  private isPersonalTrainerBusiness(): boolean {
+    try {
+      return JSON.parse(localStorage.getItem('business') || '{}')?.businessType === 'Personal Trainer';
+    } catch {
+      return false;
+    }
+  }
+
+  loadBiometricManagement(): void {
+    if (!this.isPersonalTrainer || this.biometricManagementLoading) return;
+    this.biometricManagementLoading = true;
+    this.personalTrainerService.getPTBiometricManagement(this.biometricSearch, this.biometricFilter).pipe(
+      finalize(() => {
+        this.biometricManagementLoading = false;
+        this.changeDetector.markForCheck();
+      })
+    ).subscribe({
+      next: response => {
+        this.biometricManagement = response?.members || [];
+        this.biometricManagementSummary = response?.summary || null;
+      },
+      error: error => {
+        this.errorMessage = error.error?.message || 'Unable to load Personal Trainer biometric management.';
+      }
+    });
+  }
+
+  openFaceScanner(action: 'check-in' | 'check-out' = 'check-in'): void {
+    if (!this.isPersonalTrainer || this.faceProcessing) return;
+    this.faceAction = action;
+    this.faceScannerOpen = true;
+    this.faceScanResult = null;
+    this.faceStatusMessage = '';
+  }
+
+  closeFaceScanner(): void {
+    this.stopFaceCamera();
+    this.faceScannerOpen = false;
+    this.faceScanning = false;
+    this.faceProcessing = false;
+  }
+
+  async startFaceScanner(): Promise<void> {
+    if (!this.faceScannerOpen || this.faceProcessing || this.faceCameraActive) return;
+    this.faceStatusMessage = '';
+    this.errorMessage = '';
+    try {
+      await this.faceRecognition.load();
+      if (!this.faceVideo?.nativeElement) throw new Error('Face camera preview is unavailable.');
+      await this.cameraService.open(this.faceVideo.nativeElement, 'user');
+      this.faceCameraActive = true;
+      this.faceScanning = true;
+      this.faceStatusMessage = 'Camera active. Position one face in the frame.';
+      await this.waitForStableFace();
+    } catch (error) {
+      this.faceScanning = false;
+      this.faceStatusMessage = error instanceof CameraError
+        ? error.message
+        : error instanceof FaceRecognitionError
+          ? error.message
+          : 'Unable to start the face camera.';
+      this.changeDetector.markForCheck();
+    }
+  }
+
+  private async waitForStableFace(): Promise<void> {
+    const video = this.faceVideo?.nativeElement;
+    if (!video) return;
+    let previous: { x: number; y: number; width: number; height: number } | null = null;
+    let stableFrames = 0;
+    for (let attempt = 0; attempt < 30; attempt += 1) {
+      if (!this.faceScannerOpen || !this.faceCameraActive) return;
+      const current = await this.faceRecognition.detectSingleFace(video);
+      if (!current) {
+        stableFrames = 0;
+        previous = null;
+        await new Promise(resolve => setTimeout(resolve, 150));
+        continue;
+      }
+      if (previous && this.faceRecognition.isStable(previous, current, video.videoWidth, video.videoHeight)) {
+        stableFrames += 1;
+      } else {
+        stableFrames = 1;
+      }
+      previous = current;
+      if (stableFrames >= 4) {
+        await this.captureAndSubmitFace();
+        return;
+      }
+      await new Promise(resolve => setTimeout(resolve, 150));
+    }
+  }
+
+  private async captureAndSubmitFace(): Promise<void> {
+    const video = this.faceVideo?.nativeElement;
+    if (!video || this.faceProcessing) return;
+    this.faceProcessing = true;
+    this.faceScanning = false;
+    this.faceStatusMessage = 'Verifying face and Personal Training plan…';
+    try {
+      const image = this.faceRecognition.captureImage(video);
+      const response = await firstValueFrom(
+        this.personalTrainerService.facePTAttendance(this.faceAction, image)
+      );
+      this.faceScanResult = response;
+      this.successMessage = response?.message || 'Attendance Marked Successfully';
+      this.stopFaceCamera();
+      this.loadDailyAttendance();
+      this.loadBiometricManagement();
+    } catch (error: any) {
+      this.faceScanResult = error.error || null;
+      this.errorMessage = error.error?.message || 'Face attendance could not be completed.';
+      this.faceStatusMessage = this.errorMessage;
+    } finally {
+      this.faceProcessing = false;
+      this.changeDetector.markForCheck();
+    }
+  }
+
+  private stopFaceCamera(): void {
+    this.faceCameraActive = false;
+    this.faceScanning = false;
+    this.cameraService.stop();
+    if (this.faceVideo?.nativeElement) this.faceVideo.nativeElement.srcObject = null;
   }
 
   // Get today's local date

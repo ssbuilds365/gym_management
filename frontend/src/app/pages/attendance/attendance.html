@@ -8,6 +8,78 @@
       <p>Track and manage your members' daily attendance.</p>
     </div>
 
+    <div class="face-scanner-overlay" *ngIf="faceScannerOpen">
+      <div class="face-scanner-modal">
+        <button type="button" class="face-close-btn" (click)="closeFaceScanner()" aria-label="Close face scanner">&times;</button>
+        <h2>Personal Trainer Face {{ faceAction === 'check-out' ? 'Check Out' : 'Check In' }}</h2>
+        <p>Position one registered member face inside the camera frame.</p>
+        <div class="face-camera-container">
+          <video #faceVideo autoplay muted playsinline></video>
+        </div>
+        <div class="scanner-status" role="status">{{ faceStatusMessage || 'Camera is ready when started.' }}</div>
+        <div class="face-plan-result" *ngIf="faceScanResult?.member">
+          <strong>{{ faceScanResult.member.fullName }}</strong>
+          <span *ngIf="faceScanResult.checkInTime">Check-in: {{ faceScanResult.checkInTime | date:'shortTime':'Asia/Kolkata' }}</span>
+          <span *ngIf="faceScanResult.checkOutTime">Check-out: {{ faceScanResult.checkOutTime | date:'shortTime':'Asia/Kolkata' }}</span>
+          <span *ngIf="faceScanResult.plan">Plan: {{ faceScanResult.plan.status }}</span>
+          <span *ngIf="faceScanResult.plan?.startDate">Start: {{ faceScanResult.plan.startDate }}</span>
+          <span *ngIf="faceScanResult.plan?.endDate">Expiry: {{ faceScanResult.plan.endDate }}</span>
+        </div>
+        <div class="scanner-actions">
+          <button type="button" class="start-scanner-btn" *ngIf="!faceCameraActive && !faceProcessing" (click)="startFaceScanner()">Start Camera</button>
+          <button type="button" class="stop-scanner-btn" *ngIf="faceCameraActive" (click)="stopFaceCamera()">Stop Camera</button>
+          <button type="button" class="cancel-scanner-btn" (click)="closeFaceScanner()">Close</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="pt-biometric-card" *ngIf="isPersonalTrainer">
+      <div class="pt-biometric-header">
+        <div>
+          <h2>Face Biometric Management</h2>
+          <p>Personal Training plan eligibility and face registration status.</p>
+        </div>
+        <button type="button" class="refresh-btn" (click)="loadBiometricManagement()" [disabled]="biometricManagementLoading">
+          {{ biometricManagementLoading ? 'Loading...' : 'Refresh' }}
+        </button>
+      </div>
+      <div class="pt-biometric-summary" *ngIf="biometricManagementSummary">
+        <div><span>Total</span><strong>{{ biometricManagementSummary.total }}</strong></div>
+        <div><span>Registered</span><strong>{{ biometricManagementSummary.registered }}</strong></div>
+        <div><span>Active Plans</span><strong>{{ biometricManagementSummary.activePlan }}</strong></div>
+        <div><span>Expired Plans</span><strong>{{ biometricManagementSummary.expiredPlan }}</strong></div>
+        <div><span>Not Registered</span><strong>{{ biometricManagementSummary.notRegistered }}</strong></div>
+        <div><span>Attendance Today</span><strong>{{ biometricManagementSummary.attendanceToday }}</strong></div>
+      </div>
+      <div class="pt-biometric-controls">
+        <input [(ngModel)]="biometricSearch" (keyup.enter)="loadBiometricManagement()" placeholder="Search member" aria-label="Search biometric member">
+        <select [(ngModel)]="biometricFilter" (change)="loadBiometricManagement()" aria-label="Biometric status filter">
+          <option value="all">All Members</option>
+          <option value="registered">Registered</option>
+          <option value="not-registered">Not Registered</option>
+          <option value="active">Active Plan</option>
+          <option value="expired">Expired Plan</option>
+          <option value="not-started">Plan Not Started</option>
+        </select>
+      </div>
+      <div class="pt-biometric-table-wrap">
+        <table class="pt-biometric-table">
+          <thead><tr><th>Member</th><th>Biometric</th><th>Plan Start</th><th>Plan End</th><th>Plan Status</th><th>Last Attendance</th></tr></thead>
+          <tbody>
+            <tr *ngFor="let member of biometricManagement">
+              <td><strong>{{ member.name }}</strong><small>{{ member.phone }}</small></td>
+              <td>{{ member.registrationStatus }}</td>
+              <td>{{ member.planStartDate || '—' }}</td>
+              <td>{{ member.planEndDate || '—' }}</td>
+              <td>{{ member.planStatus }}</td>
+              <td>{{ member.lastAttendance ? (member.lastAttendance | date:'short':'Asia/Kolkata') : '—' }}</td>
+            </tr>
+            <tr *ngIf="!biometricManagementLoading && biometricManagement.length === 0"><td colspan="6">No Personal Training biometric records found.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
     <div class="date-filter">
       <label>Select Date</label>
       <input
@@ -70,6 +142,26 @@
         [disabled]="qrProcessing"
       >
         <span>▦</span> Scan Member QR
+      </button>
+
+      <button
+        *ngIf="isPersonalTrainer"
+        type="button"
+        class="face-scan-btn"
+        (click)="openFaceScanner('check-in')"
+        [disabled]="faceProcessing"
+      >
+        <span>◎</span> Face Check In
+      </button>
+
+      <button
+        *ngIf="isPersonalTrainer"
+        type="button"
+        class="face-scan-btn face-checkout-btn"
+        (click)="openFaceScanner('check-out')"
+        [disabled]="faceProcessing"
+      >
+        Face Check Out
       </button>
 
     </div>
