@@ -5,6 +5,8 @@ const TrainerAssignment = require('../models/TrainerAssignment');
 const TrainerPTPackage = require('../models/TrainerPTPackage');
 const MemberMembership = require('../models/MemberMembership');
 const Payment = require('../models/Payment');
+const Enquiry = require('../models/Enquiry');
+const { createTrashRecord } = require('../services/trashService');
 
 const fields = [
   'name',
@@ -339,48 +341,86 @@ exports.updateTrainerStaff = async (req, res) => {
 };
 
 exports.deleteTrainerStaff = async (req, res) => {
+  let session;
   try {
     if (!validId(req.params.id)) {
       return res.status(400).json({ success: false, message: 'Invalid staff ID' });
     }
-    const assigned = await Member.exists({
-      tenantId: req.tenantId,
-      businessId: req.owner.businessId,
-      deletedAt: null,
-      $or: [
-        { assignedTrainerId: req.params.id },
-        { additionalTrainerIds: req.params.id }
-      ]
-    });
-    if (assigned) {
-      return res.status(409).json({
-        success: false,
-        message: 'Reassign or remove this trainer’s members before removing the record'
-      });
-    }
-    if (await TrainerStaff.exists({ _id: req.params.id, tenantId: req.tenantId, role: 'Trainer' })) {
-      const historicalReferences = await Promise.all([
-        TrainerAssignment.exists({ tenantId: req.tenantId, businessId: req.owner.businessId, trainerId: req.params.id }),
-        TrainerPTPackage.exists({ tenantId: req.tenantId, businessId: req.owner.businessId, trainerId: req.params.id }),
-        MemberMembership.exists({ tenantId: req.tenantId, businessId: req.owner.businessId, attributedTrainerId: req.params.id }),
-        Payment.exists({ tenantId: req.tenantId, businessId: req.owner.businessId, attributedTrainerId: req.params.id })
-      ]);
-      if (historicalReferences.some(Boolean)) {
-        return res.status(409).json({
-          success: false,
-          message: 'This trainer has assignment or financial history and cannot be deleted. Deactivate the trainer instead.'
-        });
+    session = await mongoose.startSession();
+    let trashItem;
+    await session.withTransaction(async () => {
+      const staff = await TrainerStaff.findOne({
+        _id: req.params.id,
+        tenantId: req.tenantId
+      }).session(session);
+      if (!staff) {
+        const error = new Error('Record not found');
+        error.status = 404;
+        throw error;
       }
-    }
-    const staff = await TrainerStaff.findOneAndDelete({
-      _id: req.params.id,
-      tenantId: req.tenantId
+      const assigned = await Member.exists({
+        tenantId: req.tenantId,
+        businessId: req.owner.businessId,
+        deletedAt: null,
+        $or: [
+          { assignedTrainerId: req.params.id },
+          { additionalTrainerIds: req.params.id }
+        ]
+      }).session(session);
+      const enquiryAssignment = await Enquiry.exists({
+        tenantId: req.tenantId,
+        businessId: req.owner.businessId,
+        $or: [
+          { assignedStaffId: req.params.id },
+          { 'followUps.assignedStaffId': req.params.id },
+          { 'trials.assignedTrainerId': req.params.id }
+        ]
+      }).session(session);
+      if (assigned || enquiryAssignment) {
+        const error = new Error('Reassign this trainer or staff member before moving the record to the Recycle Bin.');
+        error.status = 409;
+        throw error;
+      }
+      if (staff.role === 'Trainer') {
+        const historicalReferences = await Promise.all([
+          TrainerAssignment.exists({ tenantId: req.tenantId, businessId: req.owner.businessId, trainerId: req.params.id }).session(session),
+          TrainerPTPackage.exists({ tenantId: req.tenantId, businessId: req.owner.businessId, trainerId: req.params.id }).session(session),
+          MemberMembership.exists({ tenantId: req.tenantId, businessId: req.owner.businessId, attributedTrainerId: req.params.id }).session(session),
+          Payment.exists({ tenantId: req.tenantId, businessId: req.owner.businessId, attributedTrainerId: req.params.id }).session(session)
+        ]);
+        if (historicalReferences.some(Boolean)) {
+          const error = new Error('This trainer has assignment or financial history and cannot be deleted. Deactivate the trainer instead.');
+          error.status = 409;
+          throw error;
+        }
+      }
+      const snapshot = staff.toObject();
+      await staff.deleteOne({ session });
+      trashItem = await createTrashRecord({
+        req,
+        modelName: 'TrainerStaff',
+        record: staff,
+        recordName: staff.name,
+        restoreMode: 'snapshot',
+        snapshot,
+        permanentDeleteAllowed: true,
+        reason: req.body?.reason,
+        session
+      });
     });
-    if (!staff) return res.status(404).json({ success: false, message: 'Record not found' });
-    return res.json({ success: true, message: 'Record deleted' });
+    return res.json({
+      success: true,
+      message: 'Trainer or staff record moved to the Recycle Bin.',
+      trashItemId: trashItem?._id
+    });
   } catch (error) {
     console.error('Delete trainer/staff error:', error);
-    return res.status(500).json({ success: false, message: 'Unable to delete trainer or staff record' });
+    return res.status(error.status || 500).json({
+      success: false,
+      message: error.status ? error.message : 'Unable to move trainer or staff record to the Recycle Bin'
+    });
+  } finally {
+    if (session) await session.endSession();
   }
 };
 

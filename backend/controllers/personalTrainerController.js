@@ -31,6 +31,7 @@ const {
 } = require('../utils/trainerPTReceipt');
 const { getAttendanceDayBounds } = require('../utils/attendanceDates');
 const { getPTPlanValidity } = require('../services/ptBiometricPlan');
+const { createTrashRecord } = require('../services/trashService');
 const faceRecognition = require('../services/faceRecognition');
 const {
   FACE_MODEL_VERSION,
@@ -2695,48 +2696,153 @@ exports.resumeSessionSchedule = async (req, res) => {
 };
 
 exports.deleteSessionSchedule = async (req, res) => {
+  let session;
   try {
     const business = await ensurePersonalTrainer(req, res);
     if (!business) return;
-    const schedule = await TrainerSessionSchedule.findOne({
-      _id: req.params.id,
-      tenantId: req.tenantId,
-      businessId: req.owner.businessId,
-      ownerId: req.owner._id
+    if (!validId(req.params.id)) return res.status(400).json({ success: false, message: 'Invalid schedule ID' });
+    session = await mongoose.startSession();
+    let trashItem;
+    await session.withTransaction(async () => {
+      const schedule = await TrainerSessionSchedule.findOne({
+        _id: req.params.id,
+        tenantId: req.tenantId,
+        businessId: req.owner.businessId,
+        ownerId: req.owner._id,
+        status: { $ne: 'Deleted' }
+      }).session(session);
+      if (!schedule) {
+        const error = new Error('Schedule not found');
+        error.status = 404;
+        throw error;
+      }
+      const futureFilter = {
+        tenantId: req.tenantId,
+        businessId: req.owner.businessId,
+        ownerId: req.owner._id,
+        scheduleId: schedule._id,
+        startAt: { $gte: new Date() },
+        status: { $in: ['Scheduled', 'Paused'] }
+      };
+      const occurrences = await TrainerSession.find(futureFilter)
+        .select('_id status')
+        .session(session)
+        .lean();
+      const sessionRecordsExist = await TrainerSession.exists({
+        tenantId: req.tenantId,
+        businessId: req.owner.businessId,
+        ownerId: req.owner._id,
+        scheduleId: schedule._id
+      }).session(session);
+      await TrainerSession.updateMany(futureFilter, { $set: { status: 'Cancelled' } }, { session });
+      const previousStatus = schedule.status;
+      schedule.status = 'Deleted';
+      await schedule.save({ session });
+      trashItem = await createTrashRecord({
+        req,
+        modelName: 'TrainerSessionSchedule',
+        record: schedule,
+        recordName: schedule.title,
+        restoreMode: 'soft',
+        restoreData: {
+          status: previousStatus,
+          occurrences: occurrences.map(occurrence => ({
+            id: occurrence._id,
+            status: occurrence.status
+          }))
+        },
+        permanentDeleteAllowed: !sessionRecordsExist,
+        permanentDeleteRestriction: sessionRecordsExist
+          ? 'Schedules referenced by session history cannot be permanently deleted.'
+          : '',
+        session
+      });
     });
-    if (!schedule) return res.status(404).json({ success: false, message: 'Schedule not found' });
-    await TrainerSession.updateMany({
-      tenantId: req.tenantId,
-      businessId: req.owner.businessId,
-      ownerId: req.owner._id,
-      scheduleId: schedule._id,
-      startAt: { $gte: new Date() },
-      status: { $in: ['Scheduled', 'Paused'] }
-    }, { $set: { status: 'Cancelled' } });
-    schedule.status = 'Deleted';
-    await schedule.save();
-    return res.json({ success: true, message: 'Schedule deleted' });
+    return res.json({
+      success: true,
+      message: 'Schedule moved to the Recycle Bin.',
+      trashItemId: trashItem?._id
+    });
   } catch (error) {
     console.error('Delete schedule error:', error);
-    return res.status(500).json({ success: false, message: 'Unable to delete schedule' });
+    return res.status(error.status || 500).json({
+      success: false,
+      message: error.status ? error.message : 'Unable to move schedule to the Recycle Bin'
+    });
+  } finally {
+    if (session) await session.endSession();
   }
 };
 
 exports.deleteSession = async (req, res) => {
+  let session;
   try {
     const business = await ensurePersonalTrainer(req, res);
     if (!business) return;
     if (!validId(req.params.id)) return res.status(400).json({ success: false, message: 'Invalid session ID' });
-    const deleted = await TrainerSession.findOneAndDelete({
-      _id: req.params.id,
-      tenantId: req.tenantId,
-      businessId: req.owner.businessId,
-      ownerId: req.owner._id
+    session = await mongoose.startSession();
+    let trashItem;
+    await session.withTransaction(async () => {
+      const current = await TrainerSession.findOne({
+        _id: req.params.id,
+        tenantId: req.tenantId,
+        businessId: req.owner.businessId,
+        ownerId: req.owner._id
+      }).session(session);
+      if (!current) {
+        const error = new Error('Session not found');
+        error.status = 404;
+        throw error;
+      }
+      if (current.status === 'Completed') {
+        const error = new Error('Completed session history cannot be deleted.');
+        error.status = 409;
+        throw error;
+      }
+      const recordName = current.title;
+      const previousStatus = current.status;
+      if (current.scheduleId) {
+        current.status = 'Cancelled';
+        await current.save({ session });
+        trashItem = await createTrashRecord({
+          req,
+          modelName: 'TrainerSession',
+          record: current,
+          recordName,
+          restoreMode: 'soft',
+          restoreData: { status: previousStatus },
+          permanentDeleteAllowed: false,
+          permanentDeleteRestriction: 'Scheduled occurrences must retain their cancellation exception.',
+          session
+        });
+      } else {
+        const snapshot = current.toObject();
+        await current.deleteOne({ session });
+        trashItem = await createTrashRecord({
+          req,
+          modelName: 'TrainerSession',
+          record: current,
+          recordName,
+          restoreMode: 'snapshot',
+          snapshot,
+          permanentDeleteAllowed: true,
+          session
+        });
+      }
     });
-    if (!deleted) return res.status(404).json({ success: false, message: 'Session not found' });
-    return res.json({ success: true, message: 'Session deleted' });
+    return res.json({
+      success: true,
+      message: 'Session moved to the Recycle Bin.',
+      trashItemId: trashItem?._id
+    });
   } catch (error) {
-    return res.status(500).json({ success: false, message: 'Unable to delete session' });
+    console.error('Delete session error:', error);
+    return res.status(error.status || 500).json({
+      success: false,
+      message: error.status ? error.message : 'Unable to move session to the Recycle Bin'
+    });
+  } finally {
+    if (session) await session.endSession();
   }
 };
 
@@ -3466,14 +3572,49 @@ exports.deleteNote = async (req, res) => {
   const business = await ensurePersonalTrainer(req, res);
   if (!business) return;
   if (!validId(req.params.id)) return res.status(400).json({ success: false, message: 'Invalid note ID' });
-  const deleted = await PersonalNote.findOneAndDelete({
-    _id: req.params.id,
-    tenantId: req.tenantId,
-    businessId: req.owner.businessId,
-    ownerId: req.owner._id
-  });
-  if (!deleted) return res.status(404).json({ success: false, message: 'Note not found' });
-  return res.json({ success: true, message: 'Note deleted' });
+  const session = await mongoose.startSession();
+  try {
+    let trashItem;
+    await session.withTransaction(async () => {
+      const note = await PersonalNote.findOne({
+        _id: req.params.id,
+        tenantId: req.tenantId,
+        businessId: req.owner.businessId,
+        ownerId: req.owner._id
+      }).session(session);
+      if (!note) {
+        const error = new Error('Note not found');
+        error.status = 404;
+        throw error;
+      }
+      const snapshot = note.toObject();
+      await note.deleteOne({ session });
+      trashItem = await createTrashRecord({
+        req,
+        modelName: 'PersonalNote',
+        record: note,
+        recordName: note.title,
+        restoreMode: 'snapshot',
+        snapshot,
+        permanentDeleteAllowed: true,
+        reason: req.body?.reason,
+        session
+      });
+    });
+    return res.json({
+      success: true,
+      message: 'Note moved to the Recycle Bin.',
+      trashItemId: trashItem?._id
+    });
+  } catch (error) {
+    console.error('Delete personal note error:', error);
+    return res.status(error.status || 500).json({
+      success: false,
+      message: error.status ? error.message : 'Unable to move note to the Recycle Bin'
+    });
+  } finally {
+    await session.endSession();
+  }
 };
 
 const hashPublicToken = token => crypto.createHash('sha256').update(String(token)).digest('hex');
@@ -3665,20 +3806,52 @@ exports.listFeedback = async (req, res) => {
 };
 
 exports.deleteFeedback = async (req, res) => {
+  let session;
   try {
     const business = await ensurePersonalTrainer(req, res);
     if (!business) return;
     if (!validId(req.params.id)) return res.status(400).json({ success: false, message: 'Invalid feedback ID' });
-    const deleted = await Feedback.findOneAndDelete({
-      _id: req.params.id,
-      tenantId: req.tenantId,
-      businessId: req.owner.businessId
+    session = await mongoose.startSession();
+    let trashItem;
+    await session.withTransaction(async () => {
+      const feedback = await Feedback.findOne({
+        _id: req.params.id,
+        tenantId: req.tenantId,
+        businessId: req.owner.businessId,
+        $or: [{ trainerId: req.owner._id }, { trainerId: null }]
+      }).session(session);
+      if (!feedback) {
+        const error = new Error('Feedback not found');
+        error.status = 404;
+        throw error;
+      }
+      const snapshot = feedback.toObject();
+      await feedback.deleteOne({ session });
+      trashItem = await createTrashRecord({
+        req,
+        modelName: 'Feedback',
+        record: feedback,
+        recordName: feedback.clientName,
+        restoreMode: 'snapshot',
+        snapshot,
+        permanentDeleteAllowed: true,
+        reason: req.body?.reason,
+        session
+      });
     });
-    if (!deleted) return res.status(404).json({ success: false, message: 'Feedback not found' });
-    return res.json({ success: true, message: 'Feedback deleted permanently' });
+    return res.json({
+      success: true,
+      message: 'Feedback moved to the Recycle Bin.',
+      trashItemId: trashItem?._id
+    });
   } catch (error) {
     console.error('Delete feedback error:', error);
-    return res.status(500).json({ success: false, message: 'Unable to delete feedback' });
+    return res.status(error.status || 500).json({
+      success: false,
+      message: error.status ? error.message : 'Unable to move feedback to the Recycle Bin'
+    });
+  } finally {
+    if (session) await session.endSession();
   }
 };
 

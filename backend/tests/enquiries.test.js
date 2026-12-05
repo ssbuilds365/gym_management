@@ -92,7 +92,8 @@ test('enquiry lookup filter uses authenticated tenant and business context only'
   assert.deepEqual(_enquiryFilter(req, req.params.id), {
     _id: req.params.id,
     tenantId: req.tenantId,
-    businessId: req.owner.businessId
+    businessId: req.owner.businessId,
+    deletedAt: null
   });
 });
 

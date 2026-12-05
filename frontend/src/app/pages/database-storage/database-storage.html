@@ -35,6 +35,15 @@
   </div>
 
   <ng-container *ngIf="!loading">
+    <nav class="storage-tabs" aria-label="Database storage sections">
+      <button type="button" [class.active]="activeStorageTab === 'overview'" [attr.aria-pressed]="activeStorageTab === 'overview'" (click)="setStorageTab('overview')">Overview</button>
+      <button type="button" [class.active]="activeStorageTab === 'recycle-bin'" [attr.aria-pressed]="activeStorageTab === 'recycle-bin'" (click)="setStorageTab('recycle-bin')">
+        Recycle Bin <span>{{ trashCountLoaded ? formatNumber(trashTotal) : 'View' }}</span>
+      </button>
+      <button type="button" class="unavailable-tab" disabled title="Database backups are not configured.">Database Backup <span>Unavailable</span></button>
+    </nav>
+
+    <div *ngIf="activeStorageTab === 'overview'">
     <section class="overview-grid" aria-label="Storage overview">
       <article class="cluster-card">
         <div class="cluster-card-heading">
@@ -182,7 +191,7 @@
     </section>
 
     <details class="audit-details">
-      <summary>Recent tenant deletion history</summary>
+      <summary>Recent tenant data-management activity</summary>
       <p class="error-banner" *ngIf="historyError" role="alert">{{ historyError }}</p>
       <p *ngIf="historyLoading" role="status">Loading deletion history…</p>
       <div class="history-list" *ngIf="!historyLoading && history.length">
@@ -195,8 +204,103 @@
         </article>
         <button class="history-more" type="button" *ngIf="historyPage * 20 < historyTotal" (click)="nextHistoryPage()">Older activity</button>
       </div>
-      <p class="empty-state" *ngIf="!historyLoading && !historyError && !history.length">No data-management deletion history.</p>
+      <p class="empty-state" *ngIf="!historyLoading && !historyError && !history.length">No data-management history.</p>
     </details>
+    </div>
+
+    <section class="surface recycle-bin" *ngIf="activeStorageTab === 'recycle-bin'" aria-labelledby="trash-title">
+      <header class="recycle-heading">
+        <div>
+          <span class="eyebrow">RECOVER OR PERMANENTLY REMOVE</span>
+          <h2 id="trash-title">Recycle Bin</h2>
+          <p>Records are scoped to your business and trainer account. Financial, biometric, audit, and linked history remain protected.</p>
+        </div>
+        <button class="danger-action" type="button" (click)="requestTrashDelete('all')"
+          [disabled]="trashDeleting || trashLoading || trashPermanentDeleteCount === 0">
+          Empty eligible trash ({{ formatNumber(trashPermanentDeleteCount) }})
+        </button>
+      </header>
+      <p class="success-banner" *ngIf="trashSuccess" role="status">{{ trashSuccess }}</p>
+      <p class="error-banner" *ngIf="trashError" role="alert">{{ trashError }}</p>
+
+      <div class="trash-filters">
+        <label><span>Search records</span><input type="search" [(ngModel)]="trashSearch" placeholder="Search name or title"></label>
+        <label><span>Record type</span>
+          <select [(ngModel)]="trashType">
+            <option value="">All record types</option>
+            <option *ngFor="let type of trashTypes" [value]="type.value">{{ type.label }}</option>
+          </select>
+        </label>
+        <label><span>Deleted from</span><input type="date" [(ngModel)]="trashDateFrom"></label>
+        <label><span>Deleted to</span><input type="date" [(ngModel)]="trashDateTo"></label>
+        <button class="secondary-action" type="button" (click)="applyTrashFilters()" [disabled]="trashLoading">Apply filters</button>
+      </div>
+
+      <div class="management-actions">
+        <span>{{ formatNumber(trashTotal) }} records · {{ selectedTrashCount }} selected</span>
+        <button class="danger-action" type="button" (click)="requestTrashDelete('selected')"
+          [disabled]="!selectedTrashCount || trashDeleting || trashLoading">
+          Permanently delete selected
+        </button>
+      </div>
+
+      <p class="loading-message" *ngIf="trashLoading" role="status">Loading Recycle Bin…</p>
+      <div class="table-scroll" *ngIf="!trashLoading && trashRecords.length">
+        <table class="management-table trash-table">
+          <thead>
+            <tr>
+              <th><input type="checkbox" aria-label="Select eligible records on this page" (change)="toggleVisibleTrash($event)"></th>
+              <th>Record</th>
+              <th>Type</th>
+              <th>Deleted</th>
+              <th>Deleted by</th>
+              <th>Retention</th>
+              <th>Actions</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr *ngFor="let record of trashRecords">
+              <td>
+                <input type="checkbox" [checked]="selectedTrashIds.has(record._id)"
+                  [disabled]="!record.permanentDeleteAllowed || (!selectedTrashIds.has(record._id) && selectedTrashCount >= 100)"
+                  (change)="onTrashSelection(record._id, $event)"
+                  [attr.aria-label]="'Select ' + record.recordName + ' for permanent deletion'">
+              </td>
+              <td><strong>{{ record.recordName }}</strong><small class="trash-reason" *ngIf="record.reason">{{ record.reason }}</small></td>
+              <td>{{ trashTypeLabel(record.originalModel) }}</td>
+              <td>{{ formatTimestamp(record.deletedAt) }}</td>
+              <td>{{ record.deletedByName || record.deletedRole }}</td>
+              <td>
+                <span *ngIf="record.permanentDeleteAllowed">Eligible</span>
+                <span class="restricted-text" *ngIf="!record.permanentDeleteAllowed" [title]="record.permanentDeleteRestriction">
+                  {{ record.permanentDeleteRestriction || 'Protected record' }}
+                </span>
+              </td>
+              <td class="trash-actions">
+                <button class="secondary-action" type="button" (click)="restoreTrashRecord(record)"
+                  [disabled]="record.restoreMode === 'none' || !!trashBusyId || trashDeleting"
+                  [title]="record.restoreMode === 'none' ? record.permanentDeleteRestriction : 'Restore this record'">
+                  {{ trashBusyId === record._id ? 'Restoring…' : 'Restore' }}
+                </button>
+                <button class="danger-action" type="button" (click)="requestTrashDelete('single', record._id)"
+                  [disabled]="!record.permanentDeleteAllowed || trashDeleting || !!trashBusyId"
+                  [title]="record.permanentDeleteRestriction || 'Permanently delete this record'">
+                  Delete permanently
+                </button>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="empty-state" *ngIf="!trashLoading && !trashError && !trashRecords.length">No records are in the Recycle Bin.</p>
+      <div class="table-footer" *ngIf="trashTotal">
+        <span>Page {{ trashPage }} of {{ totalTrashPages }}</span>
+        <div class="pagination-controls">
+          <button type="button" (click)="goToTrashPage(trashPage - 1)" [disabled]="trashPage <= 1 || trashLoading" aria-label="Previous Recycle Bin page">‹</button>
+          <button type="button" (click)="goToTrashPage(trashPage + 1)" [disabled]="trashPage >= totalTrashPages || trashLoading" aria-label="Next Recycle Bin page">›</button>
+        </div>
+      </div>
+    </section>
   </ng-container>
 
   <div class="modal-backdrop" *ngIf="managementOpen" (click)="closeManagement()">
@@ -280,6 +384,26 @@
       <div class="impact-panel">
         <strong>Related records and consequences</strong>
         <ul><li *ngFor="let item of preview.impact | keyvalue">{{ item.key }}: {{ item.value }}</li><li *ngIf="!hasImpact(preview.impact)">The existing business workflow will validate related records at deletion time.</li></ul>
+      </div>
+
+      <div class="modal-backdrop" *ngIf="trashDeleteMode" (click)="closeTrashDeleteConfirmation()">
+        <section class="delete-modal" role="dialog" aria-modal="true" aria-labelledby="trash-delete-title" (click)="$event.stopPropagation()">
+          <header>
+            <span class="eyebrow">PERMANENT DELETION</span>
+            <button type="button" class="modal-close" aria-label="Close confirmation" (click)="closeTrashDeleteConfirmation()" [disabled]="trashDeleting">×</button>
+          </header>
+          <h3 id="trash-delete-title">{{ trashDeleteTitle }}</h3>
+          <p>This action permanently removes eligible original records and their Recycle Bin entries. Protected items will remain and be reported individually.</p>
+          <label class="reason-input"><span>Reason for permanent deletion</span><textarea [(ngModel)]="trashDeleteReason" rows="2" maxlength="500" placeholder="Enter at least 8 characters"></textarea></label>
+          <label class="confirm-input"><span>Type DELETE to confirm</span><input [(ngModel)]="trashDeleteConfirmation" autocomplete="off"></label>
+          <footer>
+            <button type="button" class="secondary-action" (click)="closeTrashDeleteConfirmation()" [disabled]="trashDeleting">Cancel</button>
+            <button type="button" class="danger-action" (click)="confirmTrashDelete()"
+              [disabled]="trashDeleting || trashDeleteConfirmation !== 'DELETE' || trashDeleteReason.trim().length < 8">
+              {{ trashDeleting ? 'Deleting…' : 'Permanently delete' }}
+            </button>
+          </footer>
+        </section>
       </div>
       <p class="error-banner" *ngIf="previewError" role="alert">{{ previewError }}</p>
       <label class="reason-input"><span>Reason for deletion</span><textarea [(ngModel)]="deleteReason" rows="2" maxlength="500" placeholder="Enter at least 8 characters"></textarea></label>

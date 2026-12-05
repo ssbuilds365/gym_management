@@ -16,6 +16,7 @@ const TrainerStaff = require('../models/TrainerStaff');
 const TrainerAssignment = require('../models/TrainerAssignment');
 const TrainerPTPackage = require('../models/TrainerPTPackage');
 const TrainerPTPayment = require('../models/TrainerPTPayment');
+const TrashItem = require('../models/TrashItem');
 const config = require('../config/env');
 const { getAtlasStorage } = require('../services/atlasStorage');
 const { localDateTimeToUtc } = require('../utils/dashboardPeriods');
@@ -135,6 +136,13 @@ const collectionDefinitions = [
     managementCategory: null,
     protected: true,
     protectionReason: 'Database management audit history is retained and cannot be deleted here.'
+  },
+  {
+    model: TrashItem,
+    managementMenu: null,
+    managementCategory: null,
+    protected: true,
+    protectionReason: 'Recycle Bin entries are managed through the authenticated Recycle Bin workflow.'
   }
 ];
 
@@ -517,7 +525,7 @@ const deleteSelectedRecords = async (req, res) => {
     for (const id of ids) {
       const recordRequest = Object.create(req);
       recordRequest.params = { ...req.params, id };
-      recordRequest.body = {};
+      recordRequest.body = { reason };
       recordRequest.query = {};
       const result = await captureControllerResponse(handler, recordRequest);
       if (result.statusCode >= 400 || result.body?.success !== true) {

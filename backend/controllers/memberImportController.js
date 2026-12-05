@@ -13,6 +13,13 @@ const Business = require('../models/Business');
 const Attendance = require('../models/Attendance');
 const Payment = require('../models/Payment');
 const BiometricEnrollment = require('../models/BiometricEnrollment');
+const BiometricCredential = require('../models/BiometricCredential');
+const TrainerPTPackage = require('../models/TrainerPTPackage');
+const TrainerPTPayment = require('../models/TrainerPTPayment');
+const TrainerMonthlyDue = require('../models/TrainerMonthlyDue');
+const TrainerAssignment = require('../models/TrainerAssignment');
+const Enquiry = require('../models/Enquiry');
+const { createTrashRecord } = require('../services/trashService');
 const {
   addMembershipDuration,
   isValidTimeZone,
@@ -376,7 +383,8 @@ exports.confirmMemberImport = async (req, res) => {
       MembershipPlan.find({
         tenantId: req.tenantId,
         businessId: req.owner.businessId,
-        status: 'Active'
+        status: 'Active',
+        deletedAt: null
       }).lean(),
       Business.findById(req.tenantId).lean()
     ]);
@@ -787,27 +795,50 @@ exports.previewMemberImportDeletion = async (req, res) => {
     deletedAt: null
   }).select('_id fullName phone createdAt updatedAt sourceEnquiryId assignedTrainerId additionalTrainerIds').lean();
   const memberIds = members.map(member => member._id);
-  const [paymentRows, membershipRows, attendanceRows, biometricRows] = await Promise.all([
-    Payment.aggregate([
-      { $match: { tenantId: req.tenantId, memberId: { $in: memberIds } } },
-      { $group: { _id: '$memberId', count: { $sum: 1 } } }
-    ]),
-    MemberMembership.aggregate([
-      { $match: { tenantId: req.tenantId, memberId: { $in: memberIds } } },
-      { $group: { _id: '$memberId', count: { $sum: 1 } } }
-    ]),
-    Attendance.aggregate([
-      { $match: { tenantId: req.tenantId, memberId: { $in: memberIds } } },
-      { $group: { _id: '$memberId', count: { $sum: 1 } } }
-    ]),
-    BiometricEnrollment.aggregate([
-      { $match: { tenantId: req.tenantId, memberId: { $in: memberIds } } },
-      { $group: { _id: '$memberId', count: { $sum: 1 } } }
+  const groupedMembers = model => model.aggregate([
+    { $match: { tenantId: req.tenantId, memberId: { $in: memberIds } } },
+    { $group: { _id: '$memberId', count: { $sum: 1 } } }
+  ]);
+  const [
+    paymentRows,
+    membershipRows,
+    attendanceRows,
+    biometricRows,
+    credentialRows,
+    packageRows,
+    ptPaymentRows,
+    monthlyDueRows,
+    assignmentRows,
+    enquiryRows
+  ] = await Promise.all([
+    groupedMembers(Payment),
+    groupedMembers(MemberMembership),
+    groupedMembers(Attendance),
+    groupedMembers(BiometricEnrollment),
+    groupedMembers(BiometricCredential),
+    groupedMembers(TrainerPTPackage),
+    groupedMembers(TrainerPTPayment),
+    groupedMembers(TrainerMonthlyDue),
+    groupedMembers(TrainerAssignment),
+    Enquiry.aggregate([
+      { $match: { tenantId: req.tenantId, businessId: req.owner.businessId, convertedMemberId: { $in: memberIds } } },
+      { $group: { _id: '$convertedMemberId', count: { $sum: 1 } } }
     ])
   ]);
   const dependencyCount = id => {
     const key = String(id);
-    return [paymentRows, membershipRows, attendanceRows, biometricRows]
+    return [
+      paymentRows,
+      membershipRows,
+      attendanceRows,
+      biometricRows,
+      credentialRows,
+      packageRows,
+      ptPaymentRows,
+      monthlyDueRows,
+      assignmentRows,
+      enquiryRows
+    ]
       .reduce((count, rows) => count + (rows.find(row => String(row._id) === key)?.count || 0), 0);
   };
   let eligibleCount = 0;
@@ -850,17 +881,25 @@ exports.deleteImportedMembers = async (req, res) => {
     businessId: req.owner.businessId,
     importBatchId: batch._id,
     deletedAt: null
-  }).select('_id fullName phone sourceEnquiryId assignedTrainerId additionalTrainerIds').lean();
+  }).select('_id fullName phone status sourceEnquiryId assignedTrainerId additionalTrainerIds').lean();
   let movedToRecycleBin = 0;
   let requiresReview = 0;
+  let failedRecords = 0;
   for (const member of members) {
-    const [payments, memberships, attendance, biometrics] = await Promise.all([
+    const [payments, memberships, attendance, biometrics, credentials, ptPackages, ptPayments, monthlyDues, assignments, enquiries] = await Promise.all([
       Payment.exists({ tenantId: req.tenantId, memberId: member._id }),
       MemberMembership.exists({ tenantId: req.tenantId, memberId: member._id }),
       Attendance.exists({ tenantId: req.tenantId, memberId: member._id }),
-      BiometricEnrollment.exists({ tenantId: req.tenantId, memberId: member._id })
+      BiometricEnrollment.exists({ tenantId: req.tenantId, memberId: member._id }),
+      BiometricCredential.exists({ tenantId: req.tenantId, memberId: member._id }),
+      TrainerPTPackage.exists({ tenantId: req.tenantId, businessId: req.owner.businessId, memberId: member._id }),
+      TrainerPTPayment.exists({ tenantId: req.tenantId, businessId: req.owner.businessId, memberId: member._id }),
+      TrainerMonthlyDue.exists({ tenantId: req.tenantId, businessId: req.owner.businessId, memberId: member._id }),
+      TrainerAssignment.exists({ tenantId: req.tenantId, businessId: req.owner.businessId, memberId: member._id }),
+      Enquiry.exists({ tenantId: req.tenantId, businessId: req.owner.businessId, convertedMemberId: member._id })
     ]);
-    if (payments || memberships || attendance || biometrics) {
+    if (payments || memberships || attendance || biometrics || credentials ||
+        ptPackages || ptPayments || monthlyDues || assignments || enquiries) {
       requiresReview++;
       continue;
     }
@@ -869,28 +908,46 @@ exports.deleteImportedMembers = async (req, res) => {
       requiresReview++;
       continue;
     }
-    await Member.updateOne(
-      {
-        _id: member._id,
-        tenantId: req.tenantId,
-        businessId: req.owner.businessId,
-        importBatchId: batch._id,
-        deletedAt: null
-      },
-      {
-        $set: {
-          deletedAt: new Date(),
-          status: 'Inactive'
-        }
-      }
-    );
-    movedToRecycleBin++;
+    const session = await mongoose.startSession();
+    try {
+      await session.withTransaction(async () => {
+        const current = await Member.findOne({
+          _id: member._id,
+          tenantId: req.tenantId,
+          businessId: req.owner.businessId,
+          importBatchId: batch._id,
+          deletedAt: null
+        }).session(session);
+        if (!current) throw new Error('Imported member changed before it could be archived.');
+        const previousStatus = current.status;
+        current.deletedAt = new Date();
+        current.status = 'Inactive';
+        await current.save({ session });
+        await createTrashRecord({
+          req,
+          modelName: 'Member',
+          record: current,
+          recordName: current.fullName,
+          restoreMode: 'soft',
+          restoreData: { status: previousStatus },
+          permanentDeleteAllowed: true,
+          reason: req.body?.reason,
+          session
+        });
+      });
+      movedToRecycleBin++;
+    } catch (error) {
+      failedRecords++;
+      console.error('Imported member recycle-bin operation failed:', error);
+    } finally {
+      await session.endSession();
+    }
   }
   return res.json({
     success: true,
     movedToRecycleBin,
     requiresReview,
-    failedRecords: 0,
+    failedRecords,
     cannotSafelyDelete: 0
   });
 };

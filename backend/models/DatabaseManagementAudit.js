@@ -18,12 +18,12 @@ const databaseManagementAuditSchema = new mongoose.Schema({
   },
   category: {
     type: String,
-    enum: ['members', 'trainersStaff', 'expenses'],
+    enum: ['members', 'trainersStaff', 'expenses', 'trash'],
     required: true
   },
   operation: {
     type: String,
-    enum: ['DELETE_SELECTED'],
+    enum: ['DELETE_SELECTED', 'TRASH_RESTORE', 'TRASH_PERMANENT_DELETE'],
     required: true
   },
   affectedRecordCount: {

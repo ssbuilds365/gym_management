@@ -12,6 +12,13 @@ const {
   getDataManagementHistory
 } = require('../controllers/systemController');
 const config = require('../config/env');
+const {
+  emptyTrash,
+  getTrash,
+  permanentDelete,
+  permanentDeleteMany,
+  restoreTrashItem
+} = require('../controllers/databaseTrashController');
 
 const router = express.Router();
 
@@ -35,5 +42,10 @@ router.get('/data-management/records', getManagementRecords);
 router.post('/data-management/preview', getDeletePreview);
 router.post('/data-management/delete', deleteSelectedRecords);
 router.get('/data-management/history', getDataManagementHistory);
+router.get('/trash', getTrash);
+router.post('/trash/:id/restore', restoreTrashItem);
+router.delete('/trash/:id', permanentDelete);
+router.post('/trash/permanent-delete', permanentDeleteMany);
+router.post('/trash/empty', emptyTrash);
 
 module.exports = router;

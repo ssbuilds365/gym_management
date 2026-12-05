@@ -14,6 +14,8 @@ const BiometricEnrollment = require('../models/BiometricEnrollment');
 const BiometricCredential = require('../models/BiometricCredential');
 const BiometricEnrollmentLock = require('../models/BiometricEnrollmentLock');
 const MemberDeletionAudit = require('../models/MemberDeletionAudit');
+const Business = require('../models/Business');
+const TrashItem = require('../models/TrashItem');
 const { deleteMember } = require('../controllers/memberController');
 
 const tenantId = '507f1f77bcf86cd799439012';
@@ -32,7 +34,10 @@ test('member deletion revokes and erases current face templates inside its trans
     biometricEnrollmentDeleteMany: BiometricEnrollment.deleteMany,
     biometricCredentialUpdateMany: BiometricCredential.updateMany,
     biometricLockUpdateOne: BiometricEnrollmentLock.updateOne,
-    auditCreate: MemberDeletionAudit.create
+    auditCreate: MemberDeletionAudit.create,
+    businessFindOne: Business.findOne,
+    trashFindOne: TrashItem.findOne,
+    trashCreate: TrashItem.create
   };
   let credentialFilter;
   let credentialUpdate;
@@ -85,6 +90,19 @@ test('member deletion revokes and erases current face templates inside its trans
     auditRecord = records[0];
     assert.equal(options.session, session);
   };
+  Business.findOne = () => ({
+    select() { return this; },
+    lean: async () => ({ businessType: 'Gym' })
+  });
+  TrashItem.findOne = () => ({
+    session: async () => null
+  });
+  TrashItem.create = async (records, options) => {
+    assert.equal(options.session, session);
+    assert.equal(records[0].originalModel, 'Member');
+    assert.equal(records[0].restoreMode, 'none');
+    return [{ _id: 'trash-1' }];
+  };
   t.after(() => {
     mongoose.startSession = originals.startSession;
     Member.findOne = originals.memberFindOne;
@@ -96,6 +114,9 @@ test('member deletion revokes and erases current face templates inside its trans
     BiometricCredential.updateMany = originals.biometricCredentialUpdateMany;
     BiometricEnrollmentLock.updateOne = originals.biometricLockUpdateOne;
     MemberDeletionAudit.create = originals.auditCreate;
+    Business.findOne = originals.businessFindOne;
+    TrashItem.findOne = originals.trashFindOne;
+    TrashItem.create = originals.trashCreate;
   });
 
   const response = {

@@ -74,7 +74,7 @@ export interface DeletePreviewResponse {
 export interface DatabaseManagementAuditEntry {
   actorId: string;
   actorRole: string;
-  category: ManagementCategory;
+  category: ManagementCategory | 'trash';
   operation: string;
   affectedRecordCount: number;
   filters: Record<string, unknown>;
@@ -166,6 +166,43 @@ export interface ManagementFilters {
   search?: string;
 }
 
+export interface TrashRecord {
+  _id: string;
+  originalModel: string;
+  originalId: string;
+  recordName: string;
+  deletedByName: string;
+  deletedRole: 'Gym Owner' | 'Personal Trainer';
+  deletedAt: string;
+  restoreMode: 'none' | 'soft' | 'snapshot';
+  permanentDeleteAllowed: boolean;
+  permanentDeleteRestriction: string;
+  reason: string;
+}
+
+export interface TrashRecordsResponse {
+  success: boolean;
+  page: number;
+  limit: number;
+  total: number;
+  permanentDeleteCount: number;
+  records: TrashRecord[];
+}
+
+export interface TrashPermanentDeleteResponse {
+  success: boolean;
+  deletedCount: number;
+  failedCount: number;
+  retainedCount?: number;
+  message?: string;
+  results: Array<{
+    id: string;
+    originalModel?: string;
+    success: boolean;
+    message?: string;
+  }>;
+}
+
 @Injectable({
   providedIn: 'root'
 })
@@ -251,6 +288,50 @@ export class DatabaseManagementService {
       total: number;
       history: DatabaseManagementAuditEntry[];
     }>(`${this.apiUrl}/data-management/history`, { params });
+  }
+
+  getTrashRecords(page: number, filters: ManagementFilters & { type?: string }): Observable<TrashRecordsResponse> {
+    let params = new HttpParams().set('page', page);
+    for (const [key, value] of Object.entries(filters)) {
+      if (value) params = params.set(key, value);
+    }
+    return this.http.get<TrashRecordsResponse>(`${this.apiUrl}/trash`, { params });
+  }
+
+  restoreTrashRecord(id: string): Observable<{ success: boolean; message: string }> {
+    return this.http.post<{ success: boolean; message: string }>(
+      `${this.apiUrl}/trash/${encodeURIComponent(id)}/restore`,
+      {}
+    );
+  }
+
+  permanentlyDeleteTrashRecord(
+    id: string,
+    reason: string,
+    confirmationText: string
+  ): Observable<TrashPermanentDeleteResponse> {
+    return this.http.delete<TrashPermanentDeleteResponse>(
+      `${this.apiUrl}/trash/${encodeURIComponent(id)}`,
+      { body: { reason, confirmationText } }
+    );
+  }
+
+  permanentlyDeleteTrashRecords(
+    ids: string[],
+    reason: string,
+    confirmationText: string
+  ): Observable<TrashPermanentDeleteResponse> {
+    return this.http.post<TrashPermanentDeleteResponse>(
+      `${this.apiUrl}/trash/permanent-delete`,
+      { ids, reason, confirmationText }
+    );
+  }
+
+  emptyTrash(reason: string, confirmationText: string): Observable<TrashPermanentDeleteResponse> {
+    return this.http.post<TrashPermanentDeleteResponse>(
+      `${this.apiUrl}/trash/empty`,
+      { reason, confirmationText }
+    );
   }
 
   refreshDatabaseStorage(): Observable<DatabaseRefreshResponse> {

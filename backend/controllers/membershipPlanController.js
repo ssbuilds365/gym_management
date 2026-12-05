@@ -1,4 +1,7 @@
 const MembershipPlan = require('../models/MembershipPlan');
+const MemberMembership = require('../models/MemberMembership');
+const mongoose = require('mongoose');
+const { createTrashRecord } = require('../services/trashService');
 
 // CREATE MEMBERSHIP PLAN
 const createPlan = async (req, res) => {
@@ -42,7 +45,9 @@ const createPlan = async (req, res) => {
 const getAllPlans = async (req, res) => {
   try {
     const plans = await MembershipPlan.find({
-      tenantId: req.tenantId
+      tenantId: req.tenantId,
+      businessId: req.owner.businessId,
+      deletedAt: null
     }).sort({ createdAt: -1 });
 
     res.status(200).json({
@@ -83,7 +88,9 @@ const updatePlan = async (req, res) => {
     const plan = await MembershipPlan.findOneAndUpdate(
       {
         _id: req.params.id,
-        tenantId: req.tenantId
+        tenantId: req.tenantId,
+        businessId: req.owner.businessId,
+        deletedAt: null
       },
       updates,
       {
@@ -115,29 +122,61 @@ const updatePlan = async (req, res) => {
 
 // DELETE MEMBERSHIP PLAN
 const deletePlan = async (req, res) => {
+  if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+    return res.status(400).json({ success: false, message: 'Invalid membership plan ID' });
+  }
+  const session = await mongoose.startSession();
   try {
-    const plan = await MembershipPlan.findOneAndDelete({
-      _id: req.params.id,
-      tenantId: req.tenantId
-    });
-
-    if (!plan) {
-      return res.status(404).json({
-        success: false,
-        message: 'Membership plan not found'
+    let trashItem;
+    await session.withTransaction(async () => {
+      const plan = await MembershipPlan.findOne({
+        _id: req.params.id,
+        tenantId: req.tenantId,
+        businessId: req.owner.businessId,
+        deletedAt: null
+      }).session(session);
+      if (!plan) {
+        const error = new Error('Membership plan not found');
+        error.status = 404;
+        throw error;
+      }
+      const hasHistory = await MemberMembership.exists({
+        tenantId: req.tenantId,
+        businessId: req.owner.businessId,
+        planId: plan._id
+      }).session(session);
+      const previousStatus = plan.status;
+      plan.status = 'Inactive';
+      plan.deletedAt = new Date();
+      await plan.save({ session });
+      trashItem = await createTrashRecord({
+        req,
+        modelName: 'MembershipPlan',
+        record: plan,
+        recordName: plan.planName,
+        restoreMode: 'soft',
+        restoreData: { status: previousStatus },
+        permanentDeleteAllowed: !hasHistory,
+        permanentDeleteRestriction: hasHistory
+          ? 'Membership plans referenced by membership history must be retained.'
+          : '',
+        reason: req.body?.reason,
+        session
       });
-    }
-
-    res.status(200).json({
+    });
+    return res.status(200).json({
       success: true,
-      message: 'Membership plan deleted successfully'
+      message: 'Membership plan moved to the Recycle Bin.',
+      trashItemId: trashItem?._id
     });
   } catch (error) {
     console.error('Delete Plan Error:', error);
-    res.status(500).json({
+    return res.status(error.status || 500).json({
       success: false,
-      message: 'Unable to delete membership plan'
+      message: error.status ? error.message : 'Unable to move membership plan to the Recycle Bin'
     });
+  } finally {
+    await session.endSession();
   }
 };
 

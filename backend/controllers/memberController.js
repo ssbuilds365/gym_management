@@ -17,6 +17,7 @@ const {
 } = require('../services/biometricIdentity');
 const { parseMemberDateRange } = require('../utils/memberDateRange');
 const { toMinorUnits } = require('../utils/currency');
+const { createTrashRecord } = require('../services/trashService');
 // Add New Member
 exports.createMember = async (req, res) => {
   try {
@@ -530,7 +531,6 @@ exports.updateMember = async (req, res) => {
 // Delete Member
 exports.deleteMember = async (req, res) => {
   let session;
-
   try {
     const { id } = req.params;
 
@@ -552,7 +552,6 @@ exports.deleteMember = async (req, res) => {
     session = await mongoose.startSession();
 
     let deletionSummary;
-
     await session.withTransaction(async () => {
       const member = await Member.findOne({
         _id: id,
@@ -567,54 +566,47 @@ exports.deleteMember = async (req, res) => {
         throw error;
       }
 
-      await incrementGymLock(
-        biometricLockId,
-        req.tenantId,
-        req.owner.businessId,
-        session
-      );
+      await incrementGymLock(biometricLockId, req.tenantId, req.owner.businessId, session);
 
       const payments = await Payment.find({
         tenantId: req.tenantId,
         memberId: member._id
-      })
-        .select('membershipId')
-        .session(session)
-        .lean();
-
+      }).select('membershipId').session(session).lean();
       const membershipRecords = await MemberMembership.find({
         tenantId: req.tenantId,
         memberId: member._id
-      })
-        .select('_id paidAmount')
-        .session(session)
-        .lean();
-
-      const membershipIds = new Set(
-        membershipRecords.map((membership) => membership._id.toString())
-      );
+      }).select('_id paidAmount').session(session).lean();
+      const membershipIds = new Set(membershipRecords.map(membership => membership._id.toString()));
       const retainedMembershipIdSet = new Set(
         payments
-          .map((payment) => payment.membershipId?.toString())
-          .filter((membershipId) => membershipId && membershipIds.has(membershipId))
+          .map(payment => payment.membershipId?.toString())
+          .filter(membershipId => membershipId && membershipIds.has(membershipId))
       );
-      membershipRecords.forEach((membership) => {
-        if (Number(membership.paidAmount || 0) > 0) {
-          retainedMembershipIdSet.add(membership._id.toString());
-        }
+      membershipRecords.forEach(membership => {
+        if (Number(membership.paidAmount || 0) > 0) retainedMembershipIdSet.add(membership._id.toString());
       });
       const retainedMembershipIds = [...retainedMembershipIdSet];
+
+      const trashItem = await createTrashRecord({
+        req,
+        modelName: 'Member',
+        record: member,
+        recordName: member.fullName,
+        restoreMode: 'none',
+        permanentDeleteAllowed: false,
+        permanentDeleteRestriction: 'Member deletion removes biometric and operational records; this entry cannot be restored or permanently deleted here.',
+        reason: req.body?.reason,
+        session
+      });
 
       const attendanceResult = await Attendance.deleteMany({
         tenantId: req.tenantId,
         memberId: member._id
       }).session(session);
-
       const biometricResult = await BiometricEnrollment.deleteMany({
         tenantId: req.tenantId,
         memberId: member._id
       }).session(session);
-
       const biometricCredentialResult = await BiometricCredential.updateMany({
         tenantId: req.tenantId,
         businessId: member.businessId,
@@ -630,23 +622,13 @@ exports.deleteMember = async (req, res) => {
         },
         $unset: { encryptedTemplate: 1 }
       }).session(session);
-
-      const membershipFilter = {
-        tenantId: req.tenantId,
-        memberId: member._id
-      };
-
+      const membershipFilter = { tenantId: req.tenantId, memberId: member._id };
       if (retainedMembershipIds.length > 0) {
         membershipFilter._id = {
-          $nin: retainedMembershipIds.map(
-            (membershipId) => new mongoose.Types.ObjectId(membershipId)
-          )
+          $nin: retainedMembershipIds.map(membershipId => new mongoose.Types.ObjectId(membershipId))
         };
       }
-
-      const membershipResult = await MemberMembership.deleteMany(
-        membershipFilter
-      ).session(session);
+      const membershipResult = await MemberMembership.deleteMany(membershipFilter).session(session);
 
       member.fullName = 'Deleted member';
       member.phone = `DELETED-${member._id}`;
@@ -660,23 +642,19 @@ exports.deleteMember = async (req, res) => {
       member.qrTokenHash = null;
       member.deletedAt = new Date();
       await member.save({ session });
-
-      await MemberDeletionAudit.create(
-        [{
-          tenantId: req.tenantId,
-          deletedMemberId: member._id,
-          actorId: req.owner._id,
-          retainedPaymentCount: payments.length,
-          retainedMembershipCount: retainedMembershipIds.length,
-          deletedAttendanceCount: attendanceResult.deletedCount || 0,
-          deletedBiometricEnrollmentCount: biometricResult.deletedCount || 0,
-          revokedBiometricCredentialCount: biometricCredentialResult.modifiedCount || 0,
-          deletedMembershipCount: membershipResult.deletedCount || 0
-        }],
-        { session }
-      );
-
+      await MemberDeletionAudit.create([{
+        tenantId: req.tenantId,
+        deletedMemberId: member._id,
+        actorId: req.owner._id,
+        retainedPaymentCount: payments.length,
+        retainedMembershipCount: retainedMembershipIds.length,
+        deletedAttendanceCount: attendanceResult.deletedCount || 0,
+        deletedBiometricEnrollmentCount: biometricResult.deletedCount || 0,
+        revokedBiometricCredentialCount: biometricCredentialResult.modifiedCount || 0,
+        deletedMembershipCount: membershipResult.deletedCount || 0
+      }], { session });
       deletionSummary = {
+        trashItemId: trashItem._id,
         retainedPaymentCount: payments.length,
         retainedMembershipCount: retainedMembershipIds.length,
         deletedAttendanceCount: attendanceResult.deletedCount || 0,
@@ -688,6 +666,7 @@ exports.deleteMember = async (req, res) => {
     return res.status(200).json({
       success: true,
       message: 'Member profile and eligible operational data were deleted',
+      trashItemId: deletionSummary.trashItemId,
       retainedFinancialRecords: {
         payments: deletionSummary.retainedPaymentCount,
         memberships: deletionSummary.retainedMembershipCount
@@ -711,14 +690,11 @@ exports.deleteMember = async (req, res) => {
       });
     }
 
-    if (
-      error.code === 20 ||
-      error.codeName === 'IllegalOperation' ||
-      error.message?.includes('Transaction numbers are only allowed')
-    ) {
+    if (error.code === 20 || error.codeName === 'IllegalOperation' ||
+        error.message?.includes('Transaction numbers are only allowed')) {
       return res.status(503).json({
         success: false,
-        message: 'Safe member deletion requires MongoDB transaction support'
+        message: 'Moving this member to the Recycle Bin requires MongoDB transaction support'
       });
     }
 
@@ -727,9 +703,7 @@ exports.deleteMember = async (req, res) => {
       message: 'Unable to delete member'
     });
   } finally {
-    if (session) {
-      await session.endSession();
-    }
+    if (session) await session.endSession();
   }
 };
 

@@ -6,6 +6,8 @@ const Business = require('../models/Business');
 const Expense = require('../models/Expense');
 const ExpenseAudit = require('../models/ExpenseAudit');
 const ExpenseCategory = require('../models/ExpenseCategory');
+const TrashItem = require('../models/TrashItem');
+const { createTrashRecord } = require('../services/trashService');
 const {
   DEFAULT_EXPENSE_CATEGORIES,
   PAYMENT_METHODS,
@@ -454,6 +456,7 @@ exports.archiveExpense = async (req, res) => {
   const session = await mongoose.startSession();
   try {
     let archived;
+    let trashItem;
     await session.withTransaction(async () => {
       const expense = await Expense.findOne({
         _id: req.params.id,
@@ -477,12 +480,28 @@ exports.archiveExpense = async (req, res) => {
         before,
         after: expenseSnapshot(expense)
       }], { session });
+      if (req.recycleBinDelete) {
+        trashItem = await createTrashRecord({
+          req,
+          modelName: 'Expense',
+          record: expense,
+          recordName: expense.title,
+          restoreMode: 'soft',
+          permanentDeleteAllowed: false,
+          permanentDeleteRestriction: 'Expense and financial audit history must be retained.',
+          reason: req.body?.reason,
+          session
+        });
+      }
       archived = expense;
     });
     if (!archived) return res.status(404).json({ success: false, message: 'Active expense not found' });
     return res.json({
       success: true,
-      message: 'Expense archived. Its history and payment records are retained.',
+      message: req.recycleBinDelete
+        ? 'Expense moved to the Recycle Bin. Its financial history is retained.'
+        : 'Expense archived. Its history and payment records are retained.',
+      trashItemId: trashItem?._id,
       expense: serializeExpense(archived)
     });
   } catch (error) {
@@ -493,7 +512,10 @@ exports.archiveExpense = async (req, res) => {
   }
 };
 
-exports.deleteExpense = exports.archiveExpense;
+exports.deleteExpense = (req, res) => {
+  req.recycleBinDelete = true;
+  return exports.archiveExpense(req, res);
+};
 
 exports.restoreExpense = async (req, res) => {
   if (!validId(req.params.id)) return res.status(400).json({ success: false, message: 'Invalid expense ID' });
@@ -527,6 +549,12 @@ exports.restoreExpense = async (req, res) => {
         before,
         after: expenseSnapshot(expense)
       }], { session });
+      await TrashItem.deleteOne({
+        tenantId: req.tenantId,
+        businessId: req.owner.businessId,
+        originalModel: 'Expense',
+        originalId: expense._id
+      }).session(session);
       restored = expense;
     });
     if (!restored) return res.status(404).json({ success: false, message: 'Archived expense not found' });

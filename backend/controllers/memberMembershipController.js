@@ -53,7 +53,8 @@ const assignMembership = async (req, res) => {
     const plan = await MembershipPlan.findOne({
       _id: planId,
       tenantId: req.tenantId,
-      status: 'Active'
+      status: 'Active',
+      deletedAt: null
     });
 
     if (!plan) {

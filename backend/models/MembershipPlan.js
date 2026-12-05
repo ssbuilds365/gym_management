@@ -55,6 +55,11 @@ const membershipPlanSchema = new mongoose.Schema(
       default: 'Active'
     },
 
+    deletedAt: {
+      type: Date,
+      default: null
+    },
+
     createdBy: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'Owner',
@@ -65,5 +70,6 @@ const membershipPlanSchema = new mongoose.Schema(
 );
 
 membershipPlanSchema.index({ tenantId: 1, planName: 1 });
+membershipPlanSchema.index({ tenantId: 1, businessId: 1, deletedAt: 1, createdAt: -1 });
 
 module.exports = mongoose.model('MembershipPlan', membershipPlanSchema);

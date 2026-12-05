@@ -88,12 +88,14 @@ const enquirySchema = new mongoose.Schema({
   trials: { type: [trialSchema], default: [] },
   convertedMemberId: { type: mongoose.Schema.Types.ObjectId, ref: 'Member', default: null },
   convertedAt: { type: Date, default: null },
+  deletedAt: { type: Date, default: null },
   createdBy: { type: mongoose.Schema.Types.ObjectId, ref: 'Owner', required: true },
   updatedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'Owner', default: null }
 }, { timestamps: true });
 
 enquirySchema.index({ tenantId: 1, normalizedPhone: 1 }, { unique: true });
 enquirySchema.index({ tenantId: 1, businessId: 1, createdAt: -1 });
+enquirySchema.index({ tenantId: 1, businessId: 1, deletedAt: 1, createdAt: -1 });
 enquirySchema.index({ tenantId: 1, businessId: 1, status: 1, createdAt: -1 });
 enquirySchema.index({ tenantId: 1, businessId: 1, nextFollowUpAt: 1 });
 enquirySchema.index({ tenantId: 1, businessId: 1, planId: 1 });

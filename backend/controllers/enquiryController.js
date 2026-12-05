@@ -4,6 +4,7 @@ const Member = require('../models/Member');
 const MembershipPlan = require('../models/MembershipPlan');
 const TrainerStaff = require('../models/TrainerStaff');
 const Business = require('../models/Business');
+const { createTrashRecord } = require('../services/trashService');
 const { getDashboardPeriods } = require('../utils/dashboardPeriods');
 const { DEFAULT_TIME_ZONE, isValidTimeZone } = require('../utils/membershipExpiry');
 const {
@@ -26,7 +27,8 @@ const contextFor = (req) => ({
 const enquiryFilter = (req, id) => ({
   ...(id ? { _id: id } : {}),
   tenantId: req.tenantId,
-  businessId: req.owner.businessId || req.tenantId
+  businessId: req.owner.businessId || req.tenantId,
+  deletedAt: null
 });
 
 const isValidId = (id) => mongoose.Types.ObjectId.isValid(id);
@@ -54,7 +56,8 @@ const validateReferences = async ({
       _id: planId,
       tenantId,
       businessId,
-      status: 'Active'
+      status: 'Active',
+      deletedAt: null
     }).select('_id').lean();
     if (!plan) return 'Membership plan not found or inactive';
   }
@@ -437,15 +440,46 @@ exports.updateEnquiry = async (req, res) => {
 };
 
 exports.deleteEnquiry = async (req, res) => {
+  const session = await mongoose.startSession();
   try {
     if (!isValidId(req.params.id)) {
       return res.status(400).json({ success: false, message: 'Invalid enquiry ID' });
     }
-    const enquiry = await Enquiry.findOneAndDelete(enquiryFilter(req, req.params.id));
-    if (!enquiry) return res.status(404).json({ success: false, message: 'Enquiry not found' });
-    return res.status(200).json({ success: true, message: 'Enquiry deleted successfully' });
+    let trashItem;
+    await session.withTransaction(async () => {
+      const enquiry = await Enquiry.findOne(enquiryFilter(req, req.params.id)).session(session);
+      if (!enquiry) {
+        const error = new Error('Enquiry not found');
+        error.status = 404;
+        throw error;
+      }
+      enquiry.deletedAt = new Date();
+      await enquiry.save({ session });
+      const converted = Boolean(enquiry.convertedMemberId || enquiry.status === 'CONVERTED');
+      trashItem = await createTrashRecord({
+        req,
+        modelName: 'Enquiry',
+        record: enquiry,
+        recordName: enquiry.fullName,
+        restoreMode: 'soft',
+        permanentDeleteAllowed: !converted,
+        permanentDeleteRestriction: converted
+          ? 'Converted enquiries are retained with their member history.'
+          : '',
+        reason: req.body?.reason,
+        session
+      });
+    });
+    return res.status(200).json({
+      success: true,
+      message: 'Enquiry moved to the Recycle Bin.',
+      trashItemId: trashItem?._id
+    });
   } catch (error) {
+    if (error.status) return res.status(error.status).json({ success: false, message: error.message });
     return respondError(res, error, 'Unable to delete enquiry');
+  } finally {
+    await session.endSession();
   }
 };
 

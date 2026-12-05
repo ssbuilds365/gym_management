@@ -1,7 +1,7 @@
 import { ChangeDetectorRef, Component, EventEmitter, OnInit, Output } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
-import { finalize, forkJoin, switchMap } from 'rxjs';
+import { Observable, finalize, forkJoin, switchMap } from 'rxjs';
 import {
   DatabaseManagementAuditEntry,
   DatabaseCollection,
@@ -12,6 +12,8 @@ import {
   ManagementCategory,
   ManagementFilters,
   ManagementRecord,
+  TrashPermanentDeleteResponse,
+  TrashRecord,
   TenantStorageSummary
 } from '../../services/database-management';
 
@@ -69,6 +71,38 @@ export class DatabaseStorage implements OnInit {
   history: DatabaseManagementAuditEntry[] = [];
   historyPage = 1;
   historyTotal = 0;
+  activeStorageTab: 'overview' | 'recycle-bin' = 'overview';
+  trashRecords: TrashRecord[] = [];
+  trashLoading = false;
+  trashCountLoaded = false;
+  trashError = '';
+  trashSuccess = '';
+  trashPage = 1;
+  trashTotal = 0;
+  trashPermanentDeleteCount = 0;
+  readonly trashPageSize = 20;
+  trashSearch = '';
+  trashType = '';
+  trashDateFrom = '';
+  trashDateTo = '';
+  selectedTrashIds = new Set<string>();
+  trashBusyId = '';
+  trashDeleting = false;
+  trashDeleteMode: 'single' | 'selected' | 'all' | null = null;
+  pendingTrashIds: string[] = [];
+  trashDeleteReason = '';
+  trashDeleteConfirmation = '';
+  readonly trashTypes = [
+    { value: 'Member', label: 'Members' },
+    { value: 'Expense', label: 'Expenses' },
+    { value: 'Enquiry', label: 'Enquiries' },
+    { value: 'MembershipPlan', label: 'Membership plans' },
+    { value: 'TrainerStaff', label: 'Trainers & staff' },
+    { value: 'TrainerSession', label: 'Training sessions' },
+    { value: 'TrainerSessionSchedule', label: 'Session schedules' },
+    { value: 'PersonalNote', label: 'Personal notes' },
+    { value: 'Feedback', label: 'Feedback' }
+  ];
 
   constructor(
     private readonly databaseManagement: DatabaseManagementService,
@@ -116,6 +150,20 @@ export class DatabaseStorage implements OnInit {
 
   get totalManagementPages(): number {
     return Math.max(1, Math.ceil(this.managementTotal / this.managementPageSize));
+  }
+
+  get totalTrashPages(): number {
+    return Math.max(1, Math.ceil(this.trashTotal / this.trashPageSize));
+  }
+
+  get selectedTrashCount(): number {
+    return this.selectedTrashIds.size;
+  }
+
+  get trashDeleteTitle(): string {
+    if (this.trashDeleteMode === 'single') return 'Permanently delete this record?';
+    if (this.trashDeleteMode === 'selected') return `Permanently delete ${this.pendingTrashIds.length} selected record(s)?`;
+    return 'Empty the Recycle Bin?';
   }
 
   get managementStatuses(): string[] {
@@ -209,6 +257,187 @@ export class DatabaseStorage implements OnInit {
 
   openWorkflow(menu: string | null): void {
     if (menu) this.navigateToMenu.emit(menu);
+  }
+
+  setStorageTab(tab: 'overview' | 'recycle-bin'): void {
+    this.activeStorageTab = tab;
+    if (tab === 'recycle-bin') this.loadTrash();
+  }
+
+  loadTrash(): void {
+    this.trashLoading = true;
+    this.trashError = '';
+    this.databaseManagement.getTrashRecords(this.trashPage, {
+      ...(this.trashSearch.trim() ? { search: this.trashSearch.trim() } : {}),
+      ...(this.trashType ? { type: this.trashType } : {}),
+      ...(this.trashDateFrom ? { from: this.trashDateFrom } : {}),
+      ...(this.trashDateTo ? { to: this.trashDateTo } : {})
+    })
+      .pipe(finalize(() => {
+        this.trashLoading = false;
+        this.changeDetector.markForCheck();
+      }))
+      .subscribe({
+        next: response => {
+          this.trashRecords = response.records;
+          this.trashTotal = response.total;
+          this.trashCountLoaded = true;
+          this.trashPermanentDeleteCount = response.permanentDeleteCount;
+          this.trashPage = response.page;
+        },
+        error: error => {
+          console.error('Recycle Bin loading error:', error);
+          this.trashError = error.error?.message || 'Unable to load the Recycle Bin.';
+        }
+      });
+  }
+
+  applyTrashFilters(): void {
+    this.trashPage = 1;
+    this.selectedTrashIds.clear();
+    this.trashSuccess = '';
+    this.loadTrash();
+  }
+
+  goToTrashPage(page: number): void {
+    if (page < 1 || page > this.totalTrashPages || page === this.trashPage) return;
+    this.trashPage = page;
+    this.selectedTrashIds.clear();
+    this.loadTrash();
+  }
+
+  onTrashSelection(id: string, event: Event): void {
+    const target = event.target;
+    if (!(target instanceof HTMLInputElement)) return;
+    if (target.checked) {
+      if (this.selectedTrashIds.size >= 100) {
+        this.trashError = 'Select no more than 100 records per permanent-delete request.';
+        target.checked = false;
+        return;
+      }
+      this.selectedTrashIds.add(id);
+    } else {
+      this.selectedTrashIds.delete(id);
+    }
+    this.trashError = '';
+  }
+
+  toggleVisibleTrash(event: Event): void {
+    const target = event.target;
+    if (!(target instanceof HTMLInputElement)) return;
+    const eligible = this.trashRecords.filter(record => record.permanentDeleteAllowed);
+    const newSelections = eligible.filter(record => !this.selectedTrashIds.has(record._id)).length;
+    if (target.checked && this.selectedTrashIds.size + newSelections > 100) {
+      this.trashError = 'Select no more than 100 records per permanent-delete request.';
+      target.checked = false;
+      return;
+    }
+    for (const record of eligible) {
+      if (target.checked) this.selectedTrashIds.add(record._id);
+      else this.selectedTrashIds.delete(record._id);
+    }
+    this.trashError = '';
+  }
+
+  restoreTrashRecord(record: TrashRecord): void {
+    if (record.restoreMode === 'none' || this.trashBusyId || this.trashDeleting) return;
+    this.trashBusyId = record._id;
+    this.trashError = '';
+    this.trashSuccess = '';
+    this.databaseManagement.restoreTrashRecord(record._id)
+      .pipe(finalize(() => {
+        this.trashBusyId = '';
+        this.changeDetector.markForCheck();
+      }))
+      .subscribe({
+        next: response => {
+          this.trashSuccess = response.message;
+          this.selectedTrashIds.delete(record._id);
+          this.loadTrash();
+          this.historyPage = 1;
+          this.history = [];
+          this.loadHistory();
+        },
+        error: error => {
+          console.error('Recycle Bin restore error:', error);
+          this.trashError = error.error?.message || 'Unable to restore this record.';
+        }
+      });
+  }
+
+  requestTrashDelete(mode: 'single' | 'selected' | 'all', id?: string): void {
+    if (this.trashDeleting) return;
+    this.pendingTrashIds = mode === 'single' && id
+      ? [id]
+      : mode === 'selected'
+        ? [...this.selectedTrashIds]
+        : [];
+    if (mode === 'single' && !id) return;
+    if (mode === 'selected' && !this.pendingTrashIds.length) return;
+    if (mode === 'all' && this.trashPermanentDeleteCount === 0) return;
+    this.trashDeleteMode = mode;
+    this.trashDeleteReason = '';
+    this.trashDeleteConfirmation = '';
+  }
+
+  closeTrashDeleteConfirmation(): void {
+    if (this.trashDeleting) return;
+    this.trashDeleteMode = null;
+    this.pendingTrashIds = [];
+  }
+
+  confirmTrashDelete(): void {
+    if (!this.trashDeleteMode || this.trashDeleting
+        || this.trashDeleteConfirmation !== 'DELETE'
+        || this.trashDeleteReason.trim().length < 8) return;
+    const reason = this.trashDeleteReason.trim();
+    const confirmation = this.trashDeleteConfirmation;
+    let request: Observable<TrashPermanentDeleteResponse>;
+    if (this.trashDeleteMode === 'single') {
+      request = this.databaseManagement.permanentlyDeleteTrashRecord(
+        this.pendingTrashIds[0], reason, confirmation
+      );
+    } else if (this.trashDeleteMode === 'selected') {
+      request = this.databaseManagement.permanentlyDeleteTrashRecords(
+        this.pendingTrashIds, reason, confirmation
+      );
+    } else {
+      request = this.databaseManagement.emptyTrash(reason, confirmation);
+    }
+    this.trashDeleting = true;
+    this.trashError = '';
+    this.trashSuccess = '';
+    request.pipe(finalize(() => {
+      this.trashDeleting = false;
+      this.changeDetector.markForCheck();
+    })).subscribe({
+      next: response => this.finishTrashDelete(response),
+      error: error => {
+        console.error('Permanent Recycle Bin deletion error:', error);
+        this.trashError = error.error?.message || 'Unable to permanently delete the selected records.';
+      }
+    });
+  }
+
+  private finishTrashDelete(response: TrashPermanentDeleteResponse): void {
+    const retained = response.retainedCount || 0;
+    const failureMessage = response.results.find(result => !result.success)?.message;
+    this.trashSuccess = `${response.deletedCount} record${response.deletedCount === 1 ? '' : 's'} permanently deleted.`
+      + (retained ? ` ${retained} protected record${retained === 1 ? ' was' : 's were'} retained.` : '');
+    this.selectedTrashIds.clear();
+    this.pendingTrashIds = [];
+    this.trashDeleteMode = null;
+    this.trashDeleteReason = '';
+    this.trashDeleteConfirmation = '';
+    this.loadTrash();
+    if (failureMessage) this.trashError = `Some records were retained: ${failureMessage}`;
+    this.historyPage = 1;
+    this.history = [];
+    this.loadHistory();
+  }
+
+  trashTypeLabel(modelName: string): string {
+    return this.trashTypes.find(type => type.value === modelName)?.label || modelName;
   }
 
   manageCollection(collection: DatabaseCollection): void {
@@ -473,7 +702,7 @@ export class DatabaseStorage implements OnInit {
   }
 
   private finishDeletion(count: number, message: string): void {
-    this.managementSuccess = `${count} record${count === 1 ? '' : 's'} deleted. ${message}`;
+    this.managementSuccess = `${count} record${count === 1 ? '' : 's'} processed. ${message}`;
     this.selectedIds.clear();
     this.preview = null;
     this.previewError = '';
@@ -481,6 +710,7 @@ export class DatabaseStorage implements OnInit {
     this.historyPage = 1;
     this.history = [];
     this.loadHistory();
+    this.loadTrash();
     this.refresh();
   }
 
