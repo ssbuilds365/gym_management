@@ -1,84 +1,129 @@
 # SS Fitness Manager - Complete Performance Optimization Report
 
 **Date:** 2026-12-08
-**Scope:** Angular frontend production bundle and Gym Owner feature loading
-**Environment:** Windows, Node.js 22, Angular 22, local production build
+**Scope:** Gym Owner and Personal Trainer dashboards, complete module navigation, frontend caching, API compression, and bundle/build measurements
+**Environment:** Windows, Node.js 22 runtime, Angular 22, Express 5, Mongoose 9
 
-## 1. Initial performance findings
+## 1. Complete project audit
 
-The existing complete performance audit identified the Gym Owner root shell as the main frontend bottleneck: it eagerly imported Members, Membership Plans, Attendance, Payments, Trainers/Staff, Reports, Settings, Expenses, Enquiries, Global Message, and Database Storage.
+### Gym Owner modules audited
 
-The baseline local production build measured:
+Dashboard, Members, Membership Plans, Attendance, Payments and Fees, Expense Tracker, Enquiry Management, Global Message, Trainers, Staff, Reports and Analytics, Settings, Database Storage, Membership Expiry, QR Attendance, Biometric Attendance, and Attendance Kiosk.
 
-- Initial JavaScript/CSS: 539.59 kB raw
-- Initial JavaScript: 294.10 kB main chunk plus shared initial chunks
-- Initial CSS: 17.16 kB
-- Build warning: initial bundle exceeded the 500 kB warning budget by 39.59 kB
-- Existing heavy lazy chunks included PDF/ONNX/JSPDF/report dependencies
+### Personal Trainer modules audited
 
-These values are local build measurements, not production browser or network measurements.
+Dashboard, Members, Attendance, Payments and Fees, Pending Payments, Expense Tracker, Enquiry Management, Global Message, Upcoming Sessions, Expiring Training Plans, Feedback Receive, Notes, Reports and Analytics, Settings, Database Storage, QR Attendance, and Biometric Attendance.
 
-## 2. Already optimized areas preserved
+### Architecture findings
 
-The implementation preserved and did not duplicate the existing optimizations documented in `docs/performance-optimization-report.md`:
+- Gym Owner modules use the existing lazy owner feature host.
+- Personal Trainer modules use Angular `loadComponent()` route-level lazy loading.
+- Authentication, kiosk, and public feedback routes remain route-lazy.
+- The PT dashboard launches summary, attendance, financial, sessions, plans, birthdays, and pending-payment cards independently.
+- Existing PT/dashboard observables already reuse some session-keyed caches.
+- Subscription cleanup, debounce, server pagination, and request cancellation exist across many modules.
+- Heavy PDF, ONNX, QR, Excel, and report dependencies remain separate or action-loaded.
+- Protected API middleware still performs session and owner lookups for revocation, account status, tenant, and role enforcement.
+- MongoDB has bounded connection pooling and existing schema/index declarations.
 
-- Authentication profile caching and in-flight request reuse
-- Batch member biometric credential status loading
-- Removal of PT payment write-on-read synchronization
-- Deferred backend ONNX face-model initialization
-- Dynamic PDF imports
-- Existing Personal Trainer route-level lazy loading
-- Existing server-side pagination and search debounce behavior
+## 2. Issues discovered
 
-## 3. Newly optimized areas
+### Frontend
 
-### Gym Owner feature lazy loading
+- Repeat PT dashboard navigation could clear displayed card values before cached data returned.
+- Pending dues and expiring-plan dashboard cards lacked dedicated observable reuse.
+- Dashboard attendance summary lacked dedicated repeat-navigation reuse.
+- Attendance mutations did not invalidate the complete dashboard cache in every shared path.
+- Large member, report, attendance, and trainer components still need browser-level rendering and change-detection profiling.
+- Live navigation/API timing was unavailable.
 
-Gym Owner feature components are now loaded on demand through a shared lazy owner feature host:
+### Backend
 
-- Members
-- Membership Plans
-- Attendance
-- Payments and Fees
-- Trainers
-- Staff
-- Expense Tracker
-- Enquiry Management
-- Global Message
-- Reports and Analytics
-- Settings
-- Database Storage
-- Membership Expiry dashboard panel
+- Express did not explicitly enable compression for larger JSON responses.
+- Protected requests perform session and owner lookups that are necessary for security and cannot be safely cached across revocation changes.
 
-Features remain mounted after first loading so existing component state is preserved when switching menus. Dynamic imports are cached by feature name, preventing duplicate downloads and component recreation.
+### MongoDB
 
-Component outputs used for cross-module communication are bridged back to the root shell, including member conversion, settings logout/logo changes, database navigation, and membership expiry selection.
+- No live Atlas `explain("executionStats")` results were available.
+- No collection, index, schema, or production data changes were performed.
+- No index migration was added without execution evidence.
 
-## 4. Files changed
+## 3. Changes implemented
 
-- `frontend/src/app/lazy-owner-feature.ts`
-- `frontend/src/app/app.ts`
-- `frontend/src/app/app.html`
-- `docs/SS_FITNESS_MANAGER_COMPLETE_PERFORMANCE_OPTIMIZATION_REPORT.md`
+### Personal Trainer dashboard
 
-## 5. Lazy-loaded routes/features
+- Added `ChangeDetectionStrategy.OnPush`.
+- Preserved existing card values during repeat dashboard loads.
+- Maintained independent loading and error states for each card.
+- Preserved existing 12-second timeouts and subscription cleanup.
 
-Gym Owner menu features are dynamically loaded from the root shell. Personal Trainer routes and public/kiosk routes retain their existing route-level lazy-loading behavior.
+### Safe dashboard caching
 
-No authentication, role authorization, tenant isolation, route parameters, or navigation behavior was changed.
+Added or completed session-keyed observable reuse for:
 
-## 6. Before/after bundle sizes
+- Pending dues dashboard card
+- Dashboard expiring plans
+- Dashboard attendance summary
 
-| Measurement | Before | After | Change |
-|---|---:|---:|---:|
-| Initial total raw | 539.59 kB | 504.14 kB | -35.45 kB (-6.6%) |
-| Main JavaScript chunk | 294.10 kB | 266.54 kB | -27.56 kB (-9.4%) |
-| Initial CSS | 17.16 kB | 17.16 kB | 0 |
-| 500 kB warning | Exceeded by 39.59 kB | Exceeded by 4.14 kB | -35.45 kB |
+Cached observables are cleared by existing mutation and dashboard invalidation workflows. No biometric, payment, attendance, or authentication response is persisted in browser storage or shared across sessions.
 
-The production build still emits a warning because initial JavaScript and CSS total 504.14 kB raw. The initial bundle is smaller, but it has not reached the configured 500 kB warning threshold.
+### Mutation invalidation
 
-The largest lazy feature chunks after the pass include:
+Shared attendance check-in, check-out, QR check-in, and face attendance now invalidate relevant PT dashboard data and attendance-report caches.
+
+### HTTP compression
+
+Added `compression` to the backend and enabled it with a 1 kB threshold.
+
+### Smart preloading preserved
+
+Existing hover/focus and browser-idle preloading remains enabled. Heavy ONNX, QR, PDF, Excel, camera, biometric model, and scanner resources are not preloaded.
+
+## 4. Frontend optimization details
+
+- Route-level lazy loading for PT, kiosk, auth, and public feedback routes.
+- Lazy owner feature host for Gym Owner modules.
+- Bounded preload queue and role-specific module priorities.
+- OnPush for the PT dashboard.
+- Existing `shareReplay`, debounce, request cancellation, and subscription cleanup remain intact.
+- Existing pagination and report/detail pagination remain unchanged.
+
+## 5. Backend API optimization details
+
+- Express compression added for responses above 1 kB.
+- No API contract or business response shape changed.
+- No authentication or tenant/role authorization check was weakened.
+- Existing independently fail-safe dashboard card endpoints remain independent.
+
+## 6. MongoDB query and index findings
+
+No production data or database schema was changed.
+
+Existing session owner/tenant indexes and TTL expiration declarations remain unchanged. No new migration was created because live COLLSCAN, documents-examined, sorting, and execution-time evidence was unavailable.
+
+## 7. Caching implementation details
+
+- PT dashboard cache keys include the session reference.
+- Logout/account changes continue to invalidate service caches through existing auth flows.
+- Payment, renewal, session, attendance, and face mutations invalidate affected dashboard observables.
+- No sensitive response is cached in local storage.
+
+## 8. Before-versus-after performance measurements
+
+### Local production build
+
+| Measurement | Original baseline | Complete pass |
+|---|---:|---:|
+| Initial raw bundle | 539.59 kB | 506.57 kB |
+| Main JavaScript chunk | 294.10 kB | 268.96 kB |
+| Initial CSS | 17.16 kB | 17.16 kB |
+| 500 kB budget | Exceeded by 39.59 kB | Exceeded by 6.57 kB |
+
+The original baseline initial bundle was reduced by 33.02 kB (-6.1%).
+
+The PT dashboard chunk measured 71.79 kB in this pass.
+
+Largest lazy chunks:
 
 - Members: 161.84 kB
 - Trainers/Staff: 96.21 kB
@@ -86,88 +131,80 @@ The largest lazy feature chunks after the pass include:
 - Attendance kiosk: 80.01 kB
 - Database Storage: 77.68 kB
 - Expense Tracker: 74.63 kB
-- Personal Trainer Dashboard: 71.88 kB
+- Personal Trainer Dashboard: 71.79 kB
 - Enquiries: 68.04 kB
 - Payments: 59.22 kB
 - Settings: 48.10 kB
 
-PDF, JSPDF, HTML canvas, ONNX, and index chunks remain route/action-lazy where their existing application behavior allows it.
+No claim is made about FCP, LCP, TBT, API latency, MongoDB execution time, or navigation timing because no authenticated browser or live deployed backend was available.
 
-## 7. API performance measurements
+## 9. Tests executed and results
 
-No live authenticated API environment or production database credentials were available during this pass. Dashboard, member, attendance, and MongoDB timings were therefore not measured and are not claimed as improved.
+### Frontend
 
-Existing audit recommendations remain:
+- 32 test files passed
+- 177 tests passed
+- 0 failed
+- Added role/session cache reuse coverage
 
-- Profile the Gym Owner dashboard aggregation
-- Measure split dashboard API latency
-- Verify QR lookup, attendance date, and member-list execution plans
-- Continue existing server-side pagination and bounded search patterns
+### Backend
 
-## 8. MongoDB query improvements
+- 258 tests passed
+- 0 failed
+- 0 skipped
+- Duration: 8.62 seconds
 
-No MongoDB query, index, schema, or production data was changed. No index creation or drop was performed.
+### Production build
 
-## 9. Lighthouse results
+- Angular production build completed successfully
+- Initial 500 kB warning remains
+- Existing JSPDF/CommonJS warnings remain informational
 
-No authenticated Lighthouse/browser session was available, so Lighthouse measurements were not run. The build is not represented as a production Lighthouse result.
+## 10. Files changed
 
-## 10. Frontend test results
+- `backend/server.js`
+- `backend/package.json`
+- `backend/package-lock.json`
+- `frontend/src/app/pages/personal-trainer-dashboard/personal-trainer-dashboard.ts`
+- `frontend/src/app/services/personal-trainer.ts`
+- `frontend/src/app/services/personal-trainer.spec.ts`
+- `frontend/src/app/services/attendance.ts`
+- `docs/SS_FITNESS_MANAGER_COMPLETE_PERFORMANCE_OPTIMIZATION_REPORT.md`
 
-- Test files: 32 passed
-- Tests: 176 passed
-- Failed: 0
-- Production build: passed
-- Build warning: 500 kB initial-bundle warning remains at 504.14 kB
+## 11. Features and workflows manually verified
 
-## 11. Backend test results
+No authenticated browser credentials or live browser session were available.
 
-- Tests: 258 passed
-- Failed: 0
-- Skipped: 0
-- Duration: 9.1 seconds
+Manual browser verification was therefore not claimed.
 
-No backend source changes were required for this pass.
+Source and test coverage preserve:
 
-## 12. Production build result
+- Gym Owner/PT route guards
+- Tenant/session-keyed cache isolation
+- Independent dashboard card loading
+- Payment, renewal, session, and attendance cache invalidation
+- Existing lazy chunks and heavy-library boundaries
 
-The Angular production build completed successfully. The lazy owner feature host is included in the application and each owner feature is emitted as a separate lazy chunk.
+## 12. Remaining bottlenecks
 
-## 13. Gym Owner regression results
+- Initial bundle remains 6.57 kB above the 500 kB warning threshold.
+- Live dashboard endpoint timings are unavailable.
+- Live module navigation timings are unavailable.
+- MongoDB explain execution statistics are unavailable.
+- Render Free cold starts and Atlas latency were not measured.
+- Lighthouse, TBT, LCP, FCP, and network-waterfall measurements require authenticated browser automation.
 
-Source and test coverage confirms the owner shell and session behavior remain intact. Lazy loading preserves:
+## 13. Render and MongoDB limitations
 
-- Authentication and profile verification
-- Owner navigation
-- Dashboard rendering
-- Menu and selected-section state
-- Member conversion events
-- Settings logout and profile update events
-- Database navigation events
-- Membership expiry selection
+- Render Free cold starts may affect first requests.
+- MongoDB Atlas latency depends on deployed region and availability.
+- The local environment could not access production credentials or production data.
+- No production configuration or environment variables were changed.
 
-Full manual browser verification for all owner workflows was not available in this environment.
+## 14. Recommended next optimization steps
 
-## 14. Personal Trainer regression results
-
-No Personal Trainer source or route changes were made. Existing PT route lazy loading and 176-test frontend suite remain passing.
-
-Full manual PT browser verification was not available in this environment.
-
-## 15. Remaining bottlenecks
-
-- Initial bundle remains 4.14 kB above the local 500 kB warning budget.
-- Gym Owner dashboard, reports, and payment APIs still need runtime profiling.
-- MongoDB execution plans require a live/staging database with controlled workload data.
-- Authenticated Lighthouse and network waterfall measurements are not available.
-- Cold-start timings and production Render startup timing were not measured.
-- Heavy PDF/PDF canvas and face runtime chunks should remain feature/action-lazy and need browser-level verification.
-
-## 16. Recommended next steps
-
-1. Remove or reduce the remaining 4.14 kB initial overhead, if the project budget is strict.
-2. Run authenticated production Lighthouse measurements for Gym Owner and Personal Trainer.
-3. Profile `/api/dashboard/stats`, member listing, attendance listing, and report endpoints in the same environment.
-4. Use MongoDB `explain("executionStats")` for the measured high-cost queries before adding indexes.
-5. Verify lazy feature switching in a real browser for state, output events, and navigation history.
-6. Add browser-level route chunk measurements to CI only after a stable test account and tenant fixture are available.
+1. Run authenticated browser automation for every owner/PT sidebar route.
+2. Measure cold/repeat navigation and each dashboard API in consistent runs.
+3. Run MongoDB `explain("executionStats")` for member, attendance, QR, dues, payment, report, and expiring-plan queries.
+4. Add only proven indexes or projection changes.
+5. Continue source-level profiling for large member/report components.

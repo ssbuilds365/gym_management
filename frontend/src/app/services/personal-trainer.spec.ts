@@ -49,6 +49,30 @@ describe('PersonalTrainerService dashboard cache', () => {
     expect(secondBirthdays.members[0].id).toBe('two');
   });
 
+  it('reuses pending and expiring dashboard cards per trainer session', () => {
+    localStorage.setItem('ssfm_session_reference', 'trainer-session-cache');
+
+    let pending: any;
+    let expiring: any;
+    service.getPendingDues({ limit: 1 }).subscribe(response => pending = response);
+    service.getDashboardExpiringPlans().subscribe(response => expiring = response);
+
+    httpTestingController.expectOne(request =>
+      request.url === `${environment.apiUrl}/personal-trainer/dues/pending`
+      && request.params.get('limit') === '1'
+    ).flush({ success: true, summary: { count: 2 } });
+    httpTestingController.expectOne(`${environment.apiUrl}/personal-trainer/dashboard/expiring-plans`)
+      .flush({ success: true, expiringPlans: [{ id: 'plan-1' }] });
+
+    let pendingAgain: any;
+    let expiringAgain: any;
+    service.getPendingDues({ limit: 1 }).subscribe(response => pendingAgain = response);
+    service.getDashboardExpiringPlans().subscribe(response => expiringAgain = response);
+
+    expect(pendingAgain.summary.count).toBe(2);
+    expect(expiringAgain.expiringPlans[0].id).toBe('plan-1');
+  });
+
   it('invalidates cached dashboard sessions after a session is created', () => {
     localStorage.setItem('ssfm_session_reference', 'trainer-session');
     let firstResponse: any;

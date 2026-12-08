@@ -19,13 +19,19 @@ export class AttendanceService {
   // Mark Check-in
   checkIn(data: any): Observable<any> {
     return this.http.post(`${this.apiUrl}/check-in`, data)
-      .pipe(tap(() => this.personalTrainerService.invalidateAttendanceReportCache()));
+      .pipe(tap(() => {
+        this.personalTrainerService.invalidateAttendanceReportCache();
+        this.personalTrainerService.invalidateDashboardCache();
+      }));
   }
 
   // Mark Check-out
   checkOut(memberId: string): Observable<any> {
     return this.http.post(`${this.apiUrl}/check-out`, { memberId })
-      .pipe(tap(() => this.personalTrainerService.invalidateAttendanceReportCache()));
+      .pipe(tap(() => {
+        this.personalTrainerService.invalidateAttendanceReportCache();
+        this.personalTrainerService.invalidateDashboardCache();
+      }));
   }
 
   // Get Daily Attendance
@@ -79,6 +85,9 @@ export class AttendanceService {
   return this.http.post(
     `${this.apiUrl}/qr-check-in`,
     { qrToken }
-  ).pipe(tap(() => this.personalTrainerService.invalidateAttendanceReportCache()));
+  ).pipe(tap(() => {
+    this.personalTrainerService.invalidateAttendanceReportCache();
+    this.personalTrainerService.invalidateDashboardCache();
+  }));
 }
 }

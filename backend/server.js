@@ -2,6 +2,7 @@
 const express = require('express');
 const cors = require('cors');
 const helmet = require('helmet');
+const compression = require('compression');
 
 const config = require('./config/env');
 const connectDB = require('./config/db');
@@ -22,6 +23,7 @@ configureProxyTrust(app, config.nodeEnv);
 
 // Security Middleware
 app.use(helmet());
+app.use(compression({ threshold: 1024 }));
 
 // CORS Configuration
 app.use(cors(buildCorsOptions(config.allowedOrigins)));

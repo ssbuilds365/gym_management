@@ -1,4 +1,5 @@
 import { CommonModule } from '@angular/common';
+import { ChangeDetectionStrategy } from '@angular/core';
 import { ChangeDetectorRef, Component, EventEmitter, Input, OnDestroy, OnInit, Output } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { PersonalTrainerService } from '../../services/personal-trainer';
@@ -24,6 +25,7 @@ const INITIAL_TRAINER_DATE = getTrainerDateParts();
 @Component({
   selector: 'app-personal-trainer-dashboard',
   standalone: true,
+  changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [CommonModule, FormsModule],
   templateUrl: './personal-trainer-dashboard.html',
   styleUrl: './personal-trainer-dashboard.scss'
@@ -151,7 +153,6 @@ export class PersonalTrainerDashboard implements OnInit, OnDestroy {
     this.summaryRequest?.unsubscribe();
     this.summaryLoading = true;
     this.summaryError = '';
-    this.summary = null;
     const request = this.service.getDashboardSummary()
       .pipe(timeout(12000), finalize(() => {
         this.summaryLoading = false;
@@ -174,7 +175,6 @@ export class PersonalTrainerDashboard implements OnInit, OnDestroy {
 
   loadAttendanceSummary(): void {
     this.attendanceSummaryRequest?.unsubscribe();
-    this.attendanceSummary = null;
     this.attendanceSummaryLoading = true;
     this.attendanceSummaryError = '';
     this.attendanceSummaryRequest = this.service.getDashboardAttendanceSummary()
@@ -206,7 +206,6 @@ export class PersonalTrainerDashboard implements OnInit, OnDestroy {
     }
     this.financialLoading = true;
     this.financialError = '';
-    this.financials = null;
     const request = this.service.getDashboardFinancials(this.period, this.fromDate, this.toDate, false)
       .pipe(timeout(12000), finalize(() => {
         this.financialLoading = false;
@@ -300,7 +299,6 @@ export class PersonalTrainerDashboard implements OnInit, OnDestroy {
 
   loadPendingPayments(): void {
     this.pendingRequest?.unsubscribe();
-    this.pendingSummary = null;
     this.pendingLoading = true;
     this.pendingError = '';
     this.pendingRequest = this.service.getPendingDues({ limit: 1 })

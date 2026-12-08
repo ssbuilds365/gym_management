@@ -41,7 +41,10 @@ export class PersonalTrainerService {
 
   facePTAttendance(action: 'check-in' | 'check-out', image: string): Observable<any> {
     return this.http.post(`${this.apiUrl}/biometric/face/${action}`, { image })
-      .pipe(tap(() => this.invalidateAttendanceReportCache()));
+      .pipe(tap(() => {
+        this.invalidateAttendanceReportCache();
+        this.invalidateDashboardCache();
+      }));
   }
 
   generateMonthlyDues(): Observable<any> {
@@ -59,13 +62,23 @@ export class PersonalTrainerService {
     sync?: boolean;
     includeSummary?: boolean;
   } = {}): Observable<any> {
+    const dashboardKey = filters.limit === 1
+      ? `${this.authService.getSessionReference()}:pending-dashboard`
+      : '';
+    if (dashboardKey) {
+      const cached = this.dashboardCache.get(dashboardKey);
+      if (cached) return cached;
+    }
     let params = new HttpParams();
     Object.entries(filters).forEach(([key, value]) => {
       if (value !== undefined && value !== '' && (value !== false || key === 'sync' || key === 'includeSummary')) {
         params = params.set(key, String(value));
       }
     });
-    return this.http.get(`${this.apiUrl}/dues/pending`, { params });
+    const request = this.http.get(`${this.apiUrl}/dues/pending`, { params })
+      .pipe(shareReplay({ bufferSize: 1, refCount: false }));
+    if (dashboardKey) this.dashboardCache.set(dashboardKey, request);
+    return request;
   }
 
   getPendingDueSummary(): Observable<any> {
@@ -102,7 +115,13 @@ export class PersonalTrainerService {
   }
 
   getDashboardAttendanceSummary(): Observable<any> {
-    return this.http.get(`${this.apiUrl}/dashboard/attendance-summary`);
+    const key = `${this.authService.getSessionReference()}:attendance-summary`;
+    const cached = this.dashboardCache.get(key);
+    if (cached) return cached;
+    const request = this.http.get(`${this.apiUrl}/dashboard/attendance-summary`)
+      .pipe(shareReplay({ bufferSize: 1, refCount: false }));
+    this.dashboardCache.set(key, request);
+    return request;
   }
 
   getDashboardFinancials(period = 'month', from = '', to = '', includePending = true): Observable<any> {
@@ -142,6 +161,11 @@ export class PersonalTrainerService {
     page?: number;
     limit?: number;
   } = {}): Observable<any> {
+    const key = `${this.authService.getSessionReference()}:expiring-plans`;
+    if (!Object.keys(options).length) {
+      const cached = this.dashboardCache.get(key);
+      if (cached) return cached;
+    }
     let params = new HttpParams();
     if (options.viewAll) params = params.set('viewAll', 'true');
     if (options.status) params = params.set('status', options.status);
@@ -149,7 +173,10 @@ export class PersonalTrainerService {
     if (options.search) params = params.set('search', options.search);
     if (options.page) params = params.set('page', options.page);
     if (options.limit) params = params.set('limit', options.limit);
-    return this.http.get(`${this.apiUrl}/dashboard/expiring-plans`, { params });
+    const request = this.http.get(`${this.apiUrl}/dashboard/expiring-plans`, { params })
+      .pipe(shareReplay({ bufferSize: 1, refCount: false }));
+    if (!Object.keys(options).length) this.dashboardCache.set(key, request);
+    return request;
   }
 
   listSessions(date = '', status = '', search = '', view: 'day' | 'week' = 'day'): Observable<any> {
