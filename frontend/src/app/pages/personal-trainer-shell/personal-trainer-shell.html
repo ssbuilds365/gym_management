@@ -19,6 +19,8 @@
         [routerLink]="['/trainer', item.path]"
         routerLinkActive="active"
         [routerLinkActiveOptions]="{ exact: true }"
+        (mouseenter)="preloadFeature(item.path)"
+        (focus)="preloadFeature(item.path)"
         (click)="mobileMenuOpen = false">
         <span>{{ item.icon }}</span>{{ item.label }}
       </a>

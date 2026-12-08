@@ -9,18 +9,13 @@ import { AuthService } from './services/auth';
 import { DashboardService } from './services/dashboard';
 import { AttendanceService } from './services/attendance';
 
-import { Members } from './pages/members/members';
-import { MembershipPlans } from './pages/membership-plans/membership-plans';
-import { Attendance } from './pages/attendance/attendance';
-import { Payments } from './pages/payments/payments';
-import { TrainersStaff } from './pages/trainers-staff/trainers-staff';
-import { Reports } from './pages/reports/reports';
-import { BusinessSettings } from './pages/settings/settings';
-import { ExpiringMember, MembershipExpiry } from './pages/membership-expiry/membership-expiry';
-import { ExpenseTracker } from './pages/expenses/expense-tracker';
-import { Enquiries } from './pages/enquiries/enquiries';
-import { GlobalMessage } from './pages/global-message/global-message';
-import { DatabaseStorage } from './pages/database-storage/database-storage';
+import type { ExpiringMember } from './pages/membership-expiry/membership-expiry';
+import { LazyOwnerFeature, preloadLazyOwnerFeature } from './lazy-owner-feature';
+import {
+  drainOwnerPreloads,
+  preloadOwnerFeature,
+  scheduleIdlePreloads
+} from './services/feature-preloader';
 import { SessionActivityService } from './services/session-activity';
 import { environment } from '../environments/environment';
 
@@ -37,18 +32,7 @@ export const isPublicFeedbackUrl = (url: string): boolean =>
     CommonModule,
     FormsModule,
     RouterOutlet,
-    Members,
-    MembershipPlans,
-    Attendance,
-    Payments,
-    TrainersStaff,
-    Reports,
-    BusinessSettings,
-    MembershipExpiry,
-    ExpenseTracker,
-    Enquiries,
-    GlobalMessage,
-    DatabaseStorage
+    LazyOwnerFeature
   ],
   templateUrl: './app.html',
   styleUrl: './app.scss'
@@ -378,6 +362,7 @@ export class App implements OnInit, OnDestroy {
               }
             } else {
               this.loadDashboardData();
+              this.scheduleOwnerIdlePreloads();
             }
           } else {
             this.handleInvalidSession('revoked');
@@ -525,6 +510,24 @@ export class App implements OnInit, OnDestroy {
       isAttendanceKioskUrl(this.router.url);
   }
 
+  preloadOwnerFeature(featureName: string): void {
+    preloadOwnerFeature(featureName, () => preloadLazyOwnerFeature(featureName));
+    drainOwnerPreloads();
+  }
+
+  private scheduleOwnerIdlePreloads(): void {
+    scheduleIdlePreloads([
+      () => this.preloadOwnerFeature('Members'),
+      () => this.preloadOwnerFeature('Attendance'),
+      () => this.preloadOwnerFeature('Payments & Fees'),
+      () => this.preloadOwnerFeature('Expense Tracker'),
+      () => this.preloadOwnerFeature('Enquiry Management'),
+      () => this.preloadOwnerFeature('Reports & Analytics'),
+      () => this.preloadOwnerFeature('Database Storage'),
+      () => this.preloadOwnerFeature('Settings')
+    ]);
+  }
+
   // SIDEBAR MENU
   selectMenu(name: string): void {
     if (
@@ -552,6 +555,11 @@ export class App implements OnInit, OnDestroy {
       'Database Storage': '/database-storage'
     };
     if (gymRoutes[name]) {
+      const targetUrl = gymRoutes[name].split('?')[0];
+      if (this.router.url.split('?')[0].replace(/\/+$/, '') === targetUrl.replace(/\/+$/, '')) {
+        if (name === 'Dashboard') this.loadDashboardData(true);
+        return;
+      }
       void this.router.navigate([gymRoutes[name]]);
     }
 
@@ -585,6 +593,38 @@ export class App implements OnInit, OnDestroy {
       this.memberRegistrationRequest = null;
     }
     this.selectMenu('Members');
+  }
+
+  handleLazyOwnerEvent(event: { name: string; value: unknown }): void {
+    switch (event.name) {
+      case 'conversionSubmitted':
+        this.submitMemberConversion(event.value);
+        break;
+      case 'memberRegistrationRequested':
+        this.requestMemberRegistration(event.value);
+        break;
+      case 'memberConversionCompleted':
+        this.onMemberConversionCompleted(event.value);
+        break;
+      case 'businessUpdated':
+        this.businessName = String(event.value || this.appName);
+        break;
+      case 'businessLogoUpdated':
+        this.businessLogoUrl = String(event.value || '');
+        break;
+      case 'loggedOut':
+        this.logout();
+        break;
+      case 'passwordChanged':
+        this.logout('password-changed');
+        break;
+      case 'navigateToMenu':
+        this.selectMenu(String(event.value || 'Dashboard'));
+        break;
+      case 'memberSelected':
+        this.openMemberFromExpiry(event.value as ExpiringMember);
+        break;
+    }
   }
 
   // MOBILE MENU

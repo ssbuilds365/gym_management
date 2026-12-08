@@ -13,6 +13,11 @@ import {
 import { Observable, Subscription } from 'rxjs';
 import { environment } from '../../../environments/environment';
 import { PersonalTrainerReminders, SessionReminderSnapshot } from '../../services/personal-trainer-reminders';
+import {
+  drainTrainerPreloads,
+  preloadTrainerFeature,
+  scheduleIdlePreloads
+} from '../../services/feature-preloader';
 
 interface PersonalTrainerNavItem {
   label: string;
@@ -72,6 +77,7 @@ export class PersonalTrainerShell implements OnDestroy {
   ) {
     this.reminderSnapshot$ = this.reminders.snapshot$;
     this.reminders.startPolling();
+    this.scheduleIdlePreloads();
     this.routeErrorSubscription = this.router.events.subscribe(event => {
       if (event instanceof NavigationStart && event.url.startsWith('/trainer/')) {
         this.routeLoading = true;
@@ -107,6 +113,63 @@ export class PersonalTrainerShell implements OnDestroy {
     this.featureSubscriptions.unsubscribe();
     this.routeErrorSubscription.unsubscribe();
     this.reminders.stopPolling();
+  }
+
+  preloadFeature(path: string): void {
+    preloadTrainerFeature(path, () => this.loadTrainerFeature(path));
+    drainTrainerPreloads();
+  }
+
+  private scheduleIdlePreloads(): void {
+    scheduleIdlePreloads([
+      () => this.preloadFeature('members'),
+      () => this.preloadFeature('attendance'),
+      () => this.preloadFeature('payments'),
+      () => this.preloadFeature('pending-payments'),
+      () => this.preloadFeature('expenses'),
+      () => this.preloadFeature('enquiries'),
+      () => this.preloadFeature('sessions'),
+      () => this.preloadFeature('reports'),
+      () => this.preloadFeature('database-storage'),
+      () => this.preloadFeature('settings')
+    ]);
+  }
+
+  private loadTrainerFeature(path: string): Promise<unknown> {
+    switch (path) {
+      case 'dashboard':
+        return import('../personal-trainer-dashboard/personal-trainer-dashboard');
+      case 'members':
+        return import('../members/members');
+      case 'attendance':
+        return import('../attendance/attendance');
+      case 'payments':
+        return import('../payments/payments');
+      case 'expenses':
+        return import('../expenses/expense-tracker');
+      case 'enquiries':
+        return import('../enquiries/enquiries');
+      case 'messages':
+        return import('../global-message/global-message');
+      case 'sessions':
+        return import('../personal-trainer-sessions/personal-trainer-sessions');
+      case 'expiring-plans':
+        return import('../personal-trainer-expiring-plans/personal-trainer-expiring-plans');
+      case 'pending-payments':
+        return import('../personal-trainer-pending-payments/personal-trainer-pending-payments');
+      case 'feedback':
+        return import('../personal-trainer-feedback/personal-trainer-feedback');
+      case 'notes':
+        return import('../personal-trainer-notes/personal-trainer-notes');
+      case 'reports':
+        return import('../reports/reports');
+      case 'settings':
+        return import('../settings/settings');
+      case 'database-storage':
+        return import('../database-storage/database-storage');
+      default:
+        return Promise.resolve();
+    }
   }
 
   get activePath(): string {

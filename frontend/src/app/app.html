@@ -82,6 +82,8 @@
         <button *ngFor="let item of group.items"
           class="nav-item"
           [class.active]="selectedMenu === item.name"
+          (mouseenter)="preloadOwnerFeature(item.name)"
+          (focus)="preloadOwnerFeature(item.name)"
           (click)="selectMenu(item.name)">
 
           <span class="nav-icon">{{ item.icon }}</span>
@@ -489,14 +491,11 @@
         </ng-template>
       </div>
 
-      @defer (on idle) {
-        <app-membership-expiry (memberSelected)="openMemberFromExpiry($event)"></app-membership-expiry>
-      } @placeholder {
-        <div class="panel dashboard-panel-skeleton" role="status" aria-label="Loading membership expiry">
-          <div class="skeleton-line skeleton-title"></div>
-          <div class="skeleton-card"></div>
-        </div>
-      }
+      <app-lazy-owner-feature
+        featureName="Membership Expiry"
+        [active]="selectedMenu === 'Dashboard'"
+        (events)="handleLazyOwnerEvent($event)">
+      </app-lazy-owner-feature>
 
       <div class="panel members-panel" *ngIf="!dashboardError">
         <div class="panel-header">
@@ -570,171 +569,72 @@
 
     <!-- Members Module: inline dashboard content -->
     <div [hidden]="selectedMenu !== 'Members'">
-      @defer (when selectedMenu === 'Members') {
-        <app-members
-          [active]="selectedMenu === 'Members'"
-          [focusMember]="memberToFocus"
-          [registrationRequest]="memberRegistrationRequest"
-          [conversionResult]="memberConversionResult"
-          [businessType]="businessType"
-          (conversionSubmitted)="submitMemberConversion($event)">
-        </app-members>
-      } @placeholder {
-        <section class="module-loading-skeleton" aria-label="Members loading">
-          <div class="skeleton-line skeleton-title"></div>
-          <div class="skeleton-line"></div>
-          <div class="skeleton-card"></div>
-        </section>
-      } @error {
-        <p class="module-load-error">Unable to load Members. Refresh the page to try again.</p>
-      }
+      <app-lazy-owner-feature
+        featureName="Members"
+        [active]="selectedMenu === 'Members'"
+        [inputs]="{ active: selectedMenu === 'Members', focusMember: memberToFocus, registrationRequest: memberRegistrationRequest, conversionResult: memberConversionResult, businessType: businessType }"
+        (events)="handleLazyOwnerEvent($event)">
+      </app-lazy-owner-feature>
     </div>
 
     <!-- Membership Plans Module -->
     <div [hidden]="selectedMenu !== 'Membership Plans'">
-      @defer (when selectedMenu === 'Membership Plans') {
-        <app-membership-plans [active]="selectedMenu === 'Membership Plans'"></app-membership-plans>
-      } @placeholder {
-        <section class="module-loading-skeleton" aria-label="Membership plans loading">
-          <div class="skeleton-line skeleton-title"></div>
-          <div class="skeleton-line"></div>
-          <div class="skeleton-card"></div>
-        </section>
-      } @error {
-        <p class="module-load-error">Unable to load Membership Plans. Refresh the page to try again.</p>
-      }
+      <app-lazy-owner-feature featureName="Membership Plans" [active]="selectedMenu === 'Membership Plans'" [inputs]="{ active: selectedMenu === 'Membership Plans' }"></app-lazy-owner-feature>
     </div>
 
     <!-- Attendance Module -->
     <div [hidden]="selectedMenu !== 'Attendance'">
-      @defer (when selectedMenu === 'Attendance') {
-        <app-attendance [active]="selectedMenu === 'Attendance'"></app-attendance>
-      } @placeholder {
-        <section class="module-loading-skeleton" aria-label="Attendance loading">
-          <div class="skeleton-line skeleton-title"></div>
-          <div class="skeleton-line"></div>
-          <div class="skeleton-card"></div>
-        </section>
-      } @error {
-        <p class="module-load-error">Unable to load Attendance. Refresh the page to try again.</p>
-      }
+      <app-lazy-owner-feature featureName="Attendance" [active]="selectedMenu === 'Attendance'" [inputs]="{ active: selectedMenu === 'Attendance' }"></app-lazy-owner-feature>
     </div>
 
     <!-- Payments Module -->
     <div [hidden]="selectedMenu !== 'Payments & Fees'">
-      @defer (when selectedMenu === 'Payments & Fees') {
-        <app-payments [active]="selectedMenu === 'Payments & Fees'" [businessType]="businessType"></app-payments>
-      } @placeholder {
-        <section class="module-loading-skeleton" aria-label="Payments loading">
-          <div class="skeleton-line skeleton-title"></div>
-          <div class="skeleton-line"></div>
-          <div class="skeleton-card"></div>
-        </section>
-      } @error {
-        <p class="module-load-error">Unable to load Payments &amp; Fees. Refresh the page to try again.</p>
-      }
+      <app-lazy-owner-feature featureName="Payments & Fees" [active]="selectedMenu === 'Payments & Fees'" [inputs]="{ active: selectedMenu === 'Payments & Fees', businessType: businessType }"></app-lazy-owner-feature>
     </div>
 
     <div [hidden]="selectedMenu !== 'Trainers'">
-      @defer (when selectedMenu === 'Trainers') {
-        <app-trainers-staff [active]="selectedMenu === 'Trainers'" roleMode="Trainer"></app-trainers-staff>
-      } @placeholder {
-        <section class="module-loading-skeleton" aria-label="Trainer records loading"><div class="skeleton-line skeleton-title"></div><div class="skeleton-card"></div></section>
-      } @error {
-        <p class="module-load-error">Unable to load Trainers.</p>
-      }
+      <app-lazy-owner-feature featureName="Trainers" [active]="selectedMenu === 'Trainers'" [inputs]="{ active: selectedMenu === 'Trainers', roleMode: 'Trainer' }"></app-lazy-owner-feature>
     </div>
 
     <div [hidden]="selectedMenu !== 'Staff'">
-      @defer (when selectedMenu === 'Staff') {
-        <app-trainers-staff [active]="selectedMenu === 'Staff'" roleMode="Staff"></app-trainers-staff>
-      } @placeholder {
-        <section class="module-loading-skeleton" aria-label="Staff records loading"><div class="skeleton-line skeleton-title"></div><div class="skeleton-card"></div></section>
-      } @error {
-        <p class="module-load-error">Unable to load Staff.</p>
-      }
+      <app-lazy-owner-feature featureName="Staff" [active]="selectedMenu === 'Staff'" [inputs]="{ active: selectedMenu === 'Staff', roleMode: 'Staff' }"></app-lazy-owner-feature>
     </div>
 
     <div [hidden]="selectedMenu !== 'Expense Tracker'">
-      @defer (when selectedMenu === 'Expense Tracker') {
-        <app-expense-tracker></app-expense-tracker>
-      } @placeholder {
-        <section class="module-loading-skeleton" aria-label="Expenses loading">
-          <div class="skeleton-line skeleton-title"></div><div class="skeleton-card"></div>
-        </section>
-      } @error {
-        <p class="module-load-error">Unable to load Expense Tracker.</p>
-      }
+      <app-lazy-owner-feature featureName="Expense Tracker" [active]="selectedMenu === 'Expense Tracker'"></app-lazy-owner-feature>
     </div>
 
     <div [hidden]="selectedMenu !== 'Enquiry Management'">
-      @defer (when selectedMenu === 'Enquiry Management') {
-        <app-enquiries
-          [active]="selectedMenu === 'Enquiry Management'"
-          [memberConversionSubmission]="memberConversionSubmission"
-          (memberRegistrationRequested)="requestMemberRegistration($event)"
-          (memberConversionCompleted)="onMemberConversionCompleted($event)">
-        </app-enquiries>
-      } @placeholder {
-        <section class="module-loading-skeleton" aria-label="Enquiries loading">
-          <div class="skeleton-line skeleton-title"></div><div class="skeleton-card"></div>
-        </section>
-      } @error {
-        <p class="module-load-error">Unable to load Enquiries.</p>
-      }
+      <app-lazy-owner-feature
+        featureName="Enquiry Management"
+        [active]="selectedMenu === 'Enquiry Management'"
+        [inputs]="{ active: selectedMenu === 'Enquiry Management', memberConversionSubmission: memberConversionSubmission }"
+        (events)="handleLazyOwnerEvent($event)">
+      </app-lazy-owner-feature>
     </div>
 
     <div [hidden]="selectedMenu !== 'Global Message'">
-      @defer (when selectedMenu === 'Global Message') {
-        <app-global-message
-          [active]="selectedMenu === 'Global Message'"
-          [businessName]="businessName"
-          [timeZone]="dashboardTimeZone">
-        </app-global-message>
-      } @placeholder {
-        <section class="module-loading-skeleton" aria-label="Global Message loading">
-          <div class="skeleton-line skeleton-title"></div><div class="skeleton-card"></div>
-        </section>
-      } @error {
-        <p class="module-load-error">Unable to load Global Message.</p>
-      }
+      <app-lazy-owner-feature featureName="Global Message" [active]="selectedMenu === 'Global Message'" [inputs]="{ active: selectedMenu === 'Global Message', businessName: businessName, timeZone: dashboardTimeZone }"></app-lazy-owner-feature>
     </div>
 
     <div [hidden]="selectedMenu !== 'Reports & Analytics'">
-      @defer (when selectedMenu === 'Reports & Analytics') {
-        <app-reports [businessType]="businessType"></app-reports>
-      } @placeholder {
-        <section class="module-loading-skeleton" aria-label="Reports loading"><div class="skeleton-line skeleton-title"></div><div class="skeleton-card"></div></section>
-      } @error {
-        <p class="module-load-error">Unable to load Reports &amp; Analytics.</p>
-      }
+      <app-lazy-owner-feature featureName="Reports & Analytics" [active]="selectedMenu === 'Reports & Analytics'" [inputs]="{ businessType: businessType }"></app-lazy-owner-feature>
     </div>
 
     <div [hidden]="selectedMenu !== 'Settings'">
-      @defer (when selectedMenu === 'Settings') {
-        <app-business-settings
-          (businessUpdated)="businessName = $event"
-          (businessLogoUpdated)="businessLogoUrl = $event"
-          (loggedOut)="logout()"
-          (passwordChanged)="logout('password-changed')">
-        </app-business-settings>
-      } @placeholder {
-        <section class="module-loading-skeleton" aria-label="Settings loading"><div class="skeleton-line skeleton-title"></div><div class="skeleton-card"></div></section>
-      } @error {
-        <p class="module-load-error">Unable to load Settings.</p>
-      }
+      <app-lazy-owner-feature
+        featureName="Settings"
+        [active]="selectedMenu === 'Settings'"
+        (events)="handleLazyOwnerEvent($event)">
+      </app-lazy-owner-feature>
     </div>
 
     <div [hidden]="selectedMenu !== 'Database Storage'">
-      @defer (when selectedMenu === 'Database Storage') {
-        <app-database-storage (navigateToMenu)="selectMenu($event)"></app-database-storage>
-      } @placeholder {
-        <section class="module-loading-skeleton" aria-label="Database Storage loading">
-          <div class="skeleton-line skeleton-title"></div><div class="skeleton-card"></div>
-        </section>
-      } @error {
-        <p class="module-load-error">Unable to load Database Storage.</p>
-      }
+      <app-lazy-owner-feature
+        featureName="Database Storage"
+        [active]="selectedMenu === 'Database Storage'"
+        (events)="handleLazyOwnerEvent($event)">
+      </app-lazy-owner-feature>
     </div>
 
   </main>
