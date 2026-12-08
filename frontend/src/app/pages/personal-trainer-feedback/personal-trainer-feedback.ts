@@ -1,5 +1,5 @@
 import { CommonModule } from '@angular/common';
-import { Component, OnInit } from '@angular/core';
+import { ChangeDetectionStrategy, ChangeDetectorRef, Component, OnDestroy, OnInit } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { MemberService } from '../../services/member';
 import { PersonalTrainerService } from '../../services/personal-trainer';
@@ -8,16 +8,20 @@ import { createWhatsAppUrl, normalizeIndianMobile } from '../../utils/global-mes
 @Component({
   selector: 'app-personal-trainer-feedback',
   standalone: true,
+  changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [CommonModule, FormsModule],
   templateUrl: './personal-trainer-feedback.html',
   styleUrl: './personal-trainer-feedback.scss'
 })
-export class PersonalTrainerFeedback implements OnInit {
+export class PersonalTrainerFeedback implements OnInit, OnDestroy {
   feedbackUrl = '';
   feedback: any[] = [];
   members: any[] = [];
   selected = new Set<string>();
   search = '';
+  page = 1;
+  limit = 20;
+  totalPages = 1;
   memberSearch = '';
   sendOpen = false;
   trainerName = '';
@@ -25,21 +29,68 @@ export class PersonalTrainerFeedback implements OnInit {
   loading = false;
   error = '';
   success = '';
+  private searchTimer?: ReturnType<typeof setTimeout>;
 
-  constructor(private service: PersonalTrainerService, private memberService: MemberService) {}
+  constructor(
+    private service: PersonalTrainerService,
+    private memberService: MemberService,
+    private changeDetector: ChangeDetectorRef
+  ) {}
 
   ngOnInit(): void { this.load(); }
+  ngOnDestroy(): void { this.clearSearchTimer(); }
+
+  onSearchChange(): void {
+    this.clearSearchTimer();
+    this.searchTimer = setTimeout(() => {
+      this.page = 1;
+      this.load();
+    }, 250);
+  }
 
   load(): void {
     this.loading = true;
+    this.error = '';
+    this.changeDetector.markForCheck();
     this.service.getFeedbackSettings().subscribe({
-      next: response => this.feedbackUrl = response.feedbackUrl || '',
-      error: error => this.error = error.error?.message || 'Unable to load feedback URL'
+      next: response => {
+        this.feedbackUrl = response.feedbackUrl || '';
+        this.changeDetector.markForCheck();
+      },
+      error: error => {
+        this.error = error.error?.message || 'Unable to load feedback URL';
+        this.changeDetector.markForCheck();
+      }
     });
-    this.service.listFeedback(this.search).subscribe({
-      next: response => { this.loading = false; this.feedback = response.feedback || []; },
-      error: error => { this.loading = false; this.error = error.error?.message || 'Unable to load feedback'; }
+    this.service.listFeedback(this.search, this.page, this.limit).subscribe({
+      next: response => {
+        this.loading = false;
+        this.feedback = response.feedback || [];
+        this.totalPages = response?.pagination?.totalPages || 1;
+        this.changeDetector.markForCheck();
+      },
+      error: error => {
+        this.loading = false;
+        this.error = error.error?.message || 'Unable to load feedback';
+        this.changeDetector.markForCheck();
+      }
     });
+  }
+
+  changePage(page: number): void {
+    if (page < 1 || page > this.totalPages || page === this.page) return;
+    this.page = page;
+    this.load();
+  }
+
+  trackFeedback(_: number, item: any): string {
+    return String(item._id);
+  }
+
+  private clearSearchTimer(): void {
+    if (!this.searchTimer) return;
+    clearTimeout(this.searchTimer);
+    this.searchTimer = undefined;
   }
 
   copyUrl(): void {

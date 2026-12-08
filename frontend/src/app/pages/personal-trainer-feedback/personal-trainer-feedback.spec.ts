@@ -1,4 +1,5 @@
 import { of } from 'rxjs';
+import { ChangeDetectorRef } from '@angular/core';
 import { vi } from 'vitest';
 import { MemberService } from '../../services/member';
 import { PersonalTrainerService } from '../../services/personal-trainer';
@@ -18,7 +19,8 @@ describe('PersonalTrainerFeedback', () => {
     };
     const component = new PersonalTrainerFeedback(
       feedbackService as unknown as PersonalTrainerService,
-      memberService as unknown as MemberService
+      memberService as unknown as MemberService,
+      { markForCheck: vi.fn() } as unknown as ChangeDetectorRef
     );
     const popup = { opener: window, location: { href: '' }, close: vi.fn() };
     const open = vi.spyOn(window, 'open').mockReturnValue(popup as unknown as Window);

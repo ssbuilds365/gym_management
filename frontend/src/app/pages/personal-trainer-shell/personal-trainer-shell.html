@@ -15,13 +15,13 @@
       <span class="trainer-business-arrow" aria-hidden="true">⌄</span>
     </div>
     <nav aria-label="Personal Trainer navigation">
-      <a *ngFor="let item of items"
+      <a *ngFor="let item of items; trackBy: trackNavItem"
         [routerLink]="['/trainer', item.path]"
         routerLinkActive="active"
         [routerLinkActiveOptions]="{ exact: true }"
         (mouseenter)="preloadFeature(item.path)"
         (focus)="preloadFeature(item.path)"
-        (click)="mobileMenuOpen = false">
+        (click)="navigateFromSidebar(item.path, $event)">
         <span>{{ item.icon }}</span>{{ item.label }}
       </a>
     </nav>

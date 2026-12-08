@@ -2850,14 +2850,33 @@ exports.listNotes = async (req, res) => {
   const business = await ensurePersonalTrainer(req, res);
   if (!business) return;
   const search = String(req.query.search || '').trim().slice(0, 100);
+  const page = Math.max(1, Math.min(100000, Number.parseInt(req.query.page, 10) || 1));
+  const limit = Math.max(1, Math.min(50, Number.parseInt(req.query.limit, 10) || 20));
   const filter = { tenantId: req.tenantId, businessId: req.owner.businessId, ownerId: req.owner._id };
   if (search) {
     const escaped = search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const expression = new RegExp(escaped, 'i');
     filter.$or = [{ title: expression }, { content: expression }];
   }
-  const notes = await PersonalNote.find(filter).sort({ updatedAt: -1 }).lean();
-  return res.json({ success: true, notes });
+  const [notes, total] = await Promise.all([
+    PersonalNote.find(filter)
+      .select('_id title content createdAt updatedAt')
+      .sort({ updatedAt: -1 })
+      .skip((page - 1) * limit)
+      .limit(limit)
+      .lean(),
+    PersonalNote.countDocuments(filter)
+  ]);
+  return res.json({
+    success: true,
+    notes,
+    pagination: {
+      page,
+      limit,
+      total,
+      totalPages: Math.max(1, Math.ceil(total / limit))
+    }
+  });
 };
 
 exports.createNote = async (req, res) => {
@@ -3785,7 +3804,13 @@ exports.listFeedback = async (req, res) => {
     const business = await ensurePersonalTrainer(req, res);
     if (!business) return;
     const search = String(req.query.search || '').trim().slice(0, 100);
-    const filter = { tenantId: req.tenantId, businessId: req.owner.businessId };
+    const page = Math.max(1, Math.min(100000, Number.parseInt(req.query.page, 10) || 1));
+    const limit = Math.max(1, Math.min(50, Number.parseInt(req.query.limit, 10) || 20));
+    const filter = {
+      tenantId: req.tenantId,
+      businessId: req.owner.businessId,
+      trainerId: req.owner._id
+    };
     if (search) {
       const safe = search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
       filter.$or = [
@@ -3793,11 +3818,25 @@ exports.listFeedback = async (req, res) => {
         { message: { $regex: safe, $options: 'i' } }
       ];
     }
-    const feedback = await Feedback.find(filter).sort({ createdAt: -1 }).limit(500).lean();
+    const [feedback, total] = await Promise.all([
+      Feedback.find(filter)
+        .select('_id clientName rating message createdAt')
+        .sort({ createdAt: -1 })
+        .skip((page - 1) * limit)
+        .limit(limit)
+        .lean(),
+      Feedback.countDocuments(filter)
+    ]);
     return res.json({
       success: true,
       feedback,
-      total: await Feedback.countDocuments({ tenantId: req.tenantId, businessId: req.owner.businessId })
+      total,
+      pagination: {
+        page,
+        limit,
+        total,
+        totalPages: Math.max(1, Math.ceil(total / limit))
+      }
     });
   } catch (error) {
     console.error('List feedback error:', error);

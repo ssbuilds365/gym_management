@@ -276,9 +276,10 @@ export class PersonalTrainerService {
       .pipe(tap(() => this.invalidateDashboardSessionsCache()));
   }
 
-  listNotes(search = ''): Observable<any> {
+  listNotes(search = '', page = 1, limit = 20): Observable<any> {
     let params = new HttpParams();
     if (search) params = params.set('search', search);
+    params = params.set('page', page).set('limit', limit);
     return this.http.get(`${this.apiUrl}/notes`, { params });
   }
 
@@ -309,9 +310,10 @@ export class PersonalTrainerService {
     );
   }
 
-  listFeedback(search = ''): Observable<any> {
+  listFeedback(search = '', page = 1, limit = 20): Observable<any> {
     let params = new HttpParams();
     if (search) params = params.set('search', search);
+    params = params.set('page', page).set('limit', limit);
     return this.http.get(`${this.apiUrl}/feedback`, { params });
   }
 

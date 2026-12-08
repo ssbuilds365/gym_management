@@ -15,6 +15,7 @@ const feedbackSchema = new mongoose.Schema({
 
 feedbackSchema.index({ tenantId: 1, businessId: 1, createdAt: -1 });
 feedbackSchema.index({ tenantId: 1, businessId: 1, clientName: 1 });
+feedbackSchema.index({ tenantId: 1, businessId: 1, trainerId: 1, createdAt: -1 });
 feedbackSchema.index(
   { tokenId: 1 },
   { unique: true, partialFilterExpression: { tokenId: { $type: 'objectId' } } }

@@ -61,7 +61,7 @@ export const buildSessionReminderWhatsAppUrl = (
     '',
     'See you soon! 💪',
     '',
-    'SS Fitness'
+    'SS Fitness Manager.'
   ].join('\n');
 
   return createWhatsAppUrl(session.client?.phone || '', message);

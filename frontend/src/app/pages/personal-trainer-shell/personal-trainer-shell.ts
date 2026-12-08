@@ -1,5 +1,14 @@
 import { CommonModule } from '@angular/common';
-import { Component, EventEmitter, OnDestroy, Output, SimpleChange, SimpleChanges } from '@angular/core';
+import {
+  ChangeDetectionStrategy,
+  ChangeDetectorRef,
+  Component,
+  EventEmitter,
+  OnDestroy,
+  Output,
+  SimpleChange,
+  SimpleChanges
+} from '@angular/core';
 import {
   NavigationCancel,
   NavigationEnd,
@@ -28,6 +37,7 @@ interface PersonalTrainerNavItem {
 @Component({
   selector: 'app-personal-trainer-shell',
   standalone: true,
+  changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [CommonModule, RouterLink, RouterLinkActive, RouterOutlet],
   templateUrl: './personal-trainer-shell.html',
   styleUrl: './personal-trainer-shell.scss'
@@ -73,7 +83,8 @@ export class PersonalTrainerShell implements OnDestroy {
 
   constructor(
     private readonly router: Router,
-    private readonly reminders: PersonalTrainerReminders
+    private readonly reminders: PersonalTrainerReminders,
+    private readonly changeDetector: ChangeDetectorRef
   ) {
     this.reminderSnapshot$ = this.reminders.snapshot$;
     this.reminders.startPolling();
@@ -83,16 +94,20 @@ export class PersonalTrainerShell implements OnDestroy {
         this.routeLoading = true;
         this.pendingPath = event.url.split('?')[0].split('/').pop() || 'dashboard';
         this.featureError = '';
+        this.changeDetector.markForCheck();
       } else if (event instanceof NavigationEnd && event.urlAfterRedirects.startsWith('/trainer/')) {
         this.routeLoading = false;
         this.failedFeatureUrl = '';
         this.featureError = '';
+        this.changeDetector.markForCheck();
       } else if (event instanceof NavigationCancel && event.url.startsWith('/trainer/')) {
         this.routeLoading = false;
+        this.changeDetector.markForCheck();
       } else if (event instanceof NavigationError && event.url.startsWith('/trainer/')) {
         this.routeLoading = false;
         this.failedFeatureUrl = event.url;
         this.featureError = 'Unable to load this section. Check your connection and retry.';
+        this.changeDetector.markForCheck();
       }
     });
     try {
@@ -187,6 +202,17 @@ export class PersonalTrainerShell implements OnDestroy {
 
   toggleMenu(): void {
     this.mobileMenuOpen = !this.mobileMenuOpen;
+  }
+
+  trackNavItem(_: number, item: PersonalTrainerNavItem): string {
+    return item.path;
+  }
+
+  navigateFromSidebar(path: string, event: Event): void {
+    event.preventDefault();
+    this.mobileMenuOpen = false;
+    if (this.activePath === path) return;
+    void this.navigateTo(path);
   }
 
   onFeatureActivate(component: any): void {
