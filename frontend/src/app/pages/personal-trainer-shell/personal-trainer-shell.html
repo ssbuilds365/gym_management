@@ -1,4 +1,4 @@
-<div class="trainer-layout">
+<div class="trainer-layout" [class.members-selected]="activePath === 'members'">
   <div class="trainer-mobile-overlay" *ngIf="mobileMenuOpen" (click)="toggleMenu()"></div>
   <aside class="trainer-sidebar" [class.open]="mobileMenuOpen">
     <div class="trainer-brand">

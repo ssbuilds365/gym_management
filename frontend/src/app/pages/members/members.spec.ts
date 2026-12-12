@@ -25,6 +25,7 @@ describe('Members', () => {
     downloadMemberImportReport: ReturnType<typeof vi.fn>;
     previewMemberImportDeletion: ReturnType<typeof vi.fn>;
     deleteImportedMembers: ReturnType<typeof vi.fn>;
+    deleteMember: ReturnType<typeof vi.fn>;
   };
   let planService: {
     getPlans: ReturnType<typeof vi.fn>;
@@ -58,7 +59,8 @@ describe('Members', () => {
       getMemberImportBatch: vi.fn(),
       downloadMemberImportReport: vi.fn(),
       previewMemberImportDeletion: vi.fn(),
-      deleteImportedMembers: vi.fn()
+      deleteImportedMembers: vi.fn(),
+      deleteMember: vi.fn().mockReturnValue(of({ message: 'Deleted' }))
     };
     planService = {
       getPlans: vi.fn().mockReturnValue(of({ plans: [] })),
@@ -113,6 +115,184 @@ describe('Members', () => {
 
     expect(headers.indexOf('MEMBER ID')).toBe(headers.indexOf('MEMBER') + 1);
     expect(row.cells[2].textContent?.trim()).toBe('B3D3BC');
+  });
+
+  it('uses the responsive member layout and telephone action for both roles', () => {
+    component.members = [member];
+    fixture.detectChanges();
+
+    const membersPage = fixture.nativeElement.querySelector('.members-page') as HTMLElement;
+    const row = fixture.nativeElement.querySelector('.member-data-row') as HTMLTableRowElement;
+    expect(membersPage.classList.contains('responsive-members')).toBe(true);
+    expect(membersPage.classList.contains('owner-members')).toBe(true);
+    expect(row.querySelector('.member-actions-menu')).not.toBeNull();
+    expect(row.querySelector('.member-actions-toggle')?.getAttribute('aria-expanded')).toBe('false');
+    expect((row.querySelector('.member-phone-link') as HTMLAnchorElement).getAttribute('href'))
+      .toBe('tel:1234567890');
+    expect(row.querySelector('.financial-btn')).not.toBeNull();
+    expect(row.querySelector('.renew-btn')).toBeNull();
+
+    component.toggleMemberActions(member._id);
+    expect(component.openMemberActionsId).toBe(member._id);
+    component.closeMemberActions();
+    expect(component.openMemberActionsId).toBe('');
+
+    fixture.componentRef.setInput('businessType', 'Personal Trainer');
+    fixture.detectChanges();
+
+    expect(membersPage.classList.contains('responsive-members')).toBe(true);
+    expect(membersPage.classList.contains('owner-members')).toBe(false);
+    expect((row.querySelector('.member-phone-link') as HTMLAnchorElement).getAttribute('href'))
+      .toBe('tel:1234567890');
+    expect(row.querySelector('.financial-btn')).toBeNull();
+    expect(row.querySelector('.renew-btn')).not.toBeNull();
+  });
+
+  it('closes outside clicks and switches the open menu for both roles', () => {
+    const secondMember = {
+      ...member,
+      _id: 'member-456-second',
+      fullName: 'Second Member'
+    };
+    const openHistory = vi.spyOn(component, 'openMembershipHistory').mockImplementation(() => {});
+    const confirmAction = vi.spyOn(window, 'confirm').mockReturnValue(false);
+
+    for (const businessType of ['Gym', 'Personal Trainer']) {
+      fixture.componentRef.setInput('businessType', businessType);
+      component.members = [member, secondMember];
+      fixture.detectChanges();
+
+      let triggers = Array.from(
+        fixture.nativeElement.querySelectorAll('.member-actions-toggle')
+      ) as HTMLButtonElement[];
+
+      triggers[0].click();
+      expect(component.openMemberActionsId).toBe(member._id);
+
+      triggers[0].click();
+      expect(component.openMemberActionsId).toBe('');
+
+      triggers[0].click();
+      triggers[1].click();
+      fixture.detectChanges();
+      expect(component.openMemberActionsId).toBe(secondMember._id);
+
+      const historyButton = fixture.nativeElement.querySelector(
+        '.member-actions-menu.open .history-btn'
+      ) as HTMLButtonElement;
+      historyButton.click();
+      fixture.detectChanges();
+      expect(openHistory).toHaveBeenCalledWith(secondMember);
+      expect(component.openMemberActionsId).toBe('');
+
+      triggers = Array.from(
+        fixture.nativeElement.querySelectorAll('.member-actions-toggle')
+      ) as HTMLButtonElement[];
+
+      triggers[1].click();
+      fixture.detectChanges();
+      const deleteButton = fixture.nativeElement.querySelector(
+        '.member-actions-menu.open .delete-btn'
+      ) as HTMLButtonElement;
+      deleteButton.click();
+      fixture.detectChanges();
+      expect(confirmAction).toHaveBeenCalledTimes(1);
+      expect(memberService.deleteMember).not.toHaveBeenCalled();
+      expect(component.openMemberActionsId).toBe('');
+      confirmAction.mockClear();
+
+      triggers[0].click();
+      fixture.nativeElement.querySelector('.page-header h1')
+        .dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      expect(component.openMemberActionsId).toBe('');
+
+      triggers[1].click();
+      document.body.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      expect(component.openMemberActionsId).toBe('');
+
+      triggers[0].click();
+      window.dispatchEvent(new Event('scroll'));
+      expect(component.openMemberActionsId).toBe('');
+      openHistory.mockClear();
+    }
+
+    const documentClick = vi.spyOn(component, 'onDocumentClick');
+    const windowScroll = vi.spyOn(component, 'onWindowScroll');
+    fixture.destroy();
+    document.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    window.dispatchEvent(new Event('scroll'));
+    expect(documentClick).not.toHaveBeenCalled();
+    expect(windowScroll).not.toHaveBeenCalled();
+  });
+
+  it('keeps the open action menu inside the viewport', () => {
+    component.members = [member];
+    fixture.detectChanges();
+
+    let scheduledFrame: FrameRequestCallback = () => {};
+    const requestFrame = vi.spyOn(window, 'requestAnimationFrame').mockImplementation(callback => {
+      scheduledFrame = callback;
+      return 1;
+    });
+    const cancelFrame = vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => {});
+    const trigger = fixture.nativeElement.querySelector(
+      '.member-actions-toggle'
+    ) as HTMLButtonElement;
+    const triggerLeft = window.innerWidth - 44;
+    const triggerTop = window.innerHeight - 60;
+    const triggerBounds = {
+      left: triggerLeft,
+      right: triggerLeft + 36,
+      top: triggerTop,
+      bottom: triggerTop + 36,
+      width: 36,
+      height: 36
+    } as DOMRect;
+    const menuBounds = { width: 230, height: 250 } as DOMRect;
+
+    vi.spyOn(trigger, 'getBoundingClientRect').mockReturnValue(triggerBounds);
+    trigger.click();
+    fixture.detectChanges();
+
+    const menu = fixture.nativeElement.querySelector(
+      '.member-actions-menu.open .actions'
+    ) as HTMLElement;
+    vi.spyOn(menu, 'getBoundingClientRect').mockReturnValue(menuBounds);
+    expect(requestFrame).toHaveBeenCalled();
+    scheduledFrame(0);
+    fixture.detectChanges();
+
+    expect(component.memberActionsPosition?.left).toBeGreaterThanOrEqual(8);
+    expect(component.memberActionsPosition!.left + menuBounds.width)
+      .toBeLessThanOrEqual(window.innerWidth - 8);
+    expect(component.memberActionsPosition?.top).toBeGreaterThanOrEqual(8);
+    expect(component.memberActionsPosition!.top + menuBounds.height)
+      .toBeLessThanOrEqual(window.innerHeight - 8);
+
+    requestFrame.mockRestore();
+    cancelFrame.mockRestore();
+  });
+
+  it('changes the server-side page size and resets pagination', () => {
+    component.currentPage = 3;
+
+    component.changeLimit(25);
+
+    expect(component.currentPage).toBe(1);
+    expect(component.limit).toBe(25);
+    expect(memberService.getMembers).toHaveBeenLastCalledWith(
+      '',
+      '',
+      1,
+      25,
+      undefined,
+      undefined
+    );
+
+    component.changeLimit(999);
+
+    expect(component.limit).toBe(25);
+    expect(memberService.getMembers).toHaveBeenCalledTimes(2);
   });
 
   it('submits enquiry conversion through the backend flow without creating a duplicate member', () => {

@@ -1,4 +1,4 @@
-<div class="members-page">
+<div class="members-page responsive-members" [class.owner-members]="businessType !== 'Personal Trainer'">
 
     <!-- Page Header -->
     <div class="page-header">
@@ -192,13 +192,6 @@
 
     <!-- Filters -->
     <div class="filter-card">
-        <div class="search-box">
-            <span>⌕</span>
-            <input type="text" [(ngModel)]="search" (ngModelChange)="onSearchInput()"
-                placeholder="Search by name or phone..." />
-            <button (click)="searchMembers()">Search</button>
-        </div>
-
         <select [(ngModel)]="status" (change)="searchMembers()">
             <option value="">All Status</option>
             <option value="Active">Active</option>
@@ -270,6 +263,13 @@
             </div>
         </div>
 
+        <div class="search-box member-search-box">
+            <span aria-hidden="true">⌕</span>
+            <input type="text" [(ngModel)]="search" (ngModelChange)="onSearchInput()"
+                placeholder="Search by name or phone..." aria-label="Search members by name or phone" />
+            <button type="button" (click)="searchMembers()">Search</button>
+        </div>
+
         <div class="table-responsive">
             <table>
                 <thead>
@@ -294,14 +294,14 @@
                 </thead>
 
                 <tbody>
-                    <tr *ngFor="let member of members">
+                    <tr *ngFor="let member of members" class="member-data-row">
 
-                        <td class="select-column">
+                        <td class="select-column" aria-label="Select member">
                             <input type="checkbox" [checked]="isMemberSelected(member)"
                                 (change)="toggleMemberSelection(member, $any($event.target).checked)"
                                 [attr.aria-label]="'Select ' + member.fullName" />
                         </td>
-                        <td>
+                        <td data-label="Member">
                             <div class="member-info">
                                 <div class="avatar">
                                     {{ member.fullName.charAt(0).toUpperCase() }}
@@ -310,26 +310,30 @@
                             </div>
                         </td>
 
-                        <td class="member-id">
+                        <td class="member-id" data-label="ID">
                             {{ member._id?.slice(-6).toUpperCase() || '—' }}
                         </td>
 
-                        <td>{{ member.phone }}</td>
+                        <td class="member-phone" data-label="Phone">
+                            <a class="member-phone-link" [href]="'tel:' + member.phone">
+                                <span class="member-phone-icon" aria-hidden="true">☎</span>{{ member.phone }}
+                            </a>
+                        </td>
 
-                        <td>{{ member.email || '—' }}</td>
+                        <td data-label="Email">{{ member.email || '—' }}</td>
 
                         <!-- Membership Plan -->
-                        <td>
+                        <td data-label="Plan">
                             <span *ngIf="member.membership?.planId">
                                 {{ member.membership.planId.planName }}
                             </span>
                             <span *ngIf="!member.membership?.planId">—</span>
                         </td>
 
-                        <td>{{ member.joiningDate | date:'dd MMM yyyy' }}</td>
+                        <td data-label="Joined">{{ member.joiningDate | date:'dd MMM yyyy' }}</td>
 
                         <!-- Membership Expiry -->
-                        <td>
+                        <td data-label="Expires">
                             <span *ngIf="member.membership?.endDate">
                                 {{ member.membership.endDate | date:'dd MMM yyyy' }}
                             </span>
@@ -337,7 +341,7 @@
                         </td>
 
                         <!-- Payment Status -->
-                        <td>
+                        <td data-label="Payment">
                             <span *ngIf="member.membership" class="payment-status"
                                 [ngClass]="member.membership.paymentStatus.toLowerCase()">
                                 {{ member.membership.paymentStatus }}
@@ -347,13 +351,13 @@
                         </td>
 
                         <!-- Member Status -->
-                        <td>
+                        <td data-label="Status">
                             <span class="status" [ngClass]="member.status.toLowerCase().replace(' ', '-')">
                                 {{ member.status }}
                             </span>
                         </td>
 
-                        <td>
+                        <td data-label="Face biometric">
                             <span class="face-status"
                                 [ngClass]="member.biometricStatus?.toLowerCase() || 'loading'"
                                 [title]="member.biometricStatusError || ''">
@@ -392,40 +396,51 @@
 
                         <!-- Actions -->
                         <!-- Actions -->
-                        <td>
-                            <div class="actions">
-
-                                <button type="button" class="history-btn" (click)="openMembershipHistory(member)">
-                                    History
+                        <td class="member-actions-cell">
+                            <div class="member-actions-menu"
+                                [class.open]="openMemberActionsId === member._id">
+                                <button type="button" class="member-actions-toggle"
+                                    [attr.aria-expanded]="openMemberActionsId === member._id"
+                                    [attr.aria-label]="'Actions for ' + member.fullName"
+                                    (click)="toggleMemberActions(member._id, $event)">
+                                    <span aria-hidden="true">⋮</span>
                                 </button>
+                                <div class="actions"
+                                    [style.top.px]="openMemberActionsId === member._id ? memberActionsPosition?.top : null"
+                                    [style.left.px]="openMemberActionsId === member._id ? memberActionsPosition?.left : null">
 
-                                <button type="button" class="financial-btn" *ngIf="businessType !== 'Personal Trainer'" (click)="openFinancialDetails(member)">
-                                    Financial Details
-                                </button>
+                                    <button type="button" class="history-btn" (click)="closeMemberActions(); openMembershipHistory(member)">
+                                        History
+                                    </button>
 
-                                <button type="button" class="renew-btn" *ngIf="businessType === 'Personal Trainer'" (click)="openRenewal(member)">
-                                    Renew Plan
-                                </button>
+                                    <button type="button" class="financial-btn" *ngIf="businessType !== 'Personal Trainer'" (click)="closeMemberActions(); openFinancialDetails(member)">
+                                        Financial Details
+                                    </button>
 
-                                <button type="button" class="edit-btn" (click)="openEditForm(member)">
-                                    Edit
-                                </button>
+                                    <button type="button" class="renew-btn" *ngIf="businessType === 'Personal Trainer'" (click)="closeMemberActions(); openRenewal(member)">
+                                        Renew Plan
+                                    </button>
 
-                                <button type="button" class="delete-btn" (click)="deleteMember(member)"
-                                    [disabled]="deletingMemberId === member._id">
-                                    {{ deletingMemberId === member._id ? 'Deleting…' : 'Delete Permanently' }}
-                                </button>
+                                    <button type="button" class="edit-btn" (click)="closeMemberActions(); openEditForm(member)">
+                                        Edit
+                                    </button>
 
-                                <button type="button" class="qr-btn" (click)="generateQR(member)">
-                                    Generate QR
-                                </button>
+                                    <button type="button" class="delete-btn" (click)="closeMemberActions(); deleteMember(member)"
+                                        [disabled]="deletingMemberId === member._id">
+                                        {{ deletingMemberId === member._id ? 'Deleting…' : 'Delete Permanently' }}
+                                    </button>
 
+                                    <button type="button" class="qr-btn" (click)="closeMemberActions(); generateQR(member)">
+                                        Generate QR
+                                    </button>
+
+                                </div>
                             </div>
                         </td>
 
                     </tr>
 
-                    <tr *ngIf="!loading && members.length === 0">
+                    <tr *ngIf="!loading && members.length === 0" class="empty-member-row">
                         <td colspan="12" class="empty-state">
                             No members found. Add your first member!
                         </td>
@@ -436,17 +451,23 @@
 
         <!-- Pagination -->
         <div class="pagination" *ngIf="totalPages > 0">
-            <span>Page {{ currentPage }} of {{ totalPages }}</span>
-
-            <div>
-                <button [disabled]="currentPage === 1" (click)="changePage(currentPage - 1)">
+            <div class="pagination-controls">
+                <button type="button" [disabled]="currentPage === 1" (click)="changePage(currentPage - 1)">
                     Previous
                 </button>
-
-                <button [disabled]="currentPage >= totalPages" (click)="changePage(currentPage + 1)">
+                <span class="page-indicator">Page {{ currentPage }} of {{ totalPages }}</span>
+                <button type="button" [disabled]="currentPage >= totalPages" (click)="changePage(currentPage + 1)">
                     Next
                 </button>
             </div>
+            <label class="page-size-control">
+                <span>Rows per page</span>
+                <select [ngModel]="limit" (ngModelChange)="changeLimit($event)" aria-label="Rows per page">
+                    <option *ngFor="let pageSize of pageSizeOptions" [ngValue]="pageSize">
+                        {{ pageSize }}
+                    </option>
+                </select>
+            </label>
         </div>
 
     </div>

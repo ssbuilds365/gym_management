@@ -46,7 +46,9 @@
   </section>
 </div>
 
-<div class="app-layout" *ngIf="!isAuthRoute && isAuthenticated && businessType !== 'Personal Trainer'">
+<div class="app-layout"
+  [class.members-management-selected]="selectedMenu === 'Members' && businessType !== 'Personal Trainer'"
+  *ngIf="!isAuthRoute && isAuthenticated && businessType !== 'Personal Trainer'">
 
   <!-- Mobile Overlay -->
   <div class="mobile-overlay" *ngIf="mobileMenuOpen" (click)="toggleMobileMenu()"></div>

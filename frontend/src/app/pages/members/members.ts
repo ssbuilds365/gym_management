@@ -4,6 +4,7 @@ import {
   Component,
   EventEmitter,
   ElementRef,
+  HostListener,
   ViewChild,
   OnDestroy,
   Input,
@@ -85,6 +86,7 @@ export class Members implements OnInit, OnChanges, OnDestroy {
 
   currentPage = 1;
   limit = 10;
+  readonly pageSizeOptions = [10, 25, 50, 100];
 
   totalMembers = 0;
   totalPages = 0;
@@ -98,6 +100,10 @@ export class Members implements OnInit, OnChanges, OnDestroy {
   faceDuplicateAuditError = '';
   faceDuplicateAuditReport: { status: string; groups: Array<{ memberIds: string[]; status: string }> } | null = null;
   deletingMemberId = '';
+  openMemberActionsId = '';
+  memberActionsPosition: { top: number; left: number } | null = null;
+  private memberActionsTrigger: HTMLElement | null = null;
+  private memberActionsPositionFrame: number | null = null;
   showImportModal = false;
   showImportHistory = false;
   importStep = 1;
@@ -209,7 +215,8 @@ totalDueAmount = 0;
     private cameraService: CameraService,
     private faceRecognition: FaceRecognitionService,
     private personalTrainerService: PersonalTrainerService,
-    private changeDetector: ChangeDetectorRef
+    private changeDetector: ChangeDetectorRef,
+    private readonly hostElement: ElementRef<HTMLElement>
   ) {}
 
   ngOnInit(): void {
@@ -365,6 +372,7 @@ totalDueAmount = 0;
   }
 
   ngOnDestroy(): void {
+    this.cancelMemberActionsPositionFrame();
     this.stopFaceCamera();
     this.faceStatusBatchRequest?.unsubscribe();
     this.memberQuerySubscription?.unsubscribe();
@@ -618,6 +626,89 @@ totalDueAmount = 0;
   toggleVisibleMembersFromEvent(event: Event): void {
     const target = event.target as HTMLInputElement;
     this.toggleVisibleMembers(target.checked);
+  }
+
+  toggleMemberActions(memberId: string, event?: MouseEvent): void {
+    if (this.openMemberActionsId === memberId) {
+      this.closeMemberActions();
+      return;
+    }
+
+    this.openMemberActionsId = memberId;
+    this.memberActionsTrigger = event?.currentTarget instanceof HTMLElement
+      ? event.currentTarget
+      : null;
+    this.memberActionsPosition = null;
+    this.scheduleMemberActionsPosition();
+  }
+
+  closeMemberActions(): void {
+    this.cancelMemberActionsPositionFrame();
+    this.openMemberActionsId = '';
+    this.memberActionsTrigger = null;
+    this.memberActionsPosition = null;
+  }
+
+  @HostListener('document:click', ['$event'])
+  onDocumentClick(event: MouseEvent): void {
+    const target = event.target;
+    const clickedMenu = target instanceof Element
+      ? target.closest('.member-actions-menu')
+      : null;
+
+    if (clickedMenu && this.hostElement.nativeElement.contains(clickedMenu)) return;
+    this.closeMemberActionsIfOpen();
+  }
+
+  @HostListener('window:scroll')
+  onWindowScroll(): void {
+    this.closeMemberActionsIfOpen();
+  }
+
+  @HostListener('window:resize')
+  onWindowResize(): void {
+    this.scheduleMemberActionsPosition();
+  }
+
+  private closeMemberActionsIfOpen(): void {
+    if (this.openMemberActionsId) this.closeMemberActions();
+  }
+
+  private scheduleMemberActionsPosition(): void {
+    this.cancelMemberActionsPositionFrame();
+    if (!this.openMemberActionsId || !this.memberActionsTrigger) return;
+
+    this.memberActionsPositionFrame = window.requestAnimationFrame(() => {
+      this.memberActionsPositionFrame = null;
+      const trigger = this.memberActionsTrigger;
+      const menu = this.hostElement.nativeElement
+        .querySelector<HTMLElement>('.member-actions-menu.open .actions');
+      if (!trigger?.isConnected || !menu || !this.openMemberActionsId) return;
+
+      const triggerBounds = trigger.getBoundingClientRect();
+      const menuBounds = menu.getBoundingClientRect();
+      const margin = 8;
+      const left = Math.max(
+        margin,
+        Math.min(triggerBounds.right - menuBounds.width, window.innerWidth - menuBounds.width - margin)
+      );
+      let top = triggerBounds.bottom + 6;
+      if (top + menuBounds.height > window.innerHeight - margin) {
+        top = triggerBounds.top - menuBounds.height - 6;
+      }
+
+      this.memberActionsPosition = {
+        top: Math.max(margin, Math.min(top, window.innerHeight - menuBounds.height - margin)),
+        left
+      };
+      this.changeDetector.markForCheck();
+    });
+  }
+
+  private cancelMemberActionsPositionFrame(): void {
+    if (this.memberActionsPositionFrame === null) return;
+    window.cancelAnimationFrame(this.memberActionsPositionFrame);
+    this.memberActionsPositionFrame = null;
   }
 
   clearSelectedMembers(): void {
@@ -1803,6 +1894,14 @@ totalDueAmount = 0;
     if (page < 1 || page > this.totalPages) return;
 
     this.currentPage = page;
+    this.loadMembers();
+  }
+
+  changeLimit(limit: number): void {
+    if (!this.pageSizeOptions.includes(limit) || this.limit === limit) return;
+
+    this.limit = limit;
+    this.currentPage = 1;
     this.loadMembers();
   }
 

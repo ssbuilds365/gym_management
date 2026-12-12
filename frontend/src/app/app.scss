@@ -1416,3 +1416,71 @@ td {
     grid-template-columns: 1fr;
   }
 }
+
+@media (max-width: 768px) {
+  .app-layout.members-management-selected .topbar {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    gap: 8px;
+    min-height: 72px;
+    padding: 10px 12px;
+  }
+
+  .app-layout.members-management-selected .header-left {
+    min-width: 0;
+    gap: 8px;
+  }
+
+  .app-layout.members-management-selected .header-left .menu-toggle {
+    flex: 0 0 36px;
+  }
+
+  .app-layout.members-management-selected .header-left > div {
+    min-width: 0;
+  }
+
+  .app-layout.members-management-selected .header-left h1 {
+    margin-bottom: 3px;
+    font-size: 15px;
+    white-space: nowrap;
+  }
+
+  .app-layout.members-management-selected .header-left p {
+    display: -webkit-box;
+    max-width: 40vw;
+    overflow: hidden;
+    line-height: 1.25;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+  }
+
+  .app-layout.members-management-selected .header-right {
+    gap: 0;
+  }
+
+  .app-layout.members-management-selected .date-display,
+  .app-layout.members-management-selected .notification-btn {
+    display: none;
+  }
+
+  .app-layout.members-management-selected .profile {
+    gap: 0;
+  }
+
+  .app-layout.members-management-selected .logout-btn {
+    padding: 8px;
+    font-size: 11px;
+    white-space: nowrap;
+  }
+}
+
+@media (max-width: 380px) {
+  .app-layout.members-management-selected .header-left p {
+    max-width: 34vw;
+  }
+
+  .app-layout.members-management-selected .header-left h1 {
+    font-size: 12px;
+    letter-spacing: -0.02em;
+  }
+}

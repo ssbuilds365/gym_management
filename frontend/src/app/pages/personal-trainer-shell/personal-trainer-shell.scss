@@ -392,4 +392,45 @@
   .trainer-reminder-indicator > span:last-child {
     display: none;
   }
+
+  .trainer-layout.members-selected .trainer-topbar {
+    display: grid;
+    grid-template-columns: 36px minmax(0, 1fr) auto auto auto;
+    gap: 6px;
+    min-height: 72px;
+    padding: 10px 12px;
+  }
+
+  .trainer-layout.members-selected .trainer-topbar > div:first-of-type {
+    min-width: 0;
+  }
+
+  .trainer-layout.members-selected .trainer-topbar h1 {
+    font-size: 15px;
+    white-space: nowrap;
+  }
+
+  .trainer-layout.members-selected .trainer-topbar p {
+    display: -webkit-box;
+    max-width: 100%;
+    overflow: hidden;
+    line-height: 1.25;
+    overflow-wrap: anywhere;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+  }
+
+  .trainer-layout.members-selected .trainer-profile {
+    margin-left: 0;
+  }
+
+  .trainer-layout.members-selected .trainer-reminder-indicator {
+    padding: 8px;
+  }
+
+  .trainer-layout.members-selected .trainer-logout {
+    padding: 8px;
+    font-size: 11px;
+    white-space: nowrap;
+  }
 }
