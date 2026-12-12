@@ -79,6 +79,7 @@ export class PersonalTrainerShell implements OnDestroy {
   private memberConversionResult: any = null;
   private enquiryComponent: any = null;
   private memberComponent: any = null;
+  private destroyed = false;
   readonly reminderSnapshot$: Observable<SessionReminderSnapshot>;
 
   constructor(
@@ -125,28 +126,23 @@ export class PersonalTrainerShell implements OnDestroy {
   }
 
   ngOnDestroy(): void {
+    this.destroyed = true;
     this.featureSubscriptions.unsubscribe();
     this.routeErrorSubscription.unsubscribe();
     this.reminders.stopPolling();
   }
 
-  preloadFeature(path: string): void {
-    preloadTrainerFeature(path, () => this.loadTrainerFeature(path));
+  preloadFeature(path: string, priority: 'intent' | 'idle' = 'intent'): void {
+    if (this.destroyed) return;
+    preloadTrainerFeature(path, () => this.loadTrainerFeature(path), priority);
     drainTrainerPreloads();
   }
 
   private scheduleIdlePreloads(): void {
     scheduleIdlePreloads([
-      () => this.preloadFeature('members'),
-      () => this.preloadFeature('attendance'),
-      () => this.preloadFeature('payments'),
-      () => this.preloadFeature('pending-payments'),
-      () => this.preloadFeature('expenses'),
-      () => this.preloadFeature('enquiries'),
-      () => this.preloadFeature('sessions'),
-      () => this.preloadFeature('reports'),
-      () => this.preloadFeature('database-storage'),
-      () => this.preloadFeature('settings')
+      () => this.preloadFeature('members', 'idle'),
+      () => this.preloadFeature('attendance', 'idle'),
+      () => this.preloadFeature('payments', 'idle')
     ]);
   }
 
@@ -222,7 +218,10 @@ export class PersonalTrainerShell implements OnDestroy {
 
     if (component?.navigate instanceof EventEmitter) {
       component.trainerName = this.ownerName;
-      this.featureSubscriptions.add(component.navigate.subscribe((label: string) => this.navigateToLabel(label)));
+      this.featureSubscriptions.add(component.navigate.subscribe((label: string) => {
+        this.navigateToLabel(label);
+        this.changeDetector.markForCheck();
+      }));
     }
     if (component?.memberRegistrationRequested?.subscribe) {
       component.active = true;
@@ -237,12 +236,14 @@ export class PersonalTrainerShell implements OnDestroy {
         this.memberRegistrationRequest = request;
         this.memberConversionResult = null;
         void this.navigateTo('members');
+        this.changeDetector.markForCheck();
       }));
       this.featureSubscriptions.add(component.memberConversionCompleted.subscribe((result: any) => {
         this.memberConversionSubmission = null;
         this.memberConversionResult = result;
         if (!result?.error) this.memberRegistrationRequest = null;
         void this.navigateTo('members');
+        this.changeDetector.markForCheck();
       }));
     }
     if (component?.conversionSubmitted?.subscribe) {
@@ -256,19 +257,27 @@ export class PersonalTrainerShell implements OnDestroy {
         this.memberConversionResult = null;
         this.memberConversionSubmission = submission;
         void this.navigateTo('enquiries');
+        this.changeDetector.markForCheck();
       }));
     }
     if ('businessName' in (component || {})) component.businessName = this.businessName;
     if ('timeZone' in (component || {})) component.timeZone = this.businessTimeZone;
     if (component?.businessUpdated?.subscribe) {
-      this.featureSubscriptions.add(component.businessUpdated.subscribe((name: string) => this.businessName = name));
+      this.featureSubscriptions.add(component.businessUpdated.subscribe((name: string) => {
+        this.businessName = name;
+        this.changeDetector.markForCheck();
+      }));
       this.featureSubscriptions.add(component.businessLogoUpdated.subscribe(() => undefined));
       this.featureSubscriptions.add(component.loggedOut.subscribe(() => this.logout()));
       this.featureSubscriptions.add(component.passwordChanged.subscribe(() => this.logout()));
     }
     if (component?.navigateToMenu?.subscribe) {
-      this.featureSubscriptions.add(component.navigateToMenu.subscribe((label: string) => this.navigateToLabel(label)));
+      this.featureSubscriptions.add(component.navigateToMenu.subscribe((label: string) => {
+        this.navigateToLabel(label);
+        this.changeDetector.markForCheck();
+      }));
     }
+    this.changeDetector.markForCheck();
   }
 
   retryFeature(): void {

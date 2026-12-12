@@ -1,38 +1,60 @@
 type PreloadTask = () => Promise<unknown>;
+type PreloadPriority = 'intent' | 'idle';
 
-const ownerTaskQueue: PreloadTask[] = [];
-const trainerTaskQueue: PreloadTask[] = [];
+interface PreloadEntry {
+  key: string;
+  task: PreloadTask;
+}
+
+const ownerTaskQueue: PreloadEntry[] = [];
+const trainerTaskQueue: PreloadEntry[] = [];
 const ownerLoaded = new Set<string>();
 const trainerLoaded = new Set<string>();
+const ownerPending = new Set<string>();
+const trainerPending = new Set<string>();
 
 const queueOneAtATime = (
-  queue: PreloadTask[],
+  queue: PreloadEntry[],
   loaded: Set<string>,
+  pending: Set<string>,
   key: string,
-  task: PreloadTask
+  task: PreloadTask,
+  priority: PreloadPriority
 ): void => {
-  if (loaded.has(key) || queue.length >= 2) return;
-  queue.push(async () => {
-    loaded.add(key);
-    await task();
-  });
+  if (loaded.has(key)) return;
+  if (pending.has(key)) {
+    if (priority === 'intent') {
+      const queuedIndex = queue.findIndex(entry => entry.key === key);
+      if (queuedIndex > 0) queue.unshift(...queue.splice(queuedIndex, 1));
+    }
+    return;
+  }
+  pending.add(key);
+  const entry = { key, task };
+  if (priority === 'intent') queue.unshift(entry);
+  else queue.push(entry);
 };
 
 let ownerQueueRunning = false;
 let trainerQueueRunning = false;
 
 const drainQueue = async (
-  queue: PreloadTask[],
+  queue: PreloadEntry[],
+  loaded: Set<string>,
+  pending: Set<string>,
   setRunning: (value: boolean) => void
 ): Promise<void> => {
   setRunning(true);
   while (queue.length) {
-    const task = queue.shift();
-    if (!task) continue;
+    const entry = queue.shift();
+    if (!entry) continue;
     try {
-      await task();
-    } catch {
-      // Navigation will surface its normal route/module error state.
+      await entry.task();
+      loaded.add(entry.key);
+    } catch (error) {
+      console.warn('Feature preload failed; navigation can retry the feature.', error);
+    } finally {
+      pending.delete(entry.key);
     }
   }
   setRunning(false);
@@ -49,23 +71,31 @@ const scheduleIdle = (callback: () => void): void => {
   }
 };
 
-export const preloadOwnerFeature = (featureName: string, task: PreloadTask): void => {
-  queueOneAtATime(ownerTaskQueue, ownerLoaded, `owner:${featureName}`, task);
+export const preloadOwnerFeature = (
+  featureName: string,
+  task: PreloadTask,
+  priority: PreloadPriority = 'intent'
+): void => {
+  queueOneAtATime(ownerTaskQueue, ownerLoaded, ownerPending, `owner:${featureName}`, task, priority);
 };
 
 export const drainOwnerPreloads = (): void => {
   if (!ownerQueueRunning) {
-    void drainQueue(ownerTaskQueue, value => { ownerQueueRunning = value; });
+    void drainQueue(ownerTaskQueue, ownerLoaded, ownerPending, value => { ownerQueueRunning = value; });
   }
 };
 
-export const preloadTrainerFeature = (featureName: string, task: PreloadTask): void => {
-  queueOneAtATime(trainerTaskQueue, trainerLoaded, `trainer:${featureName}`, task);
+export const preloadTrainerFeature = (
+  featureName: string,
+  task: PreloadTask,
+  priority: PreloadPriority = 'intent'
+): void => {
+  queueOneAtATime(trainerTaskQueue, trainerLoaded, trainerPending, `trainer:${featureName}`, task, priority);
 };
 
 export const drainTrainerPreloads = (): void => {
   if (!trainerQueueRunning) {
-    void drainQueue(trainerTaskQueue, value => { trainerQueueRunning = value; });
+    void drainQueue(trainerTaskQueue, trainerLoaded, trainerPending, value => { trainerQueueRunning = value; });
   }
 };
 

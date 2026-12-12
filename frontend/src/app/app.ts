@@ -510,21 +510,21 @@ export class App implements OnInit, OnDestroy {
       isAttendanceKioskUrl(this.router.url);
   }
 
-  preloadOwnerFeature(featureName: string): void {
-    preloadOwnerFeature(featureName, () => preloadLazyOwnerFeature(featureName));
+  preloadOwnerFeature(featureName: string, priority: 'intent' | 'idle' = 'intent'): void {
+    preloadOwnerFeature(featureName, () => preloadLazyOwnerFeature(featureName), priority);
     drainOwnerPreloads();
   }
 
   private scheduleOwnerIdlePreloads(): void {
     scheduleIdlePreloads([
-      () => this.preloadOwnerFeature('Members'),
-      () => this.preloadOwnerFeature('Attendance'),
-      () => this.preloadOwnerFeature('Payments & Fees'),
-      () => this.preloadOwnerFeature('Expense Tracker'),
-      () => this.preloadOwnerFeature('Enquiry Management'),
-      () => this.preloadOwnerFeature('Reports & Analytics'),
-      () => this.preloadOwnerFeature('Database Storage'),
-      () => this.preloadOwnerFeature('Settings')
+      () => this.preloadOwnerFeature('Members', 'idle'),
+      () => this.preloadOwnerFeature('Attendance', 'idle'),
+      () => this.preloadOwnerFeature('Payments & Fees', 'idle'),
+      () => this.preloadOwnerFeature('Expense Tracker', 'idle'),
+      () => this.preloadOwnerFeature('Enquiry Management', 'idle'),
+      () => this.preloadOwnerFeature('Reports & Analytics', 'idle'),
+      () => this.preloadOwnerFeature('Database Storage', 'idle'),
+      () => this.preloadOwnerFeature('Settings', 'idle')
     ]);
   }
 

@@ -8,7 +8,9 @@ import { AuthService } from './auth';
 export class PersonalTrainerService {
   private readonly apiUrl = `${environment.apiUrl}/personal-trainer`;
   private readonly dashboardCache = new Map<string, Observable<any>>();
+  private readonly dashboardCacheExpiresAt = new Map<string, number>();
   private readonly summaryCache = new Map<string, { request: Observable<any>; expiresAt: number }>();
+  private readonly moduleListCache = new Map<string, { request: Observable<any>; expiresAt: number }>();
   private readonly financialRequests = new Map<string, Observable<any>>();
   private readonly planHistoryCache = new Map<string, Observable<any>>();
   private readonly attendanceReportCache = new Map<string, { request?: Observable<any>; expiresAt: number }>();
@@ -20,12 +22,75 @@ export class PersonalTrainerService {
 
   invalidateDashboardCache(): void {
     this.dashboardCache.clear();
+    this.dashboardCacheExpiresAt.clear();
     this.summaryCache.clear();
     this.financialRequests.clear();
   }
 
+  clearSessionCaches(): void {
+    this.invalidateDashboardCache();
+    this.moduleListCache.clear();
+    this.planHistoryCache.clear();
+    this.attendanceReportCache.clear();
+  }
+
   invalidateDashboardSessionsCache(): void {
-    this.dashboardCache.delete(`${this.authService.getSessionReference()}:sessions`);
+    const key = `${this.authService.getSessionReference()}:sessions`;
+    this.dashboardCache.delete(key);
+    this.dashboardCacheExpiresAt.delete(key);
+  }
+
+  private getCachedDashboardRequest(key: string, requestFactory: () => Observable<any>): Observable<any> {
+    const cached = this.dashboardCache.get(key);
+    const expiresAt = this.dashboardCacheExpiresAt.get(key) || 0;
+    if (cached && expiresAt > Date.now()) return cached;
+    this.dashboardCache.delete(key);
+    this.dashboardCacheExpiresAt.delete(key);
+
+    let request: Observable<any>;
+    request = requestFactory().pipe(
+      tap({
+        error: () => {
+          if (this.dashboardCache.get(key) === request) {
+            this.dashboardCache.delete(key);
+            this.dashboardCacheExpiresAt.delete(key);
+          }
+        }
+      }),
+      shareReplay({ bufferSize: 1, refCount: false })
+    );
+    this.dashboardCache.set(key, request);
+    this.dashboardCacheExpiresAt.set(key, Date.now() + 15000);
+    return request;
+  }
+
+  private getCachedModuleList(
+    key: string,
+    ttlMs: number,
+    requestFactory: () => Observable<any>
+  ): Observable<any> {
+    const cached = this.moduleListCache.get(key);
+    if (cached && cached.expiresAt > Date.now()) return cached.request;
+    this.moduleListCache.delete(key);
+    let request: Observable<any>;
+    request = requestFactory().pipe(
+      tap({
+        error: () => {
+          if (this.moduleListCache.get(key)?.request === request) {
+            this.moduleListCache.delete(key);
+          }
+        }
+      }),
+      shareReplay({ bufferSize: 1, refCount: false })
+    );
+    this.moduleListCache.set(key, { request, expiresAt: Date.now() + ttlMs });
+    return request;
+  }
+
+  private invalidateModuleListCache(prefix: string): void {
+    for (const key of this.moduleListCache.keys()) {
+      if (key.startsWith(prefix)) this.moduleListCache.delete(key);
+    }
   }
 
   invalidateAttendanceReportCache(): void {
@@ -62,12 +127,14 @@ export class PersonalTrainerService {
     sync?: boolean;
     includeSummary?: boolean;
   } = {}): Observable<any> {
-    const dashboardKey = filters.limit === 1
+    const dashboardKey = filters.limit === 1 && Object.keys(filters).length === 1
       ? `${this.authService.getSessionReference()}:pending-dashboard`
       : '';
     if (dashboardKey) {
-      const cached = this.dashboardCache.get(dashboardKey);
-      if (cached) return cached;
+      return this.getCachedDashboardRequest(dashboardKey, () => {
+        const params = new HttpParams().set('limit', 1);
+        return this.http.get(`${this.apiUrl}/dues/pending`, { params });
+      });
     }
     let params = new HttpParams();
     Object.entries(filters).forEach(([key, value]) => {
@@ -75,10 +142,7 @@ export class PersonalTrainerService {
         params = params.set(key, String(value));
       }
     });
-    const request = this.http.get(`${this.apiUrl}/dues/pending`, { params })
-      .pipe(shareReplay({ bufferSize: 1, refCount: false }));
-    if (dashboardKey) this.dashboardCache.set(dashboardKey, request);
-    return request;
+    return this.http.get(`${this.apiUrl}/dues/pending`, { params });
   }
 
   getPendingDueSummary(): Observable<any> {
@@ -116,12 +180,10 @@ export class PersonalTrainerService {
 
   getDashboardAttendanceSummary(): Observable<any> {
     const key = `${this.authService.getSessionReference()}:attendance-summary`;
-    const cached = this.dashboardCache.get(key);
-    if (cached) return cached;
-    const request = this.http.get(`${this.apiUrl}/dashboard/attendance-summary`)
-      .pipe(shareReplay({ bufferSize: 1, refCount: false }));
-    this.dashboardCache.set(key, request);
-    return request;
+    return this.getCachedDashboardRequest(
+      key,
+      () => this.http.get(`${this.apiUrl}/dashboard/attendance-summary`)
+    );
   }
 
   getDashboardFinancials(period = 'month', from = '', to = '', includePending = true): Observable<any> {
@@ -145,12 +207,7 @@ export class PersonalTrainerService {
 
   getDashboardSessions(): Observable<any> {
     const key = `${this.authService.getSessionReference()}:sessions`;
-    const cached = this.dashboardCache.get(key);
-    if (cached) return cached;
-    const request = this.http.get(`${this.apiUrl}/dashboard/sessions`)
-      .pipe(shareReplay({ bufferSize: 1, refCount: false }));
-    this.dashboardCache.set(key, request);
-    return request;
+    return this.getCachedDashboardRequest(key, () => this.http.get(`${this.apiUrl}/dashboard/sessions`));
   }
 
   getDashboardExpiringPlans(options: {
@@ -163,8 +220,10 @@ export class PersonalTrainerService {
   } = {}): Observable<any> {
     const key = `${this.authService.getSessionReference()}:expiring-plans`;
     if (!Object.keys(options).length) {
-      const cached = this.dashboardCache.get(key);
-      if (cached) return cached;
+      return this.getCachedDashboardRequest(
+        key,
+        () => this.http.get(`${this.apiUrl}/dashboard/expiring-plans`)
+      );
     }
     let params = new HttpParams();
     if (options.viewAll) params = params.set('viewAll', 'true');
@@ -173,10 +232,7 @@ export class PersonalTrainerService {
     if (options.search) params = params.set('search', options.search);
     if (options.page) params = params.set('page', options.page);
     if (options.limit) params = params.set('limit', options.limit);
-    const request = this.http.get(`${this.apiUrl}/dashboard/expiring-plans`, { params })
-      .pipe(shareReplay({ bufferSize: 1, refCount: false }));
-    if (!Object.keys(options).length) this.dashboardCache.set(key, request);
-    return request;
+    return this.http.get(`${this.apiUrl}/dashboard/expiring-plans`, { params });
   }
 
   listSessions(date = '', status = '', search = '', view: 'day' | 'week' = 'day'): Observable<any> {
@@ -277,22 +333,29 @@ export class PersonalTrainerService {
   }
 
   listNotes(search = '', page = 1, limit = 20): Observable<any> {
-    let params = new HttpParams();
-    if (search) params = params.set('search', search);
-    params = params.set('page', page).set('limit', limit);
-    return this.http.get(`${this.apiUrl}/notes`, { params });
+    const prefix = `${this.authService.getSessionReference()}:notes:`;
+    const key = `${prefix}${JSON.stringify([search, page, limit])}`;
+    return this.getCachedModuleList(key, 15000, () => {
+      let params = new HttpParams();
+      if (search) params = params.set('search', search);
+      params = params.set('page', page).set('limit', limit);
+      return this.http.get(`${this.apiUrl}/notes`, { params });
+    });
   }
 
   createNote(data: object): Observable<any> {
-    return this.http.post(`${this.apiUrl}/notes`, data);
+    return this.http.post(`${this.apiUrl}/notes`, data)
+      .pipe(tap(() => this.invalidateModuleListCache(`${this.authService.getSessionReference()}:notes:`)));
   }
 
   updateNote(id: string, data: object): Observable<any> {
-    return this.http.put(`${this.apiUrl}/notes/${id}`, data);
+    return this.http.put(`${this.apiUrl}/notes/${id}`, data)
+      .pipe(tap(() => this.invalidateModuleListCache(`${this.authService.getSessionReference()}:notes:`)));
   }
 
   deleteNote(id: string): Observable<any> {
-    return this.http.delete(`${this.apiUrl}/notes/${id}`);
+    return this.http.delete(`${this.apiUrl}/notes/${id}`)
+      .pipe(tap(() => this.invalidateModuleListCache(`${this.authService.getSessionReference()}:notes:`)));
   }
 
   getFeedbackSettings(): Observable<any> {
@@ -311,14 +374,19 @@ export class PersonalTrainerService {
   }
 
   listFeedback(search = '', page = 1, limit = 20): Observable<any> {
-    let params = new HttpParams();
-    if (search) params = params.set('search', search);
-    params = params.set('page', page).set('limit', limit);
-    return this.http.get(`${this.apiUrl}/feedback`, { params });
+    const prefix = `${this.authService.getSessionReference()}:feedback:`;
+    const key = `${prefix}${JSON.stringify([search, page, limit])}`;
+    return this.getCachedModuleList(key, 5000, () => {
+      let params = new HttpParams();
+      if (search) params = params.set('search', search);
+      params = params.set('page', page).set('limit', limit);
+      return this.http.get(`${this.apiUrl}/feedback`, { params });
+    });
   }
 
   deleteFeedback(id: string): Observable<any> {
-    return this.http.delete(`${this.apiUrl}/feedback/${id}`);
+    return this.http.delete(`${this.apiUrl}/feedback/${id}`)
+      .pipe(tap(() => this.invalidateModuleListCache(`${this.authService.getSessionReference()}:feedback:`)));
   }
 
   getPublicFeedback(token: string): Observable<any> {
@@ -330,7 +398,7 @@ export class PersonalTrainerService {
   }
 
   getMemberPlanHistory(memberId: string): Observable<any> {
-    const key = memberId;
+    const key = `${this.authService.getSessionReference()}:${memberId}`;
     const cached = this.planHistoryCache.get(key);
     if (cached) return cached;
     const request = this.http.get(`${this.apiUrl}/members/${encodeURIComponent(memberId)}/history`)
@@ -340,7 +408,7 @@ export class PersonalTrainerService {
   }
 
   renewMemberPlan(memberId: string, data: object): Observable<any> {
-    this.planHistoryCache.delete(memberId);
+    this.planHistoryCache.delete(`${this.authService.getSessionReference()}:${memberId}`);
     this.invalidateDashboardCache();
     return this.http.post(`${this.apiUrl}/members/${encodeURIComponent(memberId)}/renew`, data);
   }
@@ -369,12 +437,7 @@ export class PersonalTrainerService {
 
   getTodaysBirthdays(): Observable<any> {
     const key = `${this.authService.getSessionReference()}:birthdays`;
-    const cached = this.dashboardCache.get(key);
-    if (cached) return cached;
-    const request = this.http.get(`${this.apiUrl}/dashboard/birthdays`)
-      .pipe(shareReplay({ bufferSize: 1, refCount: false }));
-    this.dashboardCache.set(key, request);
-    return request;
+    return this.getCachedDashboardRequest(key, () => this.http.get(`${this.apiUrl}/dashboard/birthdays`));
   }
 
   getPTPaymentReceipt(paymentId: string): Observable<any> {

@@ -45,6 +45,7 @@ export class PersonalTrainerReminders {
     this.polling?.unsubscribe();
     this.polling = undefined;
     this.snapshot.next({ reminders: [], error: '', timeZone: 'Asia/Kolkata' });
+    this.service.clearSessionCaches();
   }
 
   openWhatsAppReminder(session: any, timeZone = 'Asia/Kolkata'): Observable<any> {

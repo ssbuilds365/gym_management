@@ -68,6 +68,9 @@ export class PersonalTrainerPendingPayments implements OnInit, OnDestroy {
 
   load(sync = false, loadSummary = this.summary === null): void {
     this.clearSearchDebounce();
+    if (loadSummary && this.summary === null && !this.summaryRequest) {
+      this.loadSummary();
+    }
     const requestSequence = ++this.listRequestSequence;
     this.listRequest?.unsubscribe();
     this.loading = true;
@@ -103,9 +106,6 @@ export class PersonalTrainerPendingPayments implements OnInit, OnDestroy {
         }));
         this.totalPages = response.pagination?.totalPages || 1;
         this.changeDetector.markForCheck();
-        if (loadSummary && this.summary === null && !this.summaryRequest) {
-          this.loadSummary();
-        }
       },
       error: error => {
         if (requestSequence !== this.listRequestSequence) return;

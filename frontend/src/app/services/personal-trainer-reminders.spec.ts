@@ -13,7 +13,8 @@ describe('PersonalTrainerReminders', () => {
     vi.useFakeTimers();
     const reminder = { _id: 'occurrence-1', reminderStatus: 'Reminder Due' };
     const service = {
-      listDueSessionReminders: vi.fn(() => of({ success: true, reminders: [reminder] }))
+      listDueSessionReminders: vi.fn(() => of({ success: true, reminders: [reminder] })),
+      clearSessionCaches: vi.fn()
     };
     const reminders = new PersonalTrainerReminders(service as unknown as PersonalTrainerService);
     const snapshots: any[] = [];

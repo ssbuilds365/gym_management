@@ -4,6 +4,7 @@ import { FormsModule } from '@angular/forms';
 import { MemberService } from '../../services/member';
 import { PersonalTrainerService } from '../../services/personal-trainer';
 import { createWhatsAppUrl, normalizeIndianMobile } from '../../utils/global-message';
+import { Subscription } from 'rxjs';
 
 @Component({
   selector: 'app-personal-trainer-feedback',
@@ -30,6 +31,11 @@ export class PersonalTrainerFeedback implements OnInit, OnDestroy {
   error = '';
   success = '';
   private searchTimer?: ReturnType<typeof setTimeout>;
+  private listRequest?: Subscription;
+  private settingsRequest?: Subscription;
+  private readonly actionRequests = new Subscription();
+  private settingsLoaded = false;
+  private listSequence = 0;
 
   constructor(
     private service: PersonalTrainerService,
@@ -38,7 +44,12 @@ export class PersonalTrainerFeedback implements OnInit, OnDestroy {
   ) {}
 
   ngOnInit(): void { this.load(); }
-  ngOnDestroy(): void { this.clearSearchTimer(); }
+  ngOnDestroy(): void {
+    this.clearSearchTimer();
+    this.listRequest?.unsubscribe();
+    this.settingsRequest?.unsubscribe();
+    this.actionRequests.unsubscribe();
+  }
 
   onSearchChange(): void {
     this.clearSearchTimer();
@@ -52,24 +63,34 @@ export class PersonalTrainerFeedback implements OnInit, OnDestroy {
     this.loading = true;
     this.error = '';
     this.changeDetector.markForCheck();
-    this.service.getFeedbackSettings().subscribe({
+    if (!this.settingsLoaded && !this.settingsRequest) {
+      this.settingsRequest = this.service.getFeedbackSettings().subscribe({
+        next: response => {
+          this.feedbackUrl = response.feedbackUrl || '';
+          this.settingsLoaded = true;
+          this.settingsRequest = undefined;
+          this.changeDetector.markForCheck();
+        },
+        error: error => {
+          this.error = error.error?.message || 'Unable to load feedback URL';
+          this.settingsRequest = undefined;
+          this.changeDetector.markForCheck();
+        }
+      });
+    }
+
+    const sequence = ++this.listSequence;
+    this.listRequest?.unsubscribe();
+    this.listRequest = this.service.listFeedback(this.search, this.page, this.limit).subscribe({
       next: response => {
-        this.feedbackUrl = response.feedbackUrl || '';
-        this.changeDetector.markForCheck();
-      },
-      error: error => {
-        this.error = error.error?.message || 'Unable to load feedback URL';
-        this.changeDetector.markForCheck();
-      }
-    });
-    this.service.listFeedback(this.search, this.page, this.limit).subscribe({
-      next: response => {
+        if (sequence !== this.listSequence) return;
         this.loading = false;
         this.feedback = response.feedback || [];
         this.totalPages = response?.pagination?.totalPages || 1;
         this.changeDetector.markForCheck();
       },
       error: error => {
+        if (sequence !== this.listSequence) return;
         this.loading = false;
         this.error = error.error?.message || 'Unable to load feedback';
         this.changeDetector.markForCheck();
@@ -111,24 +132,34 @@ export class PersonalTrainerFeedback implements OnInit, OnDestroy {
   }
 
   regenerate(): void {
-    this.service.regenerateFeedbackToken().subscribe({
+    this.actionRequests.add(this.service.regenerateFeedbackToken().subscribe({
       next: response => {
         this.feedbackUrl = response.feedbackUrl;
         this.success = 'Feedback URL regenerated. Previous links are now invalid.';
         this.error = '';
+        this.changeDetector.markForCheck();
       },
-      error: error => this.error = error.error?.message || 'Unable to regenerate feedback URL'
-    });
+      error: error => {
+        this.error = error.error?.message || 'Unable to regenerate feedback URL';
+        this.changeDetector.markForCheck();
+      },
+    }));
   }
 
   openSend(): void {
     this.sendOpen = true;
     this.selected.clear();
     this.memberSearch = '';
-    this.memberService.getAllMatchingMembers('', '').subscribe({
-      next: members => this.members = members,
-      error: error => this.error = error.error?.message || 'Unable to load clients'
-    });
+    this.actionRequests.add(this.memberService.getAllMatchingMembers('', '').subscribe({
+      next: members => {
+        this.members = members;
+        this.changeDetector.markForCheck();
+      },
+      error: error => {
+        this.error = error.error?.message || 'Unable to load clients';
+        this.changeDetector.markForCheck();
+      }
+    }));
   }
 
   toggle(member: any): void {
@@ -160,31 +191,37 @@ export class PersonalTrainerFeedback implements OnInit, OnDestroy {
     popup.opener = null;
     this.error = '';
     this.sendingMemberId = member._id;
-    this.service.createMemberFeedbackLink(member._id).subscribe({
+    this.actionRequests.add(this.service.createMemberFeedbackLink(member._id).subscribe({
       next: response => {
         if (!response.feedbackUrl) {
           popup.close();
           this.sendingMemberId = '';
           this.error = 'Feedback link was not returned by the server';
+          this.changeDetector.markForCheck();
           return;
         }
         const message = `Hello! We value your feedback. Please take a moment to share your experience with our personal training service using this link: ${response.feedbackUrl}. Thank you!`;
         popup.location.href = createWhatsAppUrl(member.phone, message);
         this.sendingMemberId = '';
+        this.changeDetector.markForCheck();
       },
       error: error => {
         popup.close();
         this.sendingMemberId = '';
         this.error = error.error?.message || 'Unable to create a feedback link';
+        this.changeDetector.markForCheck();
       }
-    });
+    }));
   }
 
   deleteFeedback(item: any): void {
     if (!window.confirm('Permanently delete this feedback?')) return;
-    this.service.deleteFeedback(item._id).subscribe({
+    this.actionRequests.add(this.service.deleteFeedback(item._id).subscribe({
       next: () => this.load(),
-      error: error => this.error = error.error?.message || 'Unable to delete feedback'
-    });
+      error: error => {
+        this.error = error.error?.message || 'Unable to delete feedback';
+        this.changeDetector.markForCheck();
+      }
+    }));
   }
 }

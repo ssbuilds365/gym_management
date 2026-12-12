@@ -16,7 +16,6 @@ import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { MemberService } from '../../services/member';
 import { MembershipPlanService } from '../../services/membership-plan';
-import * as QRCode from 'qrcode';
 import { PaymentService } from '../../services/payment';
 import { DashboardService } from '../../services/dashboard';
 import { CameraService, CameraError } from '../../services/camera';
@@ -1993,11 +1992,11 @@ totalDueAmount = 0;
             ));
           }
 
-          return from(QRCode.toDataURL(response.qrToken, {
+          return from(import('qrcode').then(QRCode => QRCode.toDataURL(response.qrToken, {
             width: 300,
             margin: 2,
             errorCorrectionLevel: 'H'
-          }));
+          })));
         }),
         timeout({ first: 20_000 }),
         finalize(() => {

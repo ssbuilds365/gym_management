@@ -53,6 +53,7 @@ describe('PersonalTrainerPendingPayments', () => {
       sync: false,
       includeSummary: false
     }));
+    expect(getPendingDueSummary).toHaveBeenCalledOnce();
   });
 
   it('debounces search and unsubscribes the obsolete list request', () => {
@@ -87,7 +88,7 @@ describe('PersonalTrainerPendingPayments', () => {
     expect(collectDuePayment).toHaveBeenCalledOnce();
     expect(getPendingDues).toHaveBeenCalledTimes(2);
     expect(getPendingDues).toHaveBeenLastCalledWith(expect.objectContaining({ sync: false }));
-    expect(getPendingDueSummary).toHaveBeenCalledOnce();
+    expect(getPendingDueSummary).toHaveBeenCalledTimes(2);
     expect(component.success).toBe('Payment confirmed');
   });
 });

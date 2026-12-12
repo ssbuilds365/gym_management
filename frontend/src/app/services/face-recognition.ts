@@ -1,5 +1,5 @@
 import { Injectable } from '@angular/core';
-import * as ort from 'onnxruntime-web/wasm';
+import type * as Ort from 'onnxruntime-web/wasm';
 import { environment } from '../../environments/environment';
 
 type FaceBox = { x: number; y: number; width: number; height: number };
@@ -20,7 +20,7 @@ const logDevelopmentDiagnostic = (event: string, details: Record<string, unknown
   }
 };
 
-const getFloatData = (tensor: ort.Tensor | undefined): Float32Array | undefined =>
+const getFloatData = (tensor: Ort.Tensor | undefined): Float32Array | undefined =>
   tensor?.type === 'float32' && tensor.data instanceof Float32Array
     ? tensor.data
     : undefined;
@@ -40,7 +40,8 @@ export class FaceRecognitionError extends Error {
 
 @Injectable({ providedIn: 'root' })
 export class FaceRecognitionService {
-  private session: ort.InferenceSession | null = null;
+  private session: Ort.InferenceSession | null = null;
+  private runtime?: typeof import('onnxruntime-web/wasm');
   private loading: Promise<void> | null = null;
   private inferenceQueue: Promise<void> = Promise.resolve();
 
@@ -50,6 +51,8 @@ export class FaceRecognitionService {
 
     this.loading = (async () => {
       try {
+        const ort = await import('onnxruntime-web/wasm');
+        this.runtime = ort;
         ort.env.wasm.numThreads = 1;
         ort.env.wasm.wasmPaths = {
           mjs: '/assets/ort/ort-wasm-simd-threaded.mjs',
@@ -143,7 +146,7 @@ export class FaceRecognitionService {
     }
 
     const outputs = await this.session!.run({
-      input: new ort.Tensor('float32', inputData, [1, 3, inputHeight, inputWidth])
+      input: new this.runtime!.Tensor('float32', inputData, [1, 3, inputHeight, inputWidth])
     });
     const scaleX = resizedWidth / video.videoWidth;
     const scaleY = resizedHeight / video.videoHeight;

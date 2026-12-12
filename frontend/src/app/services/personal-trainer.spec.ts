@@ -73,6 +73,71 @@ describe('PersonalTrainerService dashboard cache', () => {
     expect(expiringAgain.expiringPlans[0].id).toBe('plan-1');
   });
 
+  it('expires cached dashboard cards after 15 seconds', () => {
+    localStorage.setItem('ssfm_session_reference', 'trainer-session-expiry');
+    const now = vi.spyOn(Date, 'now').mockReturnValue(1000);
+
+    service.getDashboardAttendanceSummary().subscribe();
+    httpTestingController.expectOne(`${environment.apiUrl}/personal-trainer/dashboard/attendance-summary`)
+      .flush({ success: true, todayAttendance: 4 });
+
+    service.getDashboardAttendanceSummary().subscribe();
+    httpTestingController.expectNone(`${environment.apiUrl}/personal-trainer/dashboard/attendance-summary`);
+
+    now.mockReturnValue(16001);
+    service.getDashboardAttendanceSummary().subscribe();
+    httpTestingController.expectOne(`${environment.apiUrl}/personal-trainer/dashboard/attendance-summary`)
+      .flush({ success: true, todayAttendance: 5 });
+    now.mockRestore();
+  });
+
+  it('reuses note pages within a session and invalidates them after a note mutation', () => {
+    localStorage.setItem('ssfm_session_reference', 'trainer-notes-cache');
+    let firstResponse: any;
+    service.listNotes('planning', 1, 20).subscribe(value => firstResponse = value);
+    httpTestingController.expectOne(request =>
+      request.url === `${environment.apiUrl}/personal-trainer/notes`
+      && request.params.get('search') === 'planning'
+      && request.params.get('page') === '1'
+      && request.params.get('limit') === '20'
+    ).flush({ success: true, notes: [{ _id: 'note-1' }] });
+
+    let cachedResponse: any;
+    service.listNotes('planning', 1, 20).subscribe(value => cachedResponse = value);
+    expect(cachedResponse.notes[0]._id).toBe('note-1');
+    httpTestingController.expectNone(request => request.url === `${environment.apiUrl}/personal-trainer/notes`);
+
+    service.createNote({ title: 'New', content: 'Note' }).subscribe();
+    httpTestingController.expectOne({
+      method: 'POST',
+      url: `${environment.apiUrl}/personal-trainer/notes`
+    }).flush({ success: true });
+
+    service.listNotes('planning', 1, 20).subscribe();
+    httpTestingController.expectOne(request =>
+      request.url === `${environment.apiUrl}/personal-trainer/notes`
+      && request.params.get('page') === '1'
+    ).flush({ success: true, notes: [] });
+    expect(firstResponse.notes[0]._id).toBe('note-1');
+  });
+
+  it('isolates cached member plan history by trainer session', () => {
+    localStorage.setItem('ssfm_session_reference', 'trainer-history-one');
+    let firstHistory: any;
+    service.getMemberPlanHistory('member-one').subscribe(value => firstHistory = value);
+    httpTestingController.expectOne(`${environment.apiUrl}/personal-trainer/members/member-one/history`)
+      .flush({ success: true, plans: [{ id: 'trainer-one-plan' }] });
+
+    localStorage.setItem('ssfm_session_reference', 'trainer-history-two');
+    let secondHistory: any;
+    service.getMemberPlanHistory('member-one').subscribe(value => secondHistory = value);
+    httpTestingController.expectOne(`${environment.apiUrl}/personal-trainer/members/member-one/history`)
+      .flush({ success: true, plans: [{ id: 'trainer-two-plan' }] });
+
+    expect(firstHistory.plans[0].id).toBe('trainer-one-plan');
+    expect(secondHistory.plans[0].id).toBe('trainer-two-plan');
+  });
+
   it('invalidates cached dashboard sessions after a session is created', () => {
     localStorage.setItem('ssfm_session_reference', 'trainer-session');
     let firstResponse: any;
