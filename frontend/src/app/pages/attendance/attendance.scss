@@ -250,6 +250,12 @@ button:disabled {
   overflow-x: auto;
 }
 
+.attendance-mobile-avatar,
+.attendance-member-id,
+.attendance-mobile-date {
+  display: none;
+}
+
 table {
   width: 100%;
   border-collapse: collapse;
@@ -657,36 +663,248 @@ table {
 @media (max-width: 768px) {
   .attendance-page {
     padding: 15px;
+    box-sizing: border-box;
   }
 
   .page-header {
     align-items: flex-start;
     flex-direction: column;
+    gap: 14px;
+  }
+
+  .date-filter,
+  .pt-biometric-card {
+    width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
+  }
+
+  .date-filter input {
+    width: 100%;
+    min-width: 0;
+    min-height: 44px;
+    box-sizing: border-box;
+  }
+
+  .pt-biometric-card,
+  .checkin-card,
+  .attendance-table-card {
+    min-width: 0;
+    padding: 16px;
   }
 
   .checkin-form {
     flex-direction: column;
+    min-width: 0;
+    gap: 10px;
+  }
+
+  .checkin-form select {
+    min-height: 44px;
   }
 
   .checkin-btn,
   .qr-scan-btn,
   .face-scan-btn {
     width: 100%;
+    min-height: 44px;
+    white-space: normal;
   }
 
   .summary-card {
-    grid-template-columns: 1fr;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 12px;
+
+    > div {
+      min-width: 0;
+      padding: 16px;
+      overflow-wrap: anywhere;
+    }
+
+    h2 {
+      font-size: 24px;
+    }
   }
 
   .table-header {
     align-items: flex-start;
     flex-direction: column;
+    gap: 12px;
   }
 
   .attendance-table-actions {
     width: 100%;
-    justify-content: space-between;
+    flex-wrap: wrap;
+    justify-content: flex-start;
+
+    > * {
+      flex: 1 1 120px;
+    }
+  }
+
+  .attendance-export-btn,
+  .attendance-table-actions .refresh-btn {
+    display: block;
+    width: 100%;
+    min-height: 44px;
+    box-sizing: border-box;
+    text-align: center;
+  }
+
+  .attendance-export-options {
+    max-width: calc(100vw - 32px);
+    box-sizing: border-box;
+  }
+
+  .table-responsive,
+  .pt-biometric-table-wrap {
+    overflow: visible;
+  }
+
+  .attendance-record-table,
+  .pt-biometric-table {
+    display: block;
+    width: 100%;
+    min-width: 0;
+    white-space: normal;
+  }
+
+  .attendance-record-table thead,
+  .pt-biometric-table thead {
+    display: none;
+  }
+
+  .attendance-record-table tbody,
+  .pt-biometric-table tbody {
+    display: grid;
+    gap: 12px;
+  }
+
+  .attendance-record-table tbody tr.attendance-record-row,
+  .pt-biometric-table tbody tr:not(.empty-biometric-row) {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px 12px;
+    min-width: 0;
+    padding: 14px;
+    border: 1px solid #eee;
+    border-radius: 12px;
+    background: #fff;
+    box-shadow: 0 3px 12px rgba(0, 0, 0, 0.035);
+  }
+
+  .attendance-record-table tbody td,
+  .pt-biometric-table tbody td {
+    display: grid;
+    align-content: start;
+    gap: 4px;
+    min-width: 0;
+    padding: 0;
+    border: 0;
+    overflow-wrap: anywhere;
+    white-space: normal;
+  }
+
+  .attendance-record-table tbody td[data-label]::before,
+  .pt-biometric-table tbody td[data-label]::before {
+    content: attr(data-label);
+    color: #777;
+    font-size: 11px;
+    font-weight: 600;
+  }
+
+  .attendance-record-table tbody tr.attendance-record-row > td[data-label="Member"],
+  .attendance-record-table tbody tr.attendance-record-row > td[data-label="Action"],
+  .pt-biometric-table tbody tr:not(.empty-biometric-row) > td:first-child {
+    grid-column: 1 / -1;
+  }
+
+  .attendance-record-table tbody tr.attendance-loading-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    padding: 12px;
+    border: 1px solid #eee;
+    border-radius: 12px;
+  }
+
+  .attendance-record-table tbody tr.attendance-loading-row td {
+    display: block;
+    grid-column: 1 / -1;
+  }
+
+  .attendance-member-cell {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    min-width: 0;
+  }
+
+  .attendance-mobile-avatar {
+    display: grid;
+    flex: 0 0 38px;
+    width: 38px;
+    height: 38px;
+    place-items: center;
+    border-radius: 50%;
+    background: #f0f0f0;
+    color: #d92332;
+    font-size: 15px;
+    font-weight: 700;
+    text-transform: uppercase;
+  }
+
+  .attendance-member-details {
+    display: grid;
+    min-width: 0;
+    gap: 3px;
+    overflow-wrap: anywhere;
+  }
+
+  .attendance-member-id,
+  .attendance-mobile-date {
+    display: block;
+    color: #777;
+    font-size: 11px;
+    overflow-wrap: anywhere;
+  }
+
+  .attendance-record-table .checkout-btn {
+    min-height: 44px;
+    width: 100%;
+  }
+
+  .attendance-record-table .auto-checkout-label {
+    width: fit-content;
+    max-width: 100%;
+    margin: 3px 0 0;
+    white-space: normal;
+  }
+
+  .pt-biometric-header {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .pt-biometric-summary {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .pt-biometric-summary > div {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .pt-biometric-table tbody tr.empty-biometric-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    padding: 12px;
+    border: 1px solid #eee;
+    border-radius: 12px;
+  }
+
+  .pt-biometric-table tbody tr.empty-biometric-row td {
+    display: block;
+    grid-column: 1 / -1;
   }
 
   .qr-scanner-modal {
@@ -714,10 +932,6 @@ table {
     }
   }
 
-  .pt-biometric-summary {
-    grid-template-columns: repeat(2, 1fr);
-  }
-
   .pt-biometric-controls {
     align-items: stretch;
     flex-direction: column;
@@ -726,5 +940,30 @@ table {
   .pt-biometric-controls input,
   .pt-biometric-controls select {
     width: 100%;
+    min-width: 0;
+    min-height: 44px;
+    box-sizing: border-box;
+  }
+
+  .pt-biometric-header .refresh-btn {
+    min-height: 44px;
+  }
+}
+
+@media (max-width: 360px) {
+  .summary-card,
+  .pt-biometric-summary {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .attendance-record-table tbody tr.attendance-record-row,
+  .pt-biometric-table tbody tr:not(.empty-biometric-row) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .attendance-record-table tbody tr.attendance-record-row > td[data-label="Member"],
+  .attendance-record-table tbody tr.attendance-record-row > td[data-label="Action"],
+  .pt-biometric-table tbody tr:not(.empty-biometric-row) > td:first-child {
+    grid-column: 1;
   }
 }

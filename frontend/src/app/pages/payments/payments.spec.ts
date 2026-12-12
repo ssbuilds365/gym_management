@@ -73,6 +73,86 @@ describe('Payments', () => {
     fixture.detectChanges();
   });
 
+  it('renders labeled mobile payment cards with role-specific fee fields and actions', async () => {
+    const viewReceipt = vi.spyOn(component, 'viewReceipt').mockImplementation(() => {});
+    const generateReceipt = vi.spyOn(component, 'generateReceipt').mockImplementation(() => {});
+    const printReceipt = vi.spyOn(component, 'printVerifiedReceipt').mockImplementation(() => {});
+    const payment = {
+      _id: 'payment-1',
+      receiptNumber: 'RECEIPT-VERY-LONG-REFERENCE-123456789',
+      memberId: {
+        _id: 'member-payment-123',
+        fullName: 'Alex Member',
+        phone: '5551234'
+      },
+      amount: 1250,
+      agreedFee: 5000,
+      totalPaid: 3250,
+      remainingBalance: 1750,
+      paymentMethod: 'Bank Transfer',
+      paymentDate: '2026-12-12T00:00:00.000Z',
+      status: 'Success',
+      paymentStatus: 'PARTIALLY PAID'
+    };
+    paymentService.getPayments.mockReturnValueOnce(of({
+      payments: [payment],
+      summary: {
+        totalTransactions: 1,
+        totalCollection: 1250,
+        pendingTransactions: 0,
+        totalOutstanding: 1750
+      },
+      pagination: { currentPage: 1, totalPayments: 1, totalPages: 1 }
+    }));
+    component.loadPayments();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    expect(component.payments).toHaveLength(1);
+    expect(component.errorMessage).toBe('');
+    expect(fixture.nativeElement.querySelector('.payment-history-table')).not.toBeNull();
+    let paymentRow = fixture.nativeElement.querySelector(
+      '.payment-record-row'
+    ) as HTMLElement;
+    expect(paymentRow.querySelector('[data-label="Amount"]')?.textContent)
+      .toContain('₹1,250.00');
+    expect(paymentRow.querySelector('.payment-member-id')?.textContent)
+      .toContain('member-payment-123');
+    let receiptButtons = Array.from(
+      paymentRow.querySelectorAll('.receipt-actions .receipt-btn')
+    ) as HTMLButtonElement[];
+    expect(receiptButtons).toHaveLength(3);
+    receiptButtons[0].click();
+    receiptButtons[1].click();
+    receiptButtons[2].click();
+    expect(viewReceipt).toHaveBeenCalledWith(payment);
+    expect(generateReceipt).toHaveBeenCalledWith(payment);
+    expect(printReceipt).toHaveBeenCalledWith(payment);
+    expect(paymentRow.querySelector('[data-label="Agreed Fee"]')).toBeNull();
+
+    fixture.componentRef.setInput('businessType', 'Personal Trainer');
+    fixture.detectChanges();
+    paymentRow = fixture.nativeElement.querySelector('.payment-record-row') as HTMLElement;
+
+    expect(paymentRow.querySelector('[data-label="Current Payment"]')).not.toBeNull();
+    expect(paymentRow.querySelector('[data-label="Agreed Fee"]')?.textContent)
+      .toContain('₹5,000.00');
+    expect(paymentRow.querySelector('[data-label="Total Paid"]')?.textContent)
+      .toContain('₹3,250.00');
+    expect(paymentRow.querySelector('[data-label="Remaining"]')?.textContent)
+      .toContain('₹1,750.00');
+    receiptButtons = Array.from(
+      paymentRow.querySelectorAll('.receipt-actions .receipt-btn')
+    ) as HTMLButtonElement[];
+    expect(receiptButtons).toHaveLength(3);
+    receiptButtons[0].click();
+    receiptButtons[1].click();
+    receiptButtons[2].click();
+    expect(viewReceipt).toHaveBeenCalledTimes(2);
+    expect(generateReceipt).toHaveBeenCalledTimes(2);
+    expect(printReceipt).toHaveBeenCalledTimes(2);
+  });
+
   it('creates without dereferencing a missing membership GST snapshot', () => {
     component.openPaymentForm();
     expect(() => fixture.detectChanges()).not.toThrow();

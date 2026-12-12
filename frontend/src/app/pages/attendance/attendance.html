@@ -64,14 +64,14 @@
           <thead><tr><th>Member</th><th>Biometric</th><th>Plan Start</th><th>Plan End</th><th>Plan Status</th><th>Last Attendance</th></tr></thead>
           <tbody>
             <tr *ngFor="let member of biometricManagement">
-              <td><strong>{{ member.name }}</strong><small>{{ member.phone }}</small></td>
-              <td>{{ member.registrationStatus }}</td>
-              <td>{{ member.planStartDate || '—' }}</td>
-              <td>{{ member.planEndDate || '—' }}</td>
-              <td>{{ member.planStatus }}</td>
-              <td>{{ member.lastAttendance ? (member.lastAttendance | date:'short':'Asia/Kolkata') : '—' }}</td>
+              <td data-label="Member"><strong>{{ member.name }}</strong><small>{{ member.phone }}</small></td>
+              <td data-label="Biometric">{{ member.registrationStatus }}</td>
+              <td data-label="Plan Start">{{ member.planStartDate || '—' }}</td>
+              <td data-label="Plan End">{{ member.planEndDate || '—' }}</td>
+              <td data-label="Plan Status">{{ member.planStatus }}</td>
+              <td data-label="Last Attendance">{{ member.lastAttendance ? (member.lastAttendance | date:'short':'Asia/Kolkata') : '—' }}</td>
             </tr>
-            <tr *ngIf="!biometricManagementLoading && biometricManagement.length === 0"><td colspan="6">No Personal Training biometric records found.</td></tr>
+            <tr class="empty-biometric-row" *ngIf="!biometricManagementLoading && biometricManagement.length === 0"><td colspan="6">No Personal Training biometric records found.</td></tr>
           </tbody>
         </table>
       </div>
@@ -341,7 +341,7 @@
       *ngIf="loadingAttendance || attendanceList.length > 0"
     >
 
-      <table>
+      <table class="attendance-record-table">
 
         <thead>
           <tr>
@@ -357,27 +357,34 @@
 
         <tbody>
 
-          <tr *ngIf="loadingAttendance">
+          <tr class="attendance-loading-row" *ngIf="loadingAttendance">
             <td colspan="7" class="loading">Loading attendance records...</td>
           </tr>
 
-          <tr *ngFor="let record of attendanceList">
+          <tr class="attendance-record-row" *ngFor="let record of attendanceList">
 
-            <td>
-              <strong>
-                {{ record.memberId?.fullName || 'Unknown Member' }}
-              </strong>
+            <td data-label="Member">
+              <div class="attendance-member-cell">
+                <span class="attendance-mobile-avatar" aria-hidden="true">
+                  {{ record.memberId?.fullName?.charAt(0) || '?' }}
+                </span>
+                <div class="attendance-member-details">
+                  <strong>{{ record.memberId?.fullName || 'Unknown Member' }}</strong>
+                  <small class="attendance-member-id">Member ID: {{ record.memberId?._id || '—' }}</small>
+                  <small class="attendance-mobile-date">Date: {{ selectedDate }}</small>
+                </div>
+              </div>
             </td>
 
-            <td>
+            <td data-label="Phone">
               {{ record.memberId?.phone || '-' }}
             </td>
 
-            <td>
+            <td data-label="Check-in">
               {{ record.checkIn | date:'shortTime':businessTimeZone }}
             </td>
 
-            <td>
+            <td data-label="Check-out">
               {{
                 record.checkOut
                   ? (record.checkOut | date:'shortTime':businessTimeZone)
@@ -391,13 +398,13 @@
               </span>
             </td>
 
-            <td>
+            <td data-label="Type">
               <span class="type-badge">
                 {{ record.attendanceType }}
               </span>
             </td>
 
-            <td>
+            <td data-label="Status">
               <span
                 class="status-badge"
                 [class.present]="record.status === 'Present'"
@@ -407,7 +414,7 @@
               </span>
             </td>
 
-            <td>
+            <td data-label="Action">
 
               <button
                 *ngIf="!record.checkOut"

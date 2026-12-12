@@ -5,6 +5,7 @@ import { vi } from 'vitest';
 import { Attendance } from './attendance';
 import { AttendanceService } from '../../services/attendance';
 import { MemberService } from '../../services/member';
+import { PersonalTrainerService } from '../../services/personal-trainer';
 
 describe('Attendance', () => {
   let component: Attendance;
@@ -18,6 +19,9 @@ describe('Attendance', () => {
   let memberService: {
     getMembers: ReturnType<typeof vi.fn>;
   };
+  let personalTrainerService: {
+    getPTBiometricManagement: ReturnType<typeof vi.fn>;
+  };
 
   beforeEach(async () => {
     attendanceService = {
@@ -29,12 +33,16 @@ describe('Attendance', () => {
     memberService = {
       getMembers: vi.fn().mockReturnValue(of({ members: [] }))
     };
+    personalTrainerService = {
+      getPTBiometricManagement: vi.fn().mockReturnValue(of({ members: [], summary: null }))
+    };
 
     await TestBed.configureTestingModule({
       imports: [Attendance],
       providers: [
         { provide: AttendanceService, useValue: attendanceService },
-        { provide: MemberService, useValue: memberService }
+        { provide: MemberService, useValue: memberService },
+        { provide: PersonalTrainerService, useValue: personalTrainerService }
       ]
     }).compileComponents();
 
@@ -45,6 +53,88 @@ describe('Attendance', () => {
 
   it('should create', () => {
     expect(component).toBeTruthy();
+  });
+
+  it('renders labeled mobile attendance cards for Gym and PT records', async () => {
+    const storedBusiness = localStorage.getItem('business');
+    localStorage.setItem('business', JSON.stringify({ businessType: 'Gym' }));
+    let ptFixture: ComponentFixture<Attendance> | undefined;
+
+    try {
+      fixture.detectChanges();
+      const attendanceRecord = {
+        memberId: {
+          _id: 'member-attendance-123',
+          fullName: 'Alex Member',
+          phone: '5551234'
+        },
+        attendanceDate: '2026-12-12',
+        checkIn: '2026-12-12T08:30:00.000Z',
+        checkOut: null,
+        attendanceType: 'Manual',
+        status: 'Present'
+      };
+      attendanceService.getDailyAttendance.mockReturnValue(of({
+        attendance: [attendanceRecord],
+        totalAbsent: 0
+      }));
+      component.loadDailyAttendance();
+      await fixture.whenStable();
+      fixture.detectChanges();
+
+      expect(component.attendanceList).toHaveLength(1);
+      expect(component.loadingAttendance).toBe(false);
+      expect(fixture.nativeElement.querySelector('.attendance-record-table')).not.toBeNull();
+      const attendanceRow = fixture.nativeElement.querySelector(
+        '.attendance-record-row'
+      ) as HTMLElement;
+      expect(attendanceRow.querySelector('[data-label="Member"]')?.textContent)
+        .toContain('Alex Member');
+      expect(attendanceRow.querySelector('.attendance-member-id')?.textContent)
+        .toContain('member-attendance-123');
+      expect(attendanceRow.querySelector('[data-label="Check-in"]')).not.toBeNull();
+      expect(attendanceRow.querySelector('[data-label="Check-out"]')).not.toBeNull();
+      expect(attendanceRow.querySelector('.checkout-btn')).not.toBeNull();
+      attendanceService.checkOut.mockReturnValue(of({ message: 'Checked out' }));
+      (attendanceRow.querySelector('.checkout-btn') as HTMLButtonElement).click();
+      expect(attendanceService.checkOut).toHaveBeenCalledWith('member-attendance-123');
+
+      fixture.destroy();
+      localStorage.setItem('business', JSON.stringify({ businessType: 'Personal Trainer' }));
+      personalTrainerService.getPTBiometricManagement.mockReturnValue(of({
+        members: [{
+          name: 'Alex Member',
+          phone: '5551234',
+          registrationStatus: 'Registered',
+          planStartDate: '2026-12-01',
+          planEndDate: '2026-12-31',
+          planStatus: 'Active',
+          lastAttendance: '2026-12-12T08:30:00.000Z'
+        }],
+        summary: null
+      }));
+      ptFixture = TestBed.createComponent(Attendance);
+      ptFixture.detectChanges();
+      await ptFixture.whenStable();
+      ptFixture.detectChanges();
+
+      const ptAttendanceRow = ptFixture.nativeElement.querySelector(
+        '.attendance-record-row'
+      ) as HTMLElement;
+      expect(ptAttendanceRow.querySelector('[data-label="Member"]')?.textContent)
+        .toContain('Alex Member');
+      const biometricRow = ptFixture.nativeElement.querySelector(
+        '.pt-biometric-table tbody tr:not(.empty-biometric-row)'
+      ) as HTMLElement;
+      expect(biometricRow.querySelector('[data-label="Biometric"]')?.textContent)
+        .toContain('Registered');
+      expect(biometricRow.querySelector('[data-label="Plan Status"]')?.textContent)
+        .toContain('Active');
+    } finally {
+      ptFixture?.destroy();
+      if (storedBusiness === null) localStorage.removeItem('business');
+      else localStorage.setItem('business', storedBusiness);
+    }
   });
 
   it('rejects unsupported gallery image types without calling attendance API', async () => {

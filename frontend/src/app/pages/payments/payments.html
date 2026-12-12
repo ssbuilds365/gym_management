@@ -342,7 +342,7 @@
     <!-- Table -->
     <div class="table-wrapper" *ngIf="!errorMessage">
 
-      <table>
+      <table class="payment-history-table">
         <thead>
           <tr>
             <th>RECEIPT NO.</th>
@@ -361,38 +361,39 @@
 
         <tbody>
 
-          <tr *ngFor="let payment of payments">
+          <tr class="payment-record-row" *ngFor="let payment of payments">
 
-            <td>{{ payment.receiptNumber || '-' }}</td>
+            <td data-label="Receipt No.">{{ payment.receiptNumber || '-' }}</td>
 
-            <td>
+            <td data-label="Member">
               <strong>
                 {{ payment.memberId?.fullName || 'Member unavailable' }}
               </strong>
+              <small class="payment-member-id">Member ID: {{ payment.memberId?._id || '—' }}</small>
             </td>
 
-            <td>{{ payment.memberId?.phone || '-' }}</td>
+            <td data-label="Phone">{{ payment.memberId?.phone || '-' }}</td>
 
-            <td *ngIf="businessType === 'Personal Trainer'">
+            <td data-label="Agreed Fee" *ngIf="businessType === 'Personal Trainer'">
               {{ payment.agreedFee === null || payment.agreedFee === undefined ? '—' : ('₹' + (payment.agreedFee | number:'1.2-2')) }}
             </td>
 
-            <td class="amount-cell">
+            <td class="amount-cell" [attr.data-label]="businessType === 'Personal Trainer' ? 'Current Payment' : 'Amount'">
               ₹{{ payment.amount | number:'1.2-2' }}
             </td>
 
-            <td *ngIf="businessType === 'Personal Trainer'">
+            <td data-label="Total Paid" *ngIf="businessType === 'Personal Trainer'">
               {{ payment.totalPaid === null || payment.totalPaid === undefined ? '—' : ('₹' + (payment.totalPaid | number:'1.2-2')) }}
             </td>
-            <td *ngIf="businessType === 'Personal Trainer'">
+            <td data-label="Remaining" *ngIf="businessType === 'Personal Trainer'">
               {{ payment.remainingBalance === null || payment.remainingBalance === undefined ? '—' : ('₹' + (payment.remainingBalance | number:'1.2-2')) }}
             </td>
 
-            <td>{{ payment.paymentMethod }}</td>
+            <td data-label="Method">{{ payment.paymentMethod }}</td>
 
-            <td>{{ formatDate(payment.paymentDate) }}</td>
+            <td data-label="Date">{{ formatDate(payment.paymentDate) }}</td>
 
-            <td>
+            <td data-label="Status">
               <span class="payment-status"
                 [class.success]="payment.status === 'Success'"
                 [class.partial]="businessType === 'Personal Trainer' && payment.status === 'Success' && payment.paymentStatus === 'PARTIALLY PAID'"
@@ -405,7 +406,7 @@
               </span>
             </td>
 
-            <td>
+            <td data-label="Actions">
               <div class="receipt-actions">
                 <button class="receipt-btn" [disabled]="!['Success', 'Refunded'].includes(payment.status) || receiptLoadingId === payment._id"
                   (click)="viewReceipt(payment)">
@@ -420,7 +421,7 @@
 
           </tr>
 
-          <tr *ngIf="!loading && payments.length === 0">
+          <tr class="payment-empty-row" *ngIf="!loading && payments.length === 0">
             <td [attr.colspan]="businessType === 'Personal Trainer' ? 11 : 8" class="empty-state">
               <div class="empty-icon">₹</div>
               <strong>No payment records found</strong>

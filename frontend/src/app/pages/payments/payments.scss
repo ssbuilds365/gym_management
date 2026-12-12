@@ -179,6 +179,10 @@ table {
   font-weight: 750;
 }
 
+.payment-member-id {
+  display: none;
+}
+
 .payment-status {
   display: inline-block;
   padding: 6px 11px;
@@ -281,10 +285,6 @@ table {
     flex-direction: column;
   }
 
-  .payment-stats {
-    grid-template-columns: 1fr;
-  }
-
   .payment-panel {
     padding: 14px;
   }
@@ -342,11 +342,13 @@ table {
 .form-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
+  min-width: 0;
   gap: 20px;
 }
 
 .form-group {
   display: flex;
+  min-width: 0;
   flex-direction: column;
   gap: 8px;
 
@@ -360,6 +362,7 @@ table {
   select {
     width: 100%;
     min-height: 43px;
+    box-sizing: border-box;
     padding: 10px 12px;
     border: 1px solid #dedede;
     border-radius: 7px;
@@ -539,6 +542,194 @@ table {
   font-size: 12px;
 }
 
+@media (max-width: 768px) {
+  .payments-page,
+  .payment-panel,
+  .payment-form-panel {
+    min-width: 0;
+    box-sizing: border-box;
+  }
+
+  .payments-page .primary-btn,
+  .payments-page .secondary-btn {
+    min-height: 44px;
+  }
+
+  .form-group input,
+  .form-group select {
+    min-height: 44px;
+  }
+
+  .close-btn {
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  .payment-stat-card {
+    min-width: 0;
+    gap: 12px;
+    padding: 16px;
+    overflow-wrap: anywhere;
+  }
+
+  .payment-stat-card h3 {
+    font-size: clamp(18px, 5vw, 25px);
+    overflow-wrap: anywhere;
+  }
+
+  .payment-stat-card small {
+    display: block;
+    overflow-wrap: anywhere;
+  }
+
+  .pt-payment-heading {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .pt-payment-history-controls {
+    width: 100%;
+  }
+
+  .pt-payment-history-controls input {
+    min-width: 0;
+    flex: 1;
+    min-height: 44px;
+  }
+
+  .table-wrapper {
+    overflow: visible;
+  }
+
+  .payment-history-table {
+    display: block;
+    width: 100%;
+    min-width: 0;
+    white-space: normal;
+  }
+
+  .payment-history-table thead {
+    display: none;
+  }
+
+  .payment-history-table tbody {
+    display: grid;
+    gap: 12px;
+  }
+
+  .payment-history-table tbody tr.payment-record-row {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px 12px;
+    min-width: 0;
+    padding: 14px;
+    border: 1px solid #ededed;
+    border-radius: 12px;
+    background: #fff;
+    box-shadow: 0 3px 12px rgba(0, 0, 0, 0.035);
+  }
+
+  .payment-history-table tbody td {
+    display: grid;
+    align-content: start;
+    gap: 4px;
+    min-width: 0;
+    padding: 0;
+    border: 0;
+    overflow-wrap: anywhere;
+    white-space: normal;
+  }
+
+  .payment-history-table tbody td[data-label]::before {
+    content: attr(data-label);
+    color: #777;
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.3px;
+  }
+
+  .payment-history-table tbody tr.payment-record-row > td[data-label="Member"],
+  .payment-history-table tbody tr.payment-record-row > td[data-label="Actions"] {
+    grid-column: 1 / -1;
+  }
+
+  .payment-history-table .amount-cell {
+    font-size: 16px;
+    overflow-wrap: anywhere;
+  }
+
+  .payment-member-id {
+    display: block;
+    margin-top: 3px;
+    color: #777;
+    font-size: 11px;
+    overflow-wrap: anywhere;
+  }
+
+  .payment-status {
+    width: fit-content;
+    max-width: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .receipt-actions {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 110px), 1fr));
+    width: 100%;
+    gap: 8px;
+  }
+
+  .receipt-actions .receipt-btn {
+    min-width: 0;
+    min-height: 44px;
+    padding: 8px;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .payment-history-table tbody tr.payment-empty-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    padding: 12px;
+    border: 1px solid #ededed;
+    border-radius: 12px;
+  }
+
+  .payment-history-table tbody tr.payment-empty-row td {
+    display: block;
+    grid-column: 1 / -1;
+  }
+
+  .payment-pagination {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .payment-pagination > div {
+    width: 100%;
+  }
+
+  .payment-pagination button {
+    flex: 1;
+    min-height: 44px;
+  }
+}
+
+@media (max-width: 360px) {
+  .payment-stats {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .payment-history-table tbody tr.payment-record-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .payment-history-table tbody tr.payment-record-row > td[data-label="Member"],
+  .payment-history-table tbody tr.payment-record-row > td[data-label="Actions"] {
+    grid-column: 1;
+  }
+}
 @media (max-width: 650px) {
   .pt-payment-heading {
     align-items: stretch;
