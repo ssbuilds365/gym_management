@@ -1,5 +1,7 @@
 # SS Fitness Manager - Speed and Navigation Optimization Report
 
+> Historical snapshot: Global Message and Database Storage have since been removed. See [the module-removal and member-data report](./MODULE_REMOVAL_MEMBER_DATA_CLEANUP_AND_PERFORMANCE_REPORT.md) for the current state and measurements.
+
 **Date:** 2026-12-08
 **Scope:** Angular routing, sidebar navigation, smart feature preloading, and production bundle measurements
 **Environment:** Windows, Node.js 22, Angular 22, local production build

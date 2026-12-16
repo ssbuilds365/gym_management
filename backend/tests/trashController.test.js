@@ -19,7 +19,7 @@ const {
   getTrash,
   permanentDelete,
   restoreTrashItem
-} = require('../controllers/databaseTrashController');
+} = require('../controllers/trashController');
 const {
   modelScope,
   permanentDeleteRestriction

@@ -40,11 +40,6 @@ export const routes: Routes = [
         data: { active: true }
       },
       {
-        path: 'messages',
-        loadComponent: () => import('./pages/global-message/global-message').then(module => module.GlobalMessage),
-        data: { active: true }
-      },
-      {
         path: 'sessions',
         loadComponent: () => import('./pages/personal-trainer-sessions/personal-trainer-sessions')
           .then(module => module.PersonalTrainerSessions)
@@ -79,9 +74,9 @@ export const routes: Routes = [
         loadComponent: () => import('./pages/settings/settings').then(module => module.BusinessSettings)
       },
       {
-        path: 'database-storage',
-        loadComponent: () => import('./pages/database-storage/database-storage')
-          .then(module => module.DatabaseStorage)
+        path: 'recycle-bin',
+        loadComponent: () => import('./pages/recycle-bin/recycle-bin')
+          .then(module => module.RecycleBin)
       },
       { path: '**', redirectTo: 'dashboard' }
     ]
@@ -163,12 +158,11 @@ export const routes: Routes = [
   { path: 'payments', pathMatch: 'full', children: [] },
   { path: 'expenses', pathMatch: 'full', children: [] },
   { path: 'enquiries', pathMatch: 'full', children: [] },
-  { path: 'messages', pathMatch: 'full', children: [] },
   { path: 'trainers', pathMatch: 'full', children: [] },
   { path: 'staff', pathMatch: 'full', children: [] },
   { path: 'reports', pathMatch: 'full', children: [] },
   { path: 'settings', pathMatch: 'full', children: [] },
-  { path: 'database-storage', pathMatch: 'full', children: [] },
+  { path: 'recycle-bin', pathMatch: 'full', children: [] },
 
   {
     path: '',

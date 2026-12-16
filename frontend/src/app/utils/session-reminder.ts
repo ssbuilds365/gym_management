@@ -1,4 +1,4 @@
-import { createWhatsAppUrl } from './global-message';
+import { createWhatsAppUrl } from './whatsapp';
 
 interface DateParts {
   year: string;

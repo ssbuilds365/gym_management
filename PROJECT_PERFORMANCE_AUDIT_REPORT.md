@@ -1,5 +1,7 @@
 # SS Fitness Manager Pro — Read-Only Performance Audit
 
+> Historical snapshot: Global Message and Database Storage have since been removed. See [the module-removal and member-data report](./docs/MODULE_REMOVAL_MEMBER_DATA_CLEANUP_AND_PERFORMANCE_REPORT.md) for the current state and measurements.
+
 ## Audit scope and evidence
 
 This report audits the repository snapshot in read-only mode. No application source, configuration, dependencies, database records, or indexes were changed. The requested file `SS_Fitness_Manager_Read_Only_Performance_Audit_Template.md` was not present. The existing `docs/performance-audit.md` is a short earlier report rather than that template, so this report follows the requested section list.

@@ -34,8 +34,6 @@ const loadFeature = (featureName: string): Promise<Type<unknown>> => {
       return import('./pages/expenses/expense-tracker').then(module => module.ExpenseTracker);
     case 'Enquiry Management':
       return import('./pages/enquiries/enquiries').then(module => module.Enquiries);
-    case 'Global Message':
-      return import('./pages/global-message/global-message').then(module => module.GlobalMessage);
     case 'Feedback Receive':
       return import('./pages/personal-trainer-feedback/personal-trainer-feedback')
         .then(module => module.PersonalTrainerFeedback);
@@ -43,8 +41,8 @@ const loadFeature = (featureName: string): Promise<Type<unknown>> => {
       return import('./pages/reports/reports').then(module => module.Reports);
     case 'Settings':
       return import('./pages/settings/settings').then(module => module.BusinessSettings);
-    case 'Database Storage':
-      return import('./pages/database-storage/database-storage').then(module => module.DatabaseStorage);
+    case 'Recycle Bin':
+      return import('./pages/recycle-bin/recycle-bin').then(module => module.RecycleBin);
     case 'Membership Expiry':
       return import('./pages/membership-expiry/membership-expiry').then(module => module.MembershipExpiry);
     default:

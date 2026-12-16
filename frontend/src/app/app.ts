@@ -134,7 +134,6 @@ export class App implements OnInit, OnDestroy {
       items: [
         { name: 'Expense Tracker', icon: '₹' },
         { name: 'Enquiry Management', icon: '◎' },
-        { name: 'Global Message', icon: '◉' },
         { name: 'Feedback Receive', icon: '★' },
         { name: 'Trainers', icon: '♟' },
         { name: 'Staff', icon: '♙' },
@@ -145,7 +144,7 @@ export class App implements OnInit, OnDestroy {
       title: 'SYSTEM',
       items: [
         { name: 'Settings', icon: '⚙' },
-        { name: 'Database Storage', icon: '▦' }
+        { name: 'Recycle Bin', icon: '▣' }
       ]
     }
   ];
@@ -168,7 +167,6 @@ export class App implements OnInit, OnDestroy {
           items: [
             { name: 'Expense Tracker', icon: '₹' },
             { name: 'Enquiry Management', icon: '◎' },
-            { name: 'Global Message', icon: '◉' },
             { name: 'Upcoming Sessions', icon: '◷' },
             { name: 'Expiring Training Plans', icon: '!' },
             { name: 'Feedback Receive', icon: '★' },
@@ -180,7 +178,7 @@ export class App implements OnInit, OnDestroy {
           title: 'SYSTEM',
           items: [
             { name: 'Settings', icon: '⚙' },
-            { name: 'Database Storage', icon: '▦' }
+            { name: 'Recycle Bin', icon: '▣' }
           ]
         }
       ];
@@ -202,7 +200,6 @@ export class App implements OnInit, OnDestroy {
         items: [
           { name: 'Expense Tracker', icon: '₹' },
           { name: 'Enquiry Management', icon: '◎' },
-          { name: 'Global Message', icon: '◉' },
           { name: 'Trainers', icon: '♟' },
           { name: 'Staff', icon: '♙' },
           { name: 'Reports & Analytics', icon: '▥' }
@@ -212,7 +209,7 @@ export class App implements OnInit, OnDestroy {
         title: 'SYSTEM',
         items: [
           { name: 'Settings', icon: '⚙' },
-          { name: 'Database Storage', icon: '▦' }
+          { name: 'Recycle Bin', icon: '▣' }
         ]
       }
     ];
@@ -405,12 +402,11 @@ export class App implements OnInit, OnDestroy {
       '/payments': 'Payments & Fees',
       '/expenses': 'Expense Tracker',
       '/enquiries': 'Enquiry Management',
-      '/messages': 'Global Message',
       '/trainers': 'Trainers',
       '/staff': 'Staff',
       '/reports': 'Reports & Analytics',
       '/settings': 'Settings',
-      '/database-storage': 'Database Storage'
+      '/recycle-bin': 'Recycle Bin'
     };
     return names[path] || 'Dashboard';
   }
@@ -524,7 +520,6 @@ export class App implements OnInit, OnDestroy {
       () => this.preloadOwnerFeature('Expense Tracker', 'idle'),
       () => this.preloadOwnerFeature('Enquiry Management', 'idle'),
       () => this.preloadOwnerFeature('Reports & Analytics', 'idle'),
-      () => this.preloadOwnerFeature('Database Storage', 'idle'),
       () => this.preloadOwnerFeature('Settings', 'idle')
     ]);
   }
@@ -548,12 +543,11 @@ export class App implements OnInit, OnDestroy {
       'Payments & Fees': '/payments',
       'Expense Tracker': '/expenses',
       'Enquiry Management': '/enquiries',
-      'Global Message': '/messages',
       Trainers: '/trainers',
       Staff: '/staff',
       'Reports & Analytics': '/reports',
       Settings: '/settings',
-      'Database Storage': '/database-storage'
+      'Recycle Bin': '/recycle-bin'
     };
     if (gymRoutes[name]) {
       const targetUrl = gymRoutes[name].split('?')[0];

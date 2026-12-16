@@ -5,10 +5,18 @@ const Payment = require('../models/Payment');
 const BiometricEnrollment = require('../models/BiometricEnrollment');
 const BiometricCredential = require('../models/BiometricCredential');
 const MemberDeletionAudit = require('../models/MemberDeletionAudit');
+const Enquiry = require('../models/Enquiry');
+const Feedback = require('../models/Feedback');
+const MemberImportBatch = require('../models/MemberImportBatch');
+const TrainerAssignment = require('../models/TrainerAssignment');
+const TrainerFeedbackLink = require('../models/TrainerFeedbackLink');
+const TrainerSession = require('../models/TrainerSession');
+const TrainerSessionSchedule = require('../models/TrainerSessionSchedule');
 const TrainerPTPackage = require('../models/TrainerPTPackage');
 const TrainerPTPayment = require('../models/TrainerPTPayment');
 const TrainerMonthlyDue = require('../models/TrainerMonthlyDue');
 const Business = require('../models/Business');
+const TrashItem = require('../models/TrashItem');
 const mongoose = require('mongoose');
 const crypto = require('crypto');
 const {
@@ -528,180 +536,537 @@ exports.updateMember = async (req, res) => {
   }
 };
 
+const saveMemberProgress = async (member, session) => member.save(session ? { session } : undefined);
+
+const executeDeletionStage = async ({
+  member,
+  session,
+  key,
+  model,
+  filter,
+  operation = 'deleteMany',
+  update,
+  operationOptions = {}
+}) => {
+  const countQuery = model.countDocuments(filter, session ? { session } : {});
+  const count = await (session && typeof countQuery.session === 'function'
+    ? countQuery.session(session)
+    : countQuery);
+
+  if (session) {
+    const options = { ...operationOptions, session };
+    const result = operation === 'deleteMany'
+      ? await model[operation](filter, options)
+      : await model[operation](filter, update, options);
+    return result.deletedCount ?? result.matchedCount ?? result.modifiedCount ?? count;
+  }
+
+  const progress = member.deletionProgress || {
+    completedStages: [],
+    pendingStage: '',
+    pendingCount: 0,
+    counts: {},
+    retained: null
+  };
+  if (progress.completedStages.includes(key)) return progress.counts[key] || 0;
+  if (progress.pendingStage !== key) {
+    progress.pendingStage = key;
+    progress.pendingCount = count;
+    member.deletionProgress = progress;
+    await saveMemberProgress(member);
+  }
+
+  const options = { ...operationOptions };
+  if (operation === 'deleteMany') {
+    await model[operation](filter, options);
+  } else {
+    await model[operation](filter, update, options);
+  }
+  progress.counts[key] = (progress.counts[key] || 0) + progress.pendingCount;
+  progress.completedStages.push(key);
+  progress.pendingStage = '';
+  progress.pendingCount = 0;
+  member.deletionProgress = progress;
+  await saveMemberProgress(member);
+  return progress.counts[key];
+};
+
+const ensureMemberTrashRecord = async (req, member, session) => {
+  const existingQuery = TrashItem.findOne({
+    tenantId: req.tenantId,
+    businessId: member.businessId,
+    originalModel: 'Member',
+    originalId: member._id
+  });
+  const existing = await (session ? existingQuery.session(session) : existingQuery);
+  if (existing) {
+    existing.recordName = 'Deleted member';
+    existing.snapshot = null;
+    existing.restoreData = null;
+    existing.permanentDeleteAllowed = false;
+    existing.permanentDeleteRestriction = 'Member deletion retains financial and audit records and cannot be restored.';
+    await existing.save(session ? { session } : undefined);
+    return existing;
+  }
+  return createTrashRecord({
+    req,
+    modelName: 'Member',
+    record: member,
+    recordName: 'Deleted member',
+    restoreMode: 'none',
+    permanentDeleteAllowed: false,
+    permanentDeleteRestriction: 'Member deletion retains financial and audit records and cannot be restored.',
+    reason: req.body?.reason,
+    session
+  });
+};
+
+const prepareFinancialRetention = async (req, member, session) => {
+  const progress = member.deletionProgress || {
+    completedStages: [],
+    pendingStage: '',
+    pendingCount: 0,
+    counts: {},
+    retained: null
+  };
+  if (!session && progress.retained) return progress.retained;
+  const paymentsQuery = Payment.find({
+    tenantId: req.tenantId,
+    businessId: member.businessId,
+    memberId: member._id
+  }).select('membershipId');
+  const membershipsQuery = MemberMembership.find({
+    tenantId: req.tenantId,
+    businessId: member.businessId,
+    memberId: member._id
+  }).select('_id paidAmount');
+  const payments = await (session ? paymentsQuery.session(session).lean() : paymentsQuery.lean());
+  const memberships = await (session ? membershipsQuery.session(session).lean() : membershipsQuery.lean());
+  const membershipIds = new Set(memberships.map(record => String(record._id)));
+  const retainedMembershipIds = new Set(
+    payments.map(payment => String(payment.membershipId || '')).filter(id => id && membershipIds.has(id))
+  );
+  memberships.forEach(record => {
+    if (Number(record.paidAmount || 0) > 0) retainedMembershipIds.add(String(record._id));
+  });
+  const countScoped = (model, filter) =>
+    model.countDocuments(filter, session ? { session } : {});
+  const retained = {
+    paymentCount: payments.length,
+    membershipCount: retainedMembershipIds.size,
+    membershipIds: [...retainedMembershipIds],
+    trainerPaymentCount: await countScoped(TrainerPTPayment, {
+      tenantId: req.tenantId,
+      businessId: member.businessId,
+      memberId: member._id
+    }),
+    trainerPackageCount: await countScoped(TrainerPTPackage, {
+      tenantId: req.tenantId,
+      businessId: member.businessId,
+      memberId: member._id
+    }),
+    trainerDueCount: await countScoped(TrainerMonthlyDue, {
+      tenantId: req.tenantId,
+      businessId: member.businessId,
+      memberId: member._id
+    })
+  };
+  if (!session) {
+    member.deletionProgress = { ...progress, retained };
+    await saveMemberProgress(member);
+  }
+  return retained;
+};
+
+const cleanMemberData = async (req, member, session) => {
+  const retained = await prepareFinancialRetention(req, member, session);
+  const scope = { tenantId: req.tenantId, businessId: member.businessId, memberId: member._id };
+  const attendanceScope = {
+    tenantId: req.tenantId,
+    businessId: member.businessId,
+    $or: [
+      { memberId: member._id },
+      { subjectType: 'Member', subjectId: member._id }
+    ]
+  };
+  const biometricScope = {
+    tenantId: req.tenantId,
+    businessId: member.businessId,
+    $or: [
+      { memberId: member._id },
+      { subjectType: 'Member', subjectId: member._id }
+    ]
+  };
+  const counts = {};
+  const trashItem = await ensureMemberTrashRecord(req, member, session);
+
+  counts.deletedAttendanceCount = await executeDeletionStage({
+    member, session, key: 'attendance', model: Attendance, filter: attendanceScope
+  });
+  counts.deletedBiometricEnrollmentCount = await executeDeletionStage({
+    member, session, key: 'biometric-enrollment', model: BiometricEnrollment,
+    filter: { tenantId: req.tenantId, memberId: member._id }
+  });
+  counts.revokedBiometricCredentialCount = await executeDeletionStage({
+    member,
+    session,
+    key: 'biometric-credentials',
+    model: BiometricCredential,
+    filter: biometricScope,
+    operation: 'updateMany',
+    update: {
+      $set: {
+        registrationStatus: 'Revoked',
+        consentStatus: 'Withdrawn',
+        revokedAt: new Date(),
+        revokedBy: req.owner._id
+      },
+      $unset: { encryptedTemplate: 1 }
+    }
+  });
+
+  const membershipFilter = { ...scope };
+  if (retained.membershipIds.length) {
+    membershipFilter._id = {
+      $nin: retained.membershipIds.map(id => new mongoose.Types.ObjectId(id))
+    };
+  }
+  counts.deletedMembershipCount = await executeDeletionStage({
+    member, session, key: 'memberships', model: MemberMembership, filter: membershipFilter
+  });
+  counts.deletedTrainerAssignmentCount = await executeDeletionStage({
+    member, session, key: 'trainer-assignments', model: TrainerAssignment, filter: scope
+  });
+  counts.deletedTrainerSessionCount = await executeDeletionStage({
+    member, session, key: 'trainer-sessions', model: TrainerSession, filter: scope
+  });
+  counts.deletedTrainerScheduleCount = await executeDeletionStage({
+    member, session, key: 'trainer-schedules', model: TrainerSessionSchedule, filter: scope
+  });
+  counts.deletedFeedbackCount = await executeDeletionStage({
+    member, session, key: 'feedback', model: Feedback, filter: scope
+  });
+  counts.deletedFeedbackLinkCount = await executeDeletionStage({
+    member, session, key: 'feedback-links', model: TrainerFeedbackLink, filter: scope
+  });
+
+  const enquiryFilter = {
+    tenantId: req.tenantId,
+    businessId: member.businessId,
+    ...(member.sourceEnquiryId
+      ? { $or: [{ _id: member.sourceEnquiryId }, { convertedMemberId: member._id }] }
+      : { convertedMemberId: member._id })
+  };
+  counts.deletedEnquiryCount = await executeDeletionStage({
+    member, session, key: 'source-enquiries', model: Enquiry, filter: enquiryFilter
+  });
+  counts.scrubbedImportReportCount = await executeDeletionStage({
+    member,
+    session,
+    key: 'import-reports',
+    model: MemberImportBatch,
+    filter: {
+      tenantId: req.tenantId,
+      businessId: member.businessId,
+      'report.memberId': member._id
+    },
+    operation: 'updateMany',
+    update: {
+      $set: {
+        'report.$[report].fullName': 'Deleted member',
+        'report.$[report].phone': '',
+        'report.$[report].legacyMemberId': '',
+        'report.$[report].memberId': null,
+        'report.$[report].reason': 'Member data removed'
+      }
+    },
+    operationOptions: { arrayFilters: [{ 'report.memberId': member._id }] }
+  });
+
+  const campaignCollection = mongoose.connection.collection('globalmessagecampaigns');
+  counts.scrubbedCampaignRecipientCount = await executeDeletionStage({
+    member,
+    session,
+    key: 'legacy-campaign-recipients',
+    model: campaignCollection,
+    filter: {
+      tenantId: req.tenantId,
+      businessId: member.businessId,
+      'recipients.memberId': member._id
+    },
+    operation: 'updateMany',
+    update: {
+      $set: {
+        'recipients.$[recipient].memberId': null,
+        'recipients.$[recipient].memberName': 'Deleted member',
+        'recipients.$[recipient].mobile': '',
+        'recipients.$[recipient].expiryDate': null,
+        'recipients.$[recipient].planName': ''
+      }
+    },
+    operationOptions: { arrayFilters: [{ 'recipient.memberId': member._id }] }
+  });
+  await executeDeletionStage({
+    member,
+    session,
+    key: 'legacy-campaign-current-recipient',
+    model: campaignCollection,
+    filter: {
+      tenantId: req.tenantId,
+      businessId: member.businessId,
+      currentRecipientId: member._id
+    },
+    operation: 'updateMany',
+    update: { $set: { currentRecipientId: null } }
+  });
+
+  if (!session) {
+    Object.assign(counts, member.deletionProgress?.counts || {});
+  }
+  return { counts, retained, trashItemId: trashItem._id };
+};
+
+const anonymizeDeletedMember = async (member, session) => {
+  member.fullName = 'Deleted member';
+  member.phone = `DELETED-${member._id}`;
+  member.email = '';
+  member.gender = 'Other';
+  member.dateOfBirth = null;
+  member.address = '';
+  member.emergencyContact = '';
+  member.status = 'Inactive';
+  member.notes = '';
+  member.legacyMemberId = '';
+  member.importBatchId = null;
+  member.importedAt = null;
+  member.importedBy = null;
+  member.sourceEnquiryId = null;
+  member.assignedTrainerId = null;
+  member.additionalTrainerIds = [];
+  member.qrTokenHash = null;
+  member.deletedAt = member.deletedAt || new Date();
+  member.deletionStatus = 'COMPLETED';
+  member.deletionInProgress = false;
+  member.deletionProgress = null;
+  await member.save(session ? { session } : undefined);
+};
+
+const auditDeletion = async (req, member, result, session) => {
+  const { counts, retained } = result;
+  const record = {
+    tenantId: req.tenantId,
+    businessId: member.businessId,
+    deletedMemberId: member._id,
+    actorId: req.owner._id,
+    retainedPaymentCount: retained.paymentCount,
+    retainedMembershipCount: retained.membershipCount,
+    deletedAttendanceCount: counts.deletedAttendanceCount || 0,
+    deletedBiometricEnrollmentCount: counts.deletedBiometricEnrollmentCount || 0,
+    revokedBiometricCredentialCount: counts.revokedBiometricCredentialCount || 0,
+    deletedMembershipCount: counts.deletedMembershipCount || 0,
+    deletedTrainerAssignmentCount: counts.deletedTrainerAssignmentCount || 0,
+    deletedTrainerSessionCount: counts.deletedTrainerSessionCount || 0,
+    deletedTrainerScheduleCount: counts.deletedTrainerScheduleCount || 0,
+    deletedFeedbackCount: counts.deletedFeedbackCount || 0,
+    deletedFeedbackLinkCount: counts.deletedFeedbackLinkCount || 0,
+    deletedEnquiryCount: counts.deletedEnquiryCount || 0,
+    scrubbedImportReportCount: counts.scrubbedImportReportCount || 0,
+    scrubbedCampaignRecipientCount: counts.scrubbedCampaignRecipientCount || 0,
+    retainedTrainerPaymentCount: retained.trainerPaymentCount,
+    retainedTrainerPackageCount: retained.trainerPackageCount,
+    retainedTrainerDueCount: retained.trainerDueCount,
+    status: 'COMPLETED'
+  };
+  if (session) {
+    await MemberDeletionAudit.create([record], { session });
+  } else {
+    await MemberDeletionAudit.updateOne(
+      { tenantId: req.tenantId, deletedMemberId: member._id },
+      { $set: record },
+      { upsert: true }
+    );
+  }
+};
+
+const deletionResponse = (res, member, counts, retained, trashItemId) => res.status(200).json({
+  success: true,
+  message: 'Member profile and eligible operational data were deleted',
+  trashItemId,
+  deletedOperationalRecords: counts,
+  retainedFinancialRecords: {
+    payments: retained.paymentCount,
+    memberships: retained.membershipCount,
+    trainerPayments: retained.trainerPaymentCount,
+    trainerPackages: retained.trainerPackageCount,
+    trainerDues: retained.trainerDueCount
+  }
+});
+
+const isTransactionUnavailable = error =>
+  error.code === 20
+  || error.codeName === 'IllegalOperation'
+  || error.message?.includes('Transaction numbers are only allowed')
+  || error.message?.includes('replica set member or mongos');
+
+const completedDeletionResult = async (req, member) => {
+  const [trashItem, audit] = await Promise.all([
+    TrashItem.findOne({
+      tenantId: req.tenantId,
+      businessId: req.owner.businessId,
+      originalModel: 'Member',
+      originalId: member._id
+    }).select('_id').lean(),
+    MemberDeletionAudit.findOne({
+      tenantId: req.tenantId,
+      deletedMemberId: member._id
+    }).lean()
+  ]);
+  return {
+    member,
+    trashItemId: trashItem?._id,
+    counts: {},
+    retained: {
+      paymentCount: audit?.retainedPaymentCount || 0,
+      membershipCount: audit?.retainedMembershipCount || 0,
+      trainerPaymentCount: audit?.retainedTrainerPaymentCount || 0,
+      trainerPackageCount: audit?.retainedTrainerPackageCount || 0,
+      trainerDueCount: audit?.retainedTrainerDueCount || 0
+    }
+  };
+};
+
+const deleteMemberWithoutTransaction = async (req, id, member) => {
+  if (member?.deletionStatus === 'COMPLETED') {
+    return completedDeletionResult(req, member);
+  }
+  if (!member) {
+    member = await Member.findOne({
+      _id: id,
+      tenantId: req.tenantId,
+      businessId: req.owner.businessId,
+      deletionStatus: 'IN_PROGRESS'
+    }).select('+deletedAt +deletionStatus +deletionInProgress +deletionProgress +qrTokenHash');
+  }
+  if (!member) {
+    member = await Member.findOne({
+      _id: id,
+      tenantId: req.tenantId,
+      businessId: req.owner.businessId,
+      deletedAt: null
+    }).select('+deletedAt +deletionStatus +deletionInProgress +deletionProgress +qrTokenHash');
+  }
+  if (!member) {
+    const completed = await Member.findOne({
+      _id: id,
+      tenantId: req.tenantId,
+      businessId: req.owner.businessId,
+      deletionStatus: 'COMPLETED'
+    }).select('+deletionStatus');
+    if (completed) return completedDeletionResult(req, completed);
+    const error = new Error('Member not found');
+    error.code = 'MEMBER_NOT_FOUND';
+    throw error;
+  }
+
+  member.deletionStatus = 'IN_PROGRESS';
+  member.deletionInProgress = true;
+  member.deletedAt = member.deletedAt || new Date();
+  await saveMemberProgress(member);
+  const lockId = await ensureGymLock(req.tenantId, req.owner.businessId);
+  await incrementGymLock(lockId, req.tenantId, req.owner.businessId);
+  const result = await cleanMemberData(req, member, null);
+  await auditDeletion(req, member, result, null);
+  await anonymizeDeletedMember(member, null);
+  return { member, ...result };
+};
+
 // Delete Member
 exports.deleteMember = async (req, res) => {
   let session;
   try {
     const { id } = req.params;
-
     if (!req.owner || req.owner.role !== 'owner') {
       return res.status(403).json({
         success: false,
         message: 'Only the authenticated business owner can delete a member'
       });
     }
-
     if (!mongoose.Types.ObjectId.isValid(id)) {
-      return res.status(400).json({
-        success: false,
-        message: 'Invalid member ID'
-      });
+      return res.status(400).json({ success: false, message: 'Invalid member ID' });
+    }
+
+    const memberScope = {
+      _id: id,
+      tenantId: req.tenantId,
+      businessId: req.owner.businessId
+    };
+    const retryMember = await Member.findOne({
+      ...memberScope,
+      deletionStatus: 'IN_PROGRESS'
+    }).select('+deletedAt +deletionStatus +deletionInProgress +deletionProgress +qrTokenHash');
+    if (retryMember) {
+      const result = await deleteMemberWithoutTransaction(req, id, retryMember);
+      return deletionResponse(res, result.member, result.counts, result.retained, result.trashItemId);
+    }
+    const completedMember = await Member.findOne({
+      ...memberScope,
+      deletionStatus: 'COMPLETED'
+    }).select('+deletionStatus');
+    if (completedMember) {
+      const result = await deleteMemberWithoutTransaction(req, id, completedMember);
+      return deletionResponse(res, result.member, result.counts, result.retained, result.trashItemId);
     }
 
     const biometricLockId = await ensureGymLock(req.tenantId, req.owner.businessId);
     session = await mongoose.startSession();
-
     let deletionSummary;
     await session.withTransaction(async () => {
       const member = await Member.findOne({
-        _id: id,
-        tenantId: req.tenantId,
-        businessId: req.owner.businessId,
+        ...memberScope,
         deletedAt: null
       }).session(session);
-
       if (!member) {
         const error = new Error('Member not found');
         error.code = 'MEMBER_NOT_FOUND';
         throw error;
       }
-
       await incrementGymLock(biometricLockId, req.tenantId, req.owner.businessId, session);
-
-      const payments = await Payment.find({
-        tenantId: req.tenantId,
-        memberId: member._id
-      }).select('membershipId').session(session).lean();
-      const membershipRecords = await MemberMembership.find({
-        tenantId: req.tenantId,
-        memberId: member._id
-      }).select('_id paidAmount').session(session).lean();
-      const membershipIds = new Set(membershipRecords.map(membership => membership._id.toString()));
-      const retainedMembershipIdSet = new Set(
-        payments
-          .map(payment => payment.membershipId?.toString())
-          .filter(membershipId => membershipId && membershipIds.has(membershipId))
-      );
-      membershipRecords.forEach(membership => {
-        if (Number(membership.paidAmount || 0) > 0) retainedMembershipIdSet.add(membership._id.toString());
-      });
-      const retainedMembershipIds = [...retainedMembershipIdSet];
-
-      const trashItem = await createTrashRecord({
-        req,
-        modelName: 'Member',
-        record: member,
-        recordName: member.fullName,
-        restoreMode: 'none',
-        permanentDeleteAllowed: false,
-        permanentDeleteRestriction: 'Member deletion removes biometric and operational records; this entry cannot be restored or permanently deleted here.',
-        reason: req.body?.reason,
-        session
-      });
-
-      const attendanceResult = await Attendance.deleteMany({
-        tenantId: req.tenantId,
-        memberId: member._id
-      }).session(session);
-      const biometricResult = await BiometricEnrollment.deleteMany({
-        tenantId: req.tenantId,
-        memberId: member._id
-      }).session(session);
-      const biometricCredentialResult = await BiometricCredential.updateMany({
-        tenantId: req.tenantId,
-        businessId: member.businessId,
-        memberId: member._id,
-        biometricType: 'Face',
-        registrationStatus: 'Active'
-      }, {
-        $set: {
-          registrationStatus: 'Revoked',
-          consentStatus: 'Withdrawn',
-          revokedAt: new Date(),
-          revokedBy: req.owner._id
-        },
-        $unset: { encryptedTemplate: 1 }
-      }).session(session);
-      const membershipFilter = { tenantId: req.tenantId, memberId: member._id };
-      if (retainedMembershipIds.length > 0) {
-        membershipFilter._id = {
-          $nin: retainedMembershipIds.map(membershipId => new mongoose.Types.ObjectId(membershipId))
-        };
-      }
-      const membershipResult = await MemberMembership.deleteMany(membershipFilter).session(session);
-
-      member.fullName = 'Deleted member';
-      member.phone = `DELETED-${member._id}`;
-      member.email = '';
-      member.gender = 'Other';
-      member.dateOfBirth = null;
-      member.address = '';
-      member.emergencyContact = '';
-      member.status = 'Inactive';
-      member.notes = '';
-      member.qrTokenHash = null;
-      member.deletedAt = new Date();
-      await member.save({ session });
-      await MemberDeletionAudit.create([{
-        tenantId: req.tenantId,
-        deletedMemberId: member._id,
-        actorId: req.owner._id,
-        retainedPaymentCount: payments.length,
-        retainedMembershipCount: retainedMembershipIds.length,
-        deletedAttendanceCount: attendanceResult.deletedCount || 0,
-        deletedBiometricEnrollmentCount: biometricResult.deletedCount || 0,
-        revokedBiometricCredentialCount: biometricCredentialResult.modifiedCount || 0,
-        deletedMembershipCount: membershipResult.deletedCount || 0
-      }], { session });
-      deletionSummary = {
-        trashItemId: trashItem._id,
-        retainedPaymentCount: payments.length,
-        retainedMembershipCount: retainedMembershipIds.length,
-        deletedAttendanceCount: attendanceResult.deletedCount || 0,
-        deletedBiometricEnrollmentCount: biometricResult.deletedCount || 0,
-        revokedBiometricCredentialCount: biometricCredentialResult.modifiedCount || 0
-      };
+      const result = await cleanMemberData(req, member, session);
+      await auditDeletion(req, member, result, session);
+      await anonymizeDeletedMember(member, session);
+      deletionSummary = { member, ...result };
     });
-
-    return res.status(200).json({
-      success: true,
-      message: 'Member profile and eligible operational data were deleted',
-      trashItemId: deletionSummary.trashItemId,
-      retainedFinancialRecords: {
-        payments: deletionSummary.retainedPaymentCount,
-        memberships: deletionSummary.retainedMembershipCount
-      }
-    });
-
+    return deletionResponse(
+      res,
+      deletionSummary.member,
+      deletionSummary.counts,
+      deletionSummary.retained,
+      deletionSummary.trashItemId
+    );
   } catch (error) {
-    console.error('Delete Member Error:', error);
-
     if (error.code === 'MEMBER_NOT_FOUND') {
-      return res.status(404).json({
-        success: false,
-        message: 'Member not found'
-      });
+      return res.status(404).json({ success: false, message: 'Member not found' });
     }
-
     if (error.name === 'CastError') {
-      return res.status(400).json({
-        success: false,
-        message: 'Invalid member ID'
-      });
+      return res.status(400).json({ success: false, message: 'Invalid member ID' });
     }
-
-    if (error.code === 20 || error.codeName === 'IllegalOperation' ||
-        error.message?.includes('Transaction numbers are only allowed')) {
-      return res.status(503).json({
-        success: false,
-        message: 'Moving this member to the Recycle Bin requires MongoDB transaction support'
-      });
+    if (isTransactionUnavailable(error)) {
+      try {
+        const result = await deleteMemberWithoutTransaction(req, req.params.id);
+        return deletionResponse(res, result.member, result.counts, result.retained, result.trashItemId);
+      } catch (fallbackError) {
+        if (fallbackError.code === 'MEMBER_NOT_FOUND') {
+          return res.status(404).json({ success: false, message: 'Member not found' });
+        }
+        console.error('Staged member deletion error:', fallbackError);
+        return res.status(503).json({
+          success: false,
+          message: 'Member deletion is incomplete. Retry the request to safely continue.'
+        });
+      }
     }
-
-    return res.status(500).json({
-      success: false,
-      message: 'Unable to delete member'
-    });
+    console.error('Delete Member Error:', error);
+    return res.status(500).json({ success: false, message: 'Unable to delete member' });
   } finally {
     if (session) await session.endSession();
   }

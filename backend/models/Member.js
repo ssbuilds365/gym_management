@@ -85,6 +85,25 @@ const memberSchema = new mongoose.Schema(
             select: false
         },
 
+        deletionStatus: {
+            type: String,
+            enum: ['IN_PROGRESS', 'COMPLETED'],
+            default: null,
+            select: false
+        },
+
+        deletionInProgress: {
+            type: Boolean,
+            default: false,
+            select: false
+        },
+
+        deletionProgress: {
+            type: mongoose.Schema.Types.Mixed,
+            default: null,
+            select: false
+        },
+
         notes: {
             type: String,
             default: ''

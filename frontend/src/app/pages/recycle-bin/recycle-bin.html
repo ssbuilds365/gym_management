@@ -1,0 +1,114 @@
+<section class="recycle-bin-page">
+  <header class="recycle-heading">
+    <div>
+      <div class="breadcrumbs"><span>System</span><span aria-hidden="true">›</span><strong>Recycle Bin</strong></div>
+      <h1>Recycle Bin</h1>
+      <p>Restore eligible records or permanently remove them. Financial, biometric, audit, and linked history remain protected.</p>
+    </div>
+    <button class="danger-action" type="button" (click)="requestDelete('all')"
+      [disabled]="deleting || loading || permanentDeleteCount === 0">
+      Empty eligible records ({{ formatNumber(permanentDeleteCount) }})
+    </button>
+  </header>
+
+  <p class="success-banner" *ngIf="successMessage" role="status">{{ successMessage }}</p>
+  <p class="error-banner" *ngIf="errorMessage" role="alert">{{ errorMessage }}</p>
+
+  <div class="trash-filters">
+    <label><span>Search records</span><input type="search" [(ngModel)]="search" placeholder="Search name or title"></label>
+    <label><span>Record type</span>
+      <select [(ngModel)]="type">
+        <option value="">All record types</option>
+        <option *ngFor="let item of recordTypes" [value]="item.value">{{ item.label }}</option>
+      </select>
+    </label>
+    <label><span>Deleted from</span><input type="date" [(ngModel)]="dateFrom"></label>
+    <label><span>Deleted to</span><input type="date" [(ngModel)]="dateTo"></label>
+    <button class="secondary-action" type="button" (click)="applyFilters()" [disabled]="loading">Apply filters</button>
+  </div>
+
+  <div class="management-actions">
+    <span>{{ formatNumber(total) }} records · {{ selectedCount }} selected</span>
+    <button class="danger-action" type="button" (click)="requestDelete('selected')"
+      [disabled]="!selectedCount || deleting || loading">
+      Permanently delete selected
+    </button>
+  </div>
+
+  <p class="loading-message" *ngIf="loading" role="status">Loading Recycle Bin…</p>
+  <div class="table-scroll" *ngIf="!loading && records.length">
+    <table class="management-table trash-table">
+      <thead>
+        <tr>
+          <th><input type="checkbox" aria-label="Select eligible records on this page" (change)="toggleVisible($event)"></th>
+          <th>Record</th>
+          <th>Type</th>
+          <th>Deleted</th>
+          <th>Deleted by</th>
+          <th>Retention</th>
+          <th>Actions</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr *ngFor="let record of records">
+          <td>
+            <input type="checkbox" [checked]="selectedIds.has(record._id)"
+              [disabled]="!record.permanentDeleteAllowed || (!selectedIds.has(record._id) && selectedCount >= 100)"
+              (change)="onSelection(record._id, $event)"
+              [attr.aria-label]="'Select ' + record.recordName + ' for permanent deletion'">
+          </td>
+          <td><strong>{{ record.recordName }}</strong><small class="trash-reason" *ngIf="record.reason">{{ record.reason }}</small></td>
+          <td>{{ typeLabel(record.originalModel) }}</td>
+          <td>{{ formatTimestamp(record.deletedAt) }}</td>
+          <td>{{ record.deletedByName || record.deletedRole }}</td>
+          <td>
+            <span *ngIf="record.permanentDeleteAllowed">Eligible</span>
+            <span class="restricted-text" *ngIf="!record.permanentDeleteAllowed" [title]="record.permanentDeleteRestriction">
+              {{ record.permanentDeleteRestriction || 'Protected record' }}
+            </span>
+          </td>
+          <td class="trash-actions">
+            <button class="secondary-action" type="button" (click)="restore(record)"
+              [disabled]="record.restoreMode === 'none' || !!busyId || deleting"
+              [title]="record.restoreMode === 'none' ? record.permanentDeleteRestriction : 'Restore this record'">
+              {{ busyId === record._id ? 'Restoring…' : 'Restore' }}
+            </button>
+            <button class="danger-action" type="button" (click)="requestDelete('single', record._id)"
+              [disabled]="!record.permanentDeleteAllowed || deleting || !!busyId"
+              [title]="record.permanentDeleteRestriction || 'Permanently delete this record'">
+              Delete permanently
+            </button>
+          </td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="empty-state" *ngIf="!loading && !errorMessage && !records.length">No records are in the Recycle Bin.</p>
+  <div class="table-footer" *ngIf="total">
+    <span>Page {{ page }} of {{ totalPages }}</span>
+    <div class="pagination-controls">
+      <button type="button" (click)="goToPage(page - 1)" [disabled]="page <= 1 || loading" aria-label="Previous Recycle Bin page">‹</button>
+      <button type="button" (click)="goToPage(page + 1)" [disabled]="page >= totalPages || loading" aria-label="Next Recycle Bin page">›</button>
+    </div>
+  </div>
+
+  <div class="modal-backdrop" *ngIf="deleteMode" (click)="closeDeleteConfirmation()">
+    <section class="delete-modal" role="dialog" aria-modal="true" aria-labelledby="trash-delete-title" (click)="$event.stopPropagation()">
+      <header>
+        <span class="eyebrow">PERMANENT DELETION</span>
+        <button type="button" class="modal-close" aria-label="Close confirmation" (click)="closeDeleteConfirmation()" [disabled]="deleting">×</button>
+      </header>
+      <h2 id="trash-delete-title">{{ deleteTitle }}</h2>
+      <p>This action permanently removes eligible records and their Recycle Bin entries. Protected items remain and are reported.</p>
+      <label class="reason-input"><span>Reason for permanent deletion</span><textarea [(ngModel)]="deleteReason" rows="2" maxlength="500" placeholder="Enter at least 8 characters"></textarea></label>
+      <label class="confirm-input"><span>Type DELETE to confirm</span><input [(ngModel)]="deleteConfirmation" autocomplete="off"></label>
+      <footer>
+        <button type="button" class="secondary-action" (click)="closeDeleteConfirmation()" [disabled]="deleting">Cancel</button>
+        <button type="button" class="danger-action" (click)="confirmDelete()"
+          [disabled]="deleting || deleteConfirmation !== 'DELETE' || deleteReason.trim().length < 8">
+          {{ deleting ? 'Deleting…' : 'Permanently delete' }}
+        </button>
+      </footer>
+    </section>
+  </div>
+</section>

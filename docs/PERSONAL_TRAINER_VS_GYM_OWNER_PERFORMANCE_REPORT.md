@@ -1,5 +1,7 @@
 # Personal Trainer vs Gym Owner Performance Report
 
+> Historical snapshot: Global Message and Database Storage have since been removed. See [the module-removal and member-data report](./MODULE_REMOVAL_MEMBER_DATA_CLEANUP_AND_PERFORMANCE_REPORT.md) for the current state and measurements.
+
 ## Executive summary
 
 The largest observed difference was navigation architecture, not a single slow

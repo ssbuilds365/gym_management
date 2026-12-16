@@ -4,7 +4,7 @@ import { ChangeDetectorRef, Component, EventEmitter, Input, OnDestroy, OnInit, O
 import { FormsModule } from '@angular/forms';
 import { PersonalTrainerService } from '../../services/personal-trainer';
 import { finalize, Observable, Subscription, timeout } from 'rxjs';
-import { createWhatsAppUrl } from '../../utils/global-message';
+import { createWhatsAppUrl } from '../../utils/whatsapp';
 import { debounceTime, distinctUntilChanged, Subject } from 'rxjs';
 import { DashboardService } from '../../services/dashboard';
 import { PersonalTrainerReminders, SessionReminderSnapshot } from '../../services/personal-trainer-reminders';

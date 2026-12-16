@@ -3,7 +3,7 @@ import { ChangeDetectionStrategy, ChangeDetectorRef, Component, Input, OnDestroy
 import { FormsModule } from '@angular/forms';
 import { MemberService } from '../../services/member';
 import { PersonalTrainerService } from '../../services/personal-trainer';
-import { createWhatsAppUrl, normalizeIndianMobile } from '../../utils/global-message';
+import { createWhatsAppUrl, normalizeIndianMobile } from '../../utils/whatsapp';
 import { Subscription } from 'rxjs';
 
 @Component({

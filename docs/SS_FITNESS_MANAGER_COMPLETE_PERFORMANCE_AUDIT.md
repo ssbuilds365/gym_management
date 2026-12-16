@@ -1,5 +1,7 @@
 # SS Fitness Manager - Complete Performance Audit
 
+> Historical snapshot: Global Message and Database Storage have since been removed. See [the module-removal and member-data report](./MODULE_REMOVAL_MEMBER_DATA_CLEANUP_AND_PERFORMANCE_REPORT.md) for the current state and measurements.
+
 **Audit mode:** Read-only source investigation
 **Date:** 2026-12-05
 **Scope:** Angular frontend, Express/Node.js backend, MongoDB models and queries, Gym Owner module, Personal Trainer module, authentication, dashboards, attendance, reports, imports, kiosk, and shared services

@@ -53,14 +53,13 @@ export class PersonalTrainerShell implements OnDestroy {
     { label: 'Pending Payments', path: 'pending-payments', icon: '!' },
     { label: 'Expense Tracker', path: 'expenses', icon: '₹' },
     { label: 'Enquiry Management', path: 'enquiries', icon: '◎' },
-    { label: 'Global Message', path: 'messages', icon: '◉' },
     { label: 'Upcoming Sessions', path: 'sessions', icon: '◷' },
     { label: 'Expiring Training Plans', path: 'expiring-plans', icon: '!' },
     { label: 'Feedback Receive', path: 'feedback', icon: '★' },
     { label: 'Notes', path: 'notes', icon: '▤' },
     { label: 'Reports & Analytics', path: 'reports', icon: '▥' },
     { label: 'Settings', path: 'settings', icon: '⚙' },
-    { label: 'Database Storage', path: 'database-storage', icon: '▦' }
+    { label: 'Recycle Bin', path: 'recycle-bin', icon: '▣' }
   ];
 
   ownerName = 'Personal Trainer';
@@ -160,8 +159,6 @@ export class PersonalTrainerShell implements OnDestroy {
         return import('../expenses/expense-tracker');
       case 'enquiries':
         return import('../enquiries/enquiries');
-      case 'messages':
-        return import('../global-message/global-message');
       case 'sessions':
         return import('../personal-trainer-sessions/personal-trainer-sessions');
       case 'expiring-plans':
@@ -176,8 +173,8 @@ export class PersonalTrainerShell implements OnDestroy {
         return import('../reports/reports');
       case 'settings':
         return import('../settings/settings');
-      case 'database-storage':
-        return import('../database-storage/database-storage');
+      case 'recycle-bin':
+        return import('../recycle-bin/recycle-bin');
       default:
         return Promise.resolve();
     }

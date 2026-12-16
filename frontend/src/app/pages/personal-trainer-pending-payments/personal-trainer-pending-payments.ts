@@ -3,7 +3,7 @@ import { ChangeDetectionStrategy, ChangeDetectorRef, Component, OnDestroy, OnIni
 import { FormsModule } from '@angular/forms';
 import { finalize, Subscription } from 'rxjs';
 import { PersonalTrainerService } from '../../services/personal-trainer';
-import { createWhatsAppUrl, normalizeIndianMobile } from '../../utils/global-message';
+import { createWhatsAppUrl, normalizeIndianMobile } from '../../utils/whatsapp';
 
 @Component({
   selector: 'app-personal-trainer-pending-payments',

@@ -2,24 +2,24 @@ import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
 import { environment } from '../../environments/environment';
-import { DatabaseManagementService } from './database-management';
+import { RecycleBinService } from './recycle-bin';
 
-describe('DatabaseManagementService Recycle Bin API', () => {
-  let service: DatabaseManagementService;
+describe('RecycleBinService', () => {
+  let service: RecycleBinService;
   let httpTestingController: HttpTestingController;
 
   beforeEach(() => {
     TestBed.configureTestingModule({
       providers: [provideHttpClient(), provideHttpClientTesting()]
     });
-    service = TestBed.inject(DatabaseManagementService);
+    service = TestBed.inject(RecycleBinService);
     httpTestingController = TestBed.inject(HttpTestingController);
   });
 
   afterEach(() => httpTestingController.verify());
 
   it('requests filtered Recycle Bin records with server-side pagination', () => {
-    service.getTrashRecords(2, {
+    service.getRecords(2, {
       search: 'Asha',
       type: 'Enquiry',
       from: '2026-01-01',
@@ -39,14 +39,14 @@ describe('DatabaseManagementService Recycle Bin API', () => {
   });
 
   it('uses separate restore and confirmed permanent-delete requests', () => {
-    service.restoreTrashRecord('trash/id').subscribe();
+    service.restoreRecord('trash/id').subscribe();
     const restore = httpTestingController.expectOne(
       `${environment.apiUrl}/system/trash/trash%2Fid/restore`
     );
     expect(restore.request.method).toBe('POST');
     restore.flush({ success: true, message: 'Restored' });
 
-    service.permanentlyDeleteTrashRecord('trash-id', 'Retention period elapsed', 'DELETE').subscribe();
+    service.permanentlyDeleteRecord('trash-id', 'Retention period elapsed', 'DELETE').subscribe();
     const deletion = httpTestingController.expectOne(
       `${environment.apiUrl}/system/trash/trash-id`
     );

@@ -6,7 +6,7 @@ import { DashboardService } from '../../services/dashboard';
 import { MemberService } from '../../services/member';
 import { PersonalTrainerService } from '../../services/personal-trainer';
 import { PersonalTrainerReminders } from '../../services/personal-trainer-reminders';
-import { normalizeIndianMobile } from '../../utils/global-message';
+import { normalizeIndianMobile } from '../../utils/whatsapp';
 
 interface SessionForm {
   memberId: string;

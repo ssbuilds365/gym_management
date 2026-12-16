@@ -615,10 +615,6 @@
       </app-lazy-owner-feature>
     </div>
 
-    <div [hidden]="selectedMenu !== 'Global Message'">
-      <app-lazy-owner-feature featureName="Global Message" [active]="selectedMenu === 'Global Message'" [inputs]="{ active: selectedMenu === 'Global Message', businessName: businessName, timeZone: dashboardTimeZone }"></app-lazy-owner-feature>
-    </div>
-
     <div [hidden]="selectedMenu !== 'Feedback Receive'">
       <app-lazy-owner-feature
         featureName="Feedback Receive"
@@ -639,12 +635,8 @@
       </app-lazy-owner-feature>
     </div>
 
-    <div [hidden]="selectedMenu !== 'Database Storage'">
-      <app-lazy-owner-feature
-        featureName="Database Storage"
-        [active]="selectedMenu === 'Database Storage'"
-        (events)="handleLazyOwnerEvent($event)">
-      </app-lazy-owner-feature>
+    <div [hidden]="selectedMenu !== 'Recycle Bin'">
+      <app-lazy-owner-feature featureName="Recycle Bin" [active]="selectedMenu === 'Recycle Bin'"></app-lazy-owner-feature>
     </div>
 
   </main>
