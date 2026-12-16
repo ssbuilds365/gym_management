@@ -6,6 +6,7 @@
     </ng-container>
     <ng-container *ngIf="!loading && error && !submitted">
       <h1>Feedback unavailable</h1><p class="error" role="alert">{{ error }}</p>
+      <button *ngIf="canRetryLoad" class="submit" type="button" (click)="loadForm()">Retry</button>
     </ng-container>
     <ng-container *ngIf="!loading && formAvailable && submitted">
       <div class="thanks" aria-hidden="true">✓</div>
@@ -14,7 +15,7 @@
     </ng-container>
     <form *ngIf="!loading && formAvailable && !submitted" (ngSubmit)="submit()">
       <h1 id="feedback-title">Share Your Feedback</h1>
-      <p class="intro">Your feedback helps us improve your training experience.</p>
+      <p class="intro">Your feedback helps us improve.</p>
       <p class="trainer" *ngIf="businessName">{{ businessName }}</p>
       <p class="client-name" *ngIf="clientName">Feedback for <strong>{{ clientName }}</strong></p>
       <label *ngIf="!clientName" for="client-name">Your Name
@@ -37,6 +38,7 @@
         <textarea id="feedback-message" name="message" [(ngModel)]="form.message" maxlength="3000" rows="5" required></textarea>
       </label>
       <p class="error" *ngIf="formError" role="alert">{{ formError }}</p>
+      <p *ngIf="submitting" class="loading" role="status">Submitting your feedback...</p>
       <button class="submit" type="submit" [disabled]="submitting">
         {{ submitting ? 'Submitting...' : 'Submit Feedback' }}
       </button>

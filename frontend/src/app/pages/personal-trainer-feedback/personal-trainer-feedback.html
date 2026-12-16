@@ -14,7 +14,7 @@
   <div class="modal" *ngIf="sendOpen" (click)="sendOpen = false"><section (click)="$event.stopPropagation()">
     <header><div><span>WHATSAPP REQUEST</span><h3>Select Clients</h3></div><button type="button" (click)="sendOpen = false">×</button></header>
     <label>Search by name or phone<input [(ngModel)]="memberSearch" placeholder="Search clients"></label>
-    <label>Trainer Name<input [(ngModel)]="trainerName" maxlength="120"></label>
+    <label *ngIf="businessType === 'Personal Trainer'">Trainer Name<input [(ngModel)]="trainerName" maxlength="120"></label>
     <div class="selection-actions"><button type="button" (click)="selectAll()">Select All</button><button type="button" (click)="clearSelection()">Clear Selection</button><strong>{{ selected.size }} selected</strong></div>
     <div class="members"><label *ngFor="let member of visibleMembers()"><input type="checkbox" [checked]="selected.has(member._id)" (change)="toggle(member)"><span><strong>{{ member.fullName }}</strong><small>{{ member.phone }}</small></span></label></div>
     <div class="send-list" *ngFor="let member of visibleMembers()">

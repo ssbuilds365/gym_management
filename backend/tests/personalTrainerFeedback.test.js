@@ -9,6 +9,7 @@ const TrainerFeedbackLink = require('../models/TrainerFeedbackLink');
 const {
   createMemberFeedbackLink,
   getFeedbackSettings,
+  listFeedback,
   getPublicFeedbackForm,
   submitPublicFeedback
 } = require('../controllers/personalTrainerController');
@@ -143,6 +144,136 @@ test('trainer feedback settings keep the legacy share link available on the publ
   assert.match(res.body.feedbackUrl, new RegExp(`/public/trainer-feedback/${storedToken}$`));
 });
 
+test('gym-owner settings generate a public Gym feedback URL', async t => {
+  const storedToken = 'c'.repeat(32);
+  t.mock.method(Business, 'findById', () => ({
+    select() {
+      return this;
+    },
+    lean: async () => ({ businessType: 'Gym', businessName: 'Owner Gym' })
+  }));
+  t.mock.method(FeedbackSettings, 'findOne', () => ({
+    select() {
+      return this;
+    },
+    lean: async () => ({
+      publicToken: storedToken,
+      active: true
+    })
+  }));
+
+  const res = response();
+  await getFeedbackSettings({ tenantId, owner: { _id: ownerId, businessId } }, res);
+
+  assert.equal(res.statusCode, 200);
+  assert.match(res.body.feedbackUrl, new RegExp(`/public/feedback/${storedToken}$`));
+});
+
+test('gym owners can generate a member link that loads and persists feedback in their business', async t => {
+  const gym = { businessType: 'Gym', businessName: 'Owner Gym' };
+  const linkedMember = { _id: memberId, fullName: 'Gym Client', phone: '9876543210' };
+  let createdLink;
+  let savedFeedback;
+  const session = {
+    withTransaction: callback => callback(),
+    endSession: async () => {}
+  };
+  t.mock.method(Business, 'findById', () => ({
+    select() {
+      return this;
+    },
+    lean: async () => gym
+  }));
+  t.mock.method(Business, 'findOne', () => queryResult(gym));
+  t.mock.method(Member, 'findOne', () => queryResult(linkedMember));
+  t.mock.method(mongoose, 'startSession', async () => session);
+  t.mock.method(TrainerFeedbackLink, 'updateMany', async () => ({ modifiedCount: 0 }));
+  t.mock.method(TrainerFeedbackLink, 'create', async records => {
+    createdLink = { ...records[0], _id: linkId };
+    return [createdLink];
+  });
+  t.mock.method(TrainerFeedbackLink, 'findOne', () => ({
+    lean: async () => createdLink
+  }));
+  t.mock.method(TrainerFeedbackLink, 'findOneAndUpdate', async () => createdLink);
+  t.mock.method(Feedback, 'create', async documents => {
+    savedFeedback = documents[0];
+    return documents;
+  });
+
+  const linkResponse = response();
+  await createMemberFeedbackLink({
+    params: { memberId },
+    tenantId,
+    owner: { _id: ownerId, businessId }
+  }, linkResponse);
+
+  assert.equal(linkResponse.statusCode, 201);
+  assert.match(linkResponse.body.feedbackUrl, /\/public\/feedback\/[A-Za-z0-9_-]{43}$/);
+  const issuedToken = linkResponse.body.feedbackUrl.split('/').pop();
+
+  const formResponse = response();
+  await getPublicFeedbackForm({ params: { token: issuedToken } }, formResponse);
+  assert.equal(formResponse.statusCode, 200);
+  assert.deepEqual(formResponse.body, {
+    success: true,
+    businessName: 'Owner Gym',
+    clientName: 'Gym Client'
+  });
+
+  const submitResponse = response();
+  await submitPublicFeedback({
+    params: { token: issuedToken },
+    body: { clientName: 'Incorrect name', rating: 5, message: 'Great gym' }
+  }, submitResponse);
+
+  assert.equal(submitResponse.statusCode, 201);
+  assert.equal(savedFeedback.tenantId, tenantId);
+  assert.equal(savedFeedback.businessId, businessId);
+  assert.equal(savedFeedback.trainerId, ownerId);
+  assert.equal(savedFeedback.memberId, memberId);
+  assert.equal(savedFeedback.clientName, 'Gym Client');
+  assert.equal(savedFeedback.message, 'Great gym');
+});
+
+test('feedback listings stay scoped to the authenticated Gym owner business', async t => {
+  const gym = { businessType: 'Gym', businessName: 'Owner Gym' };
+  const feedback = [{ _id: 'feedback-1', clientName: 'Gym Client', rating: 5 }];
+  let filter;
+  const listQuery = {
+    select() { return this; },
+    sort() { return this; },
+    skip() { return this; },
+    limit() { return this; },
+    lean: async () => feedback
+  };
+  t.mock.method(Business, 'findById', () => ({
+    select() {
+      return this;
+    },
+    lean: async () => gym
+  }));
+  t.mock.method(Feedback, 'find', query => {
+    filter = query;
+    return listQuery;
+  });
+  t.mock.method(Feedback, 'countDocuments', async () => 1);
+
+  const res = response();
+  await listFeedback({
+    tenantId,
+    owner: { _id: ownerId, businessId },
+    query: {}
+  }, res);
+
+  assert.deepEqual(filter, {
+    tenantId,
+    businessId,
+    trainerId: ownerId
+  });
+  assert.deepEqual(res.body.feedback, feedback);
+});
+
 test('public form resolves only the member and business bound to the opaque token', async t => {
   const linkedMember = { _id: memberId, fullName: 'Client One', phone: '9876543210' };
   t.mock.method(TrainerFeedbackLink, 'findOne', () => ({
@@ -255,17 +386,38 @@ test('used and expired feedback tokens cannot load a form', async t => {
 
   const usedResponse = response();
   await getPublicFeedbackForm({ params: { token } }, usedResponse);
-  assert.equal(usedResponse.statusCode, 404);
+  assert.equal(usedResponse.statusCode, 409);
+  assert.equal(usedResponse.body.code, 'FEEDBACK_LINK_USED');
 
   link = linkRecord({ expiresAt: new Date(Date.now() - 1) });
   const expiredResponse = response();
   await getPublicFeedbackForm({ params: { token } }, expiredResponse);
-  assert.equal(expiredResponse.statusCode, 404);
+  assert.equal(expiredResponse.statusCode, 410);
+  assert.equal(expiredResponse.body.code, 'FEEDBACK_LINK_EXPIRED');
 
   link = linkRecord({ active: false, revokedAt: new Date() });
   const revokedResponse = response();
   await getPublicFeedbackForm({ params: { token } }, revokedResponse);
   assert.equal(revokedResponse.statusCode, 404);
+});
+
+test('expired member-bound links cannot submit feedback', async t => {
+  t.mock.method(TrainerFeedbackLink, 'findOne', () => ({
+    lean: async () => linkRecord({ expiresAt: new Date(Date.now() - 1) })
+  }));
+  const createFeedback = t.mock.method(Feedback, 'create', async () => {
+    throw new Error('Expired tokens must not save feedback');
+  });
+  const res = response();
+
+  await submitPublicFeedback({
+    params: { token },
+    body: { rating: 5, message: 'Expired link submission' }
+  }, res);
+
+  assert.equal(res.statusCode, 410);
+  assert.equal(res.body.code, 'FEEDBACK_LINK_EXPIRED');
+  assert.equal(createFeedback.mock.calls.length, 0);
 });
 
 test('a used member-bound link rejects a duplicate feedback submission', async t => {

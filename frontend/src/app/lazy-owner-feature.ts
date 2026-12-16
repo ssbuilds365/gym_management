@@ -36,6 +36,9 @@ const loadFeature = (featureName: string): Promise<Type<unknown>> => {
       return import('./pages/enquiries/enquiries').then(module => module.Enquiries);
     case 'Global Message':
       return import('./pages/global-message/global-message').then(module => module.GlobalMessage);
+    case 'Feedback Receive':
+      return import('./pages/personal-trainer-feedback/personal-trainer-feedback')
+        .then(module => module.PersonalTrainerFeedback);
     case 'Reports & Analytics':
       return import('./pages/reports/reports').then(module => module.Reports);
     case 'Settings':

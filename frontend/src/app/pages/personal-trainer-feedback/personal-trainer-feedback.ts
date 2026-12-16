@@ -1,5 +1,5 @@
 import { CommonModule } from '@angular/common';
-import { ChangeDetectionStrategy, ChangeDetectorRef, Component, OnDestroy, OnInit } from '@angular/core';
+import { ChangeDetectionStrategy, ChangeDetectorRef, Component, Input, OnDestroy, OnInit } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { MemberService } from '../../services/member';
 import { PersonalTrainerService } from '../../services/personal-trainer';
@@ -15,6 +15,8 @@ import { Subscription } from 'rxjs';
   styleUrl: './personal-trainer-feedback.scss'
 })
 export class PersonalTrainerFeedback implements OnInit, OnDestroy {
+  @Input() businessType = 'Personal Trainer';
+
   feedbackUrl = '';
   feedback: any[] = [];
   members: any[] = [];
@@ -200,7 +202,8 @@ export class PersonalTrainerFeedback implements OnInit, OnDestroy {
           this.changeDetector.markForCheck();
           return;
         }
-        const message = `Hello! We value your feedback. Please take a moment to share your experience with our personal training service using this link: ${response.feedbackUrl}. Thank you!`;
+        const serviceName = this.businessType === 'Personal Trainer' ? 'personal training service' : 'gym';
+        const message = `Hello! We value your feedback. Please take a moment to share your experience with our ${serviceName} using this link: ${response.feedbackUrl}. Thank you!`;
         popup.location.href = createWhatsAppUrl(member.phone, message);
         this.sendingMemberId = '';
         this.changeDetector.markForCheck();

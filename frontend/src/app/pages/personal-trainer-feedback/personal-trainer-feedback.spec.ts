@@ -22,6 +22,7 @@ describe('PersonalTrainerFeedback', () => {
       memberService as unknown as MemberService,
       { markForCheck: vi.fn() } as unknown as ChangeDetectorRef
     );
+    component.businessType = 'Gym';
     const popup = { opener: window, location: { href: '' }, close: vi.fn() };
     const open = vi.spyOn(window, 'open').mockReturnValue(popup as unknown as Window);
 
@@ -37,5 +38,6 @@ describe('PersonalTrainerFeedback', () => {
     expect(decodeURIComponent(popup.location.href.split('?text=')[1])).toContain(
       'https://fitness.example/public/trainer-feedback/member-token'
     );
+    expect(decodeURIComponent(popup.location.href.split('?text=')[1])).toContain('our gym');
   });
 });

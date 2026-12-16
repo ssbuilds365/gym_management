@@ -59,6 +59,15 @@ const ensurePersonalTrainer = async (req, res) => {
   return business;
 };
 
+const ensureFeedbackBusiness = async (req, res) => {
+  const business = await Business.findById(req.tenantId).select('businessType businessName').lean();
+  if (!business) {
+    res.status(404).json({ success: false, message: 'Business not found' });
+    return null;
+  }
+  return business;
+};
+
 const getOwnedPTMember = async (req, memberId, { allowMissingPackage = false } = {}) => {
   if (!validId(memberId)) return { error: 'INVALID_MEMBER', status: 400 };
   const member = await Member.findOne({
@@ -3641,23 +3650,27 @@ const makePTReceiptNumber = () => `SS-PT-${crypto.randomBytes(5).toString('hex')
 const isValidPublicFeedbackToken = token => /^[A-Za-z0-9_-]{32,128}$/.test(token);
 const sanitizeFeedbackValue = value =>
   String(value ?? '').replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '').trim();
-const makePublicFeedbackUrl = token =>
-  `${config.frontendUrl.replace(/\/$/, '')}/public/trainer-feedback/${encodeURIComponent(token)}`;
+const makePublicFeedbackUrl = (token, businessType) => {
+  const route = businessType === 'Personal Trainer' ? 'public/trainer-feedback' : 'public/feedback';
+  return `${config.frontendUrl.replace(/\/$/, '')}/${route}/${encodeURIComponent(token)}`;
+};
 
 const loadPublicFeedbackTarget = async token => {
   const tokenHash = hashPublicToken(token);
   const link = await TrainerFeedbackLink.findOne({ tokenHash }).lean();
   const now = new Date();
   if (link) {
-    if (!link.active || link.revokedAt || !link.expiresAt || new Date(link.expiresAt) <= now) {
+    if (!link.active || link.revokedAt || !link.expiresAt) {
       return { kind: 'unavailable' };
+    }
+    if (new Date(link.expiresAt) <= now) {
+      return { kind: 'expired' };
     }
     if (link.usedAt) return { kind: 'used' };
     const [business, member] = await Promise.all([
       Business.findOne({
         _id: link.businessId,
-        tenantId: link.tenantId,
-        businessType: 'Personal Trainer'
+        tenantId: link.tenantId
       }).select('businessName').lean(),
       Member.findOne({
         _id: link.memberId,
@@ -3677,8 +3690,7 @@ const loadPublicFeedbackTarget = async token => {
   if (!settings) return { kind: 'unavailable' };
   const business = await Business.findOne({
     _id: settings.businessId,
-    tenantId: settings.tenantId,
-    businessType: 'Personal Trainer'
+    tenantId: settings.tenantId
   }).select('businessName').lean();
   return business
     ? { kind: 'business', settings, business }
@@ -3687,7 +3699,7 @@ const loadPublicFeedbackTarget = async token => {
 
 exports.getFeedbackSettings = async (req, res) => {
   try {
-    const business = await ensurePersonalTrainer(req, res);
+    const business = await ensureFeedbackBusiness(req, res);
     if (!business) return;
     let settings = await FeedbackSettings.findOne({
       tenantId: req.tenantId,
@@ -3707,7 +3719,7 @@ exports.getFeedbackSettings = async (req, res) => {
       settings.publicToken = token;
     }
     const publicToken = settings.publicToken || null;
-    const url = publicToken ? makePublicFeedbackUrl(publicToken) : null;
+    const url = publicToken ? makePublicFeedbackUrl(publicToken, business.businessType) : null;
     return res.json({
       success: true,
       feedbackUrl: url,
@@ -3722,7 +3734,7 @@ exports.getFeedbackSettings = async (req, res) => {
 
 exports.regenerateFeedbackToken = async (req, res) => {
   try {
-    const business = await ensurePersonalTrainer(req, res);
+    const business = await ensureFeedbackBusiness(req, res);
     if (!business) return;
     const token = crypto.randomBytes(24).toString('base64url');
     await FeedbackSettings.findOneAndUpdate(
@@ -3739,7 +3751,7 @@ exports.regenerateFeedbackToken = async (req, res) => {
     );
     return res.json({
       success: true,
-      feedbackUrl: makePublicFeedbackUrl(token)
+      feedbackUrl: makePublicFeedbackUrl(token, business.businessType)
     });
   } catch (error) {
     console.error('Regenerate feedback token error:', error);
@@ -3750,7 +3762,7 @@ exports.regenerateFeedbackToken = async (req, res) => {
 exports.createMemberFeedbackLink = async (req, res) => {
   let session;
   try {
-    const business = await ensurePersonalTrainer(req, res);
+    const business = await ensureFeedbackBusiness(req, res);
     if (!business) return;
     const memberId = String(req.params.memberId || '');
     if (!validId(memberId)) return res.status(400).json({ success: false, message: 'Invalid client ID' });
@@ -3788,7 +3800,7 @@ exports.createMemberFeedbackLink = async (req, res) => {
     });
     return res.status(201).json({
       success: true,
-      feedbackUrl: makePublicFeedbackUrl(token),
+      feedbackUrl: makePublicFeedbackUrl(token, business.businessType),
       expiresAt
     });
   } catch (error) {
@@ -3801,7 +3813,7 @@ exports.createMemberFeedbackLink = async (req, res) => {
 
 exports.listFeedback = async (req, res) => {
   try {
-    const business = await ensurePersonalTrainer(req, res);
+    const business = await ensureFeedbackBusiness(req, res);
     if (!business) return;
     const search = String(req.query.search || '').trim().slice(0, 100);
     const page = Math.max(1, Math.min(100000, Number.parseInt(req.query.page, 10) || 1));
@@ -3847,7 +3859,7 @@ exports.listFeedback = async (req, res) => {
 exports.deleteFeedback = async (req, res) => {
   let session;
   try {
-    const business = await ensurePersonalTrainer(req, res);
+    const business = await ensureFeedbackBusiness(req, res);
     if (!business) return;
     if (!validId(req.params.id)) return res.status(400).json({ success: false, message: 'Invalid feedback ID' });
     session = await mongoose.startSession();
@@ -3898,15 +3910,37 @@ exports.getPublicFeedbackForm = async (req, res) => {
   try {
     const token = String(req.params.token || '').trim();
     if (!isValidPublicFeedbackToken(token)) {
-      return res.status(404).json({ success: false, message: 'Feedback form not found or no longer available' });
+      return res.status(404).json({
+        success: false,
+        code: 'FEEDBACK_LINK_INVALID',
+        message: 'This feedback link is invalid or unavailable.'
+      });
     }
     const target = await loadPublicFeedbackTarget(token);
+    if (target.kind === 'expired') {
+      return res.status(410).json({
+        success: false,
+        code: 'FEEDBACK_LINK_EXPIRED',
+        message: 'This feedback link has expired. Please contact your trainer.'
+      });
+    }
+    if (target.kind === 'used') {
+      return res.status(409).json({
+        success: false,
+        code: 'FEEDBACK_LINK_USED',
+        message: 'This feedback link has already been used.'
+      });
+    }
     if (target.kind !== 'business' && target.kind !== 'member') {
-      return res.status(404).json({ success: false, message: 'Feedback form not found or no longer available' });
+      return res.status(404).json({
+        success: false,
+        code: 'FEEDBACK_LINK_INVALID',
+        message: 'This feedback link is invalid or unavailable.'
+      });
     }
     return res.json({
       success: true,
-      businessName: target.business.businessName || 'Personal Trainer',
+      businessName: target.business.businessName || 'Fitness business',
       clientName: target.kind === 'member' ? target.member.fullName || '' : ''
     });
   } catch (error) {
@@ -3920,14 +3954,33 @@ exports.submitPublicFeedback = async (req, res) => {
   try {
     const token = String(req.params.token || '').trim();
     if (!isValidPublicFeedbackToken(token)) {
-      return res.status(404).json({ success: false, message: 'Feedback form not found or no longer available' });
+      return res.status(404).json({
+        success: false,
+        code: 'FEEDBACK_LINK_INVALID',
+        message: 'This feedback link is invalid or unavailable.'
+      });
     }
     const target = await loadPublicFeedbackTarget(token);
+    if (target.kind === 'expired') {
+      return res.status(410).json({
+        success: false,
+        code: 'FEEDBACK_LINK_EXPIRED',
+        message: 'This feedback link has expired. Please contact your trainer.'
+      });
+    }
     if (target.kind === 'used') {
-      return res.status(409).json({ success: false, message: 'This feedback link has already been used' });
+      return res.status(409).json({
+        success: false,
+        code: 'FEEDBACK_LINK_USED',
+        message: 'This feedback link has already been used.'
+      });
     }
     if (target.kind !== 'business' && target.kind !== 'member') {
-      return res.status(404).json({ success: false, message: 'Feedback form not found or no longer available' });
+      return res.status(404).json({
+        success: false,
+        code: 'FEEDBACK_LINK_INVALID',
+        message: 'This feedback link is invalid or unavailable.'
+      });
     }
     const submittedName = sanitizeFeedbackValue(req.body?.clientName).replace(/[<>]/g, '');
     const submittedPhone = sanitizeFeedbackValue(req.body?.phone);
@@ -3987,9 +4040,19 @@ exports.submitPublicFeedback = async (req, res) => {
       message: 'Thank you! Your feedback has been submitted successfully.'
     });
   } catch (error) {
-    if (error.statusCode) return res.status(error.statusCode).json({ success: false, message: error.message });
+    if (error.statusCode) {
+      return res.status(error.statusCode).json({
+        success: false,
+        code: error.statusCode === 409 ? 'FEEDBACK_LINK_USED' : undefined,
+        message: error.message
+      });
+    }
     if (error.code === 11000) {
-      return res.status(409).json({ success: false, message: 'This feedback link has already been used' });
+      return res.status(409).json({
+        success: false,
+        code: 'FEEDBACK_LINK_USED',
+        message: 'This feedback link has already been used.'
+      });
     }
     console.error('Submit public feedback error:', error);
     return res.status(500).json({ success: false, message: 'Unable to submit feedback' });

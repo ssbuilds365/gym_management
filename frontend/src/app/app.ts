@@ -135,6 +135,7 @@ export class App implements OnInit, OnDestroy {
         { name: 'Expense Tracker', icon: '₹' },
         { name: 'Enquiry Management', icon: '◎' },
         { name: 'Global Message', icon: '◉' },
+        { name: 'Feedback Receive', icon: '★' },
         { name: 'Trainers', icon: '♟' },
         { name: 'Staff', icon: '♙' },
         { name: 'Reports & Analytics', icon: '▥' }

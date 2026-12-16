@@ -619,6 +619,14 @@
       <app-lazy-owner-feature featureName="Global Message" [active]="selectedMenu === 'Global Message'" [inputs]="{ active: selectedMenu === 'Global Message', businessName: businessName, timeZone: dashboardTimeZone }"></app-lazy-owner-feature>
     </div>
 
+    <div [hidden]="selectedMenu !== 'Feedback Receive'">
+      <app-lazy-owner-feature
+        featureName="Feedback Receive"
+        [active]="selectedMenu === 'Feedback Receive'"
+        [inputs]="{ businessType: businessType }">
+      </app-lazy-owner-feature>
+    </div>
+
     <div [hidden]="selectedMenu !== 'Reports & Analytics'">
       <app-lazy-owner-feature featureName="Reports & Analytics" [active]="selectedMenu === 'Reports & Analytics'" [inputs]="{ businessType: businessType }"></app-lazy-owner-feature>
     </div>

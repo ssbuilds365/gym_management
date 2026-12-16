@@ -1,13 +1,19 @@
 import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import { BehaviorSubject, of, Subject } from 'rxjs';
-import { App } from './app';
+import { App, isPublicFeedbackUrl } from './app';
 import { AuthService } from './services/auth';
 import { DashboardService } from './services/dashboard';
 import { SessionActivityService } from './services/session-activity';
 import { MembershipPlanService } from './services/membership-plan';
 
 describe('App', () => {
+  it('bypasses session checks for Gym Owner and Personal Trainer public feedback links', () => {
+    expect(isPublicFeedbackUrl('/public/feedback/gym-token')).toBe(true);
+    expect(isPublicFeedbackUrl('/public/trainer-feedback/trainer-token')).toBe(true);
+    expect(isPublicFeedbackUrl('/feedback/legacy-token')).toBe(true);
+  });
+
   let windowOpen: ReturnType<typeof vi.spyOn>;
 
   beforeEach(async () => {
@@ -108,7 +114,7 @@ describe('App', () => {
     expect(systemGroup?.items.map(item => item.name)).toEqual(['Settings', 'Database Storage']);
   });
 
-  it('shows separate Trainer and Staff entries in Management navigation', () => {
+  it('shows Feedback Receive and separate Trainer and Staff entries in Management navigation', () => {
     const fixture = TestBed.createComponent(App);
     const managementGroup = fixture.componentInstance.menuGroups.find(group => group.title === 'MANAGEMENT');
 
@@ -116,6 +122,7 @@ describe('App', () => {
       'Expense Tracker',
       'Enquiry Management',
       'Global Message',
+      'Feedback Receive',
       'Trainers',
       'Staff',
       'Reports & Analytics'

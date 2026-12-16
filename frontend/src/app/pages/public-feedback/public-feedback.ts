@@ -1,9 +1,10 @@
 import { CommonModule } from '@angular/common';
-import { Component, OnInit } from '@angular/core';
+import { ChangeDetectorRef, Component, OnDestroy, OnInit } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute } from '@angular/router';
 import { PersonalTrainerService } from '../../services/personal-trainer';
 import { environment } from '../../../environments/environment';
+import { Subscription, timeout } from 'rxjs';
 
 @Component({
   selector: 'app-public-feedback',
@@ -12,40 +13,78 @@ import { environment } from '../../../environments/environment';
   templateUrl: './public-feedback.html',
   styleUrl: './public-feedback.scss'
 })
-export class PublicFeedback implements OnInit {
+export class PublicFeedback implements OnInit, OnDestroy {
   readonly appName = environment.appName;
   token = '';
   businessName = '';
   clientName = '';
-  loading = true;
+  loading = false;
   submitting = false;
   submitted = false;
   formAvailable = false;
+  canRetryLoad = false;
   error = '';
   formError = '';
   form = { clientName: '', phone: '', rating: 0, message: '' };
+  private loadRequest?: Subscription;
+  private submitRequest?: Subscription;
+  private readonly requestTimeoutMs = 30000;
 
-  constructor(private route: ActivatedRoute, private service: PersonalTrainerService) {}
+  constructor(
+    private route: ActivatedRoute,
+    private service: PersonalTrainerService,
+    private changeDetector: ChangeDetectorRef
+  ) {}
 
   ngOnInit(): void {
     this.token = this.route.snapshot.paramMap.get('token') || '';
+    this.loadForm();
+  }
+
+  ngOnDestroy(): void {
+    this.loadRequest?.unsubscribe();
+    this.submitRequest?.unsubscribe();
+  }
+
+  loadForm(): void {
+    if (this.loading) return;
     if (!this.token) {
       this.loading = false;
-      this.error = 'Feedback form not found or no longer available';
+      this.error = 'This feedback link is invalid or unavailable.';
       return;
     }
-    this.service.getPublicFeedback(this.token).subscribe({
+    this.loading = true;
+    this.error = '';
+    this.formError = '';
+    this.canRetryLoad = false;
+    this.loadRequest?.unsubscribe();
+    this.loadRequest = this.service.getPublicFeedback(this.token).pipe(
+      timeout({ first: this.requestTimeoutMs })
+    ).subscribe({
       next: response => {
         this.loading = false;
+        if (response?.success !== true) {
+          this.formAvailable = false;
+          this.error = 'This feedback link is invalid or unavailable.';
+          this.changeDetector.markForCheck();
+          return;
+        }
         this.formAvailable = true;
         this.businessName = response.businessName || '';
         this.clientName = response.clientName || '';
+        this.changeDetector.markForCheck();
       },
-      error: error => { this.loading = false; this.error = error.error?.message || 'Feedback form not found'; }
+      error: error => {
+        this.loading = false;
+        this.error = this.getRequestMessage(error, 'load');
+        this.canRetryLoad = !this.isUnavailableLinkError(error);
+        this.changeDetector.markForCheck();
+      }
     });
   }
 
   submit(): void {
+    if (!this.formAvailable || this.submitting || this.submitted) return;
     if (!this.clientName && !this.form.clientName.trim()) {
       this.formError = 'Enter your name';
       return;
@@ -62,9 +101,65 @@ export class PublicFeedback implements OnInit {
     this.formError = '';
     this.form.clientName = this.clientName || this.form.clientName.trim();
     if (this.clientName) this.form.phone = '';
-    this.service.submitPublicFeedback(this.token, this.form).subscribe({
-      next: () => { this.submitting = false; this.submitted = true; },
-      error: error => { this.submitting = false; this.formError = error.error?.message || 'Unable to submit feedback'; }
+    this.submitRequest?.unsubscribe();
+    this.submitRequest = this.service.submitPublicFeedback(this.token, this.form).pipe(
+      timeout({ first: this.requestTimeoutMs })
+    ).subscribe({
+      next: response => {
+        this.submitting = false;
+        if (response?.success !== true) {
+          this.formError = typeof response?.message === 'string'
+            ? response.message
+            : 'Unable to submit feedback right now. Please try again.';
+          this.changeDetector.markForCheck();
+          return;
+        }
+        this.submitted = true;
+        this.changeDetector.markForCheck();
+      },
+      error: error => {
+        this.submitting = false;
+        this.formError = this.getRequestMessage(error, 'submit');
+        this.changeDetector.markForCheck();
+      }
     });
+  }
+
+  private isUnavailableLinkError(error: unknown): boolean {
+    return ['FEEDBACK_LINK_INVALID', 'FEEDBACK_LINK_EXPIRED', 'FEEDBACK_LINK_USED']
+      .includes(this.getErrorDetails(error).code || '');
+  }
+
+  private getRequestMessage(error: unknown, action: 'load' | 'submit'): string {
+    const details = this.getErrorDetails(error);
+    switch (details.code) {
+      case 'FEEDBACK_LINK_INVALID':
+        return 'This feedback link is invalid or unavailable.';
+      case 'FEEDBACK_LINK_EXPIRED':
+        return 'This feedback link has expired. Please contact your trainer.';
+      case 'FEEDBACK_LINK_USED':
+        return 'This feedback link has already been used.';
+      default:
+        if ((details.status === 400 || details.status === 429) && details.message) {
+          return details.message;
+        }
+        return action === 'submit'
+          ? 'Unable to submit feedback right now. Please try again.'
+          : 'Unable to load feedback form right now. Please try again.';
+    }
+  }
+
+  private getErrorDetails(error: unknown): { code?: string; message?: string; status?: number } {
+    if (typeof error !== 'object' || error === null) return {};
+    const record = error as Record<string, unknown>;
+    const body = record['error'];
+    const bodyRecord = typeof body === 'object' && body !== null
+      ? body as Record<string, unknown>
+      : {};
+    return {
+      code: typeof bodyRecord['code'] === 'string' ? bodyRecord['code'] : undefined,
+      message: typeof bodyRecord['message'] === 'string' ? bodyRecord['message'] : undefined,
+      status: typeof record['status'] === 'number' ? record['status'] : undefined
+    };
   }
 }
