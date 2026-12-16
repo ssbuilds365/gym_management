@@ -13,7 +13,7 @@ const {
 
 const PASSWORD_RESET_TTL_MS = 15 * 60 * 1000;
 const GENERIC_FORGOT_PASSWORD_MESSAGE =
-  'If an account exists for that email, a password reset link will be sent shortly.';
+  'Request received. If an account matches this email and delivery is available, a reset link will be sent. If you do not receive one, try again later or contact support.';
 
 const hashResetToken = token =>
   crypto.createHash('sha256').update(token).digest('hex');

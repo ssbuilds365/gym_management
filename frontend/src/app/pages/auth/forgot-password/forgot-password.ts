@@ -15,7 +15,7 @@ import { AuthService } from '../../../services/auth';
 export class ForgotPassword {
   readonly form;
   loading = false;
-  successMessage = '';
+  infoMessage = '';
   errorMessage = '';
 
   constructor(
@@ -30,7 +30,7 @@ export class ForgotPassword {
 
   submit(): void {
     if (this.loading) return;
-    this.successMessage = '';
+    this.infoMessage = '';
     this.errorMessage = '';
     this.form.controls.email.setValue(this.form.controls.email.value.trim());
     if (this.form.invalid) {
@@ -46,8 +46,13 @@ export class ForgotPassword {
       }))
       .subscribe({
         next: response => {
-          this.successMessage = response.message ||
-            'If an account exists for that email, a password reset link will be sent shortly.';
+          if (response?.requestAccepted !== true) {
+            this.errorMessage = response?.message ||
+              'We could not process the reset request. Please try again later.';
+            return;
+          }
+          this.infoMessage = response.message ||
+            'Request received. If an account matches this email, a reset link will be sent.';
         },
         error: error => {
           this.errorMessage = error.error?.message ||

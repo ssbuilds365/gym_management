@@ -734,8 +734,8 @@ exports.forgotPassword = async (req, res) => {
   console.info('[FORGOT_PASSWORD] Request received', { requestId });
   try {
     await requestPasswordReset({ email, requestId });
-    return res.status(200).json({
-      success: true,
+    return res.status(202).json({
+      requestAccepted: true,
       message: GENERIC_FORGOT_PASSWORD_MESSAGE
     });
   } catch (error) {
@@ -745,17 +745,15 @@ exports.forgotPassword = async (req, res) => {
       'RESET_URL_INVALID',
       'PASSWORD_RESET_ACCOUNT_AMBIGUOUS',
       'PASSWORD_RESET_EMAIL_DELIVERY_FAILED'
-    ].includes(error.code) ? error.code : 'REQUEST_FAILED';
+    ].includes(error?.code) ? error.code : 'REQUEST_FAILED';
     console.error('[FORGOT_PASSWORD] Request could not be completed', {
       requestId,
       errorCode: safeErrorCode,
       errorName: error?.name || 'Error'
     });
-    return res.status(503).json({
-      success: false,
-      code: 'PASSWORD_RESET_UNAVAILABLE',
-      requestId,
-      message: 'We could not send a password reset email right now. Please try again later.'
+    return res.status(202).json({
+      requestAccepted: true,
+      message: GENERIC_FORGOT_PASSWORD_MESSAGE
     });
   }
 };
@@ -777,17 +775,23 @@ exports.resetPassword = async (req, res) => {
   const { token, newPassword, confirmPassword } = req.body || {};
   const passwordError = validateNewPassword(newPassword);
   if (passwordError) {
-    return res.status(400).json({ success: false, message: passwordError });
+    return res.status(400).json({
+      success: false,
+      code: 'NEW_PASSWORD_INVALID',
+      message: passwordError
+    });
   }
   if (typeof confirmPassword !== 'string' || newPassword !== confirmPassword) {
     return res.status(400).json({
       success: false,
+      code: 'PASSWORD_CONFIRMATION_MISMATCH',
       message: 'New password and confirmation do not match.'
     });
   }
   if (typeof token !== 'string' || !/^[a-f0-9]{64}$/i.test(token)) {
     return res.status(400).json({
       success: false,
+      code: 'RESET_TOKEN_INVALID',
       message: 'This reset link is invalid or expired. Request a new link.'
     });
   }
@@ -797,11 +801,16 @@ exports.resetPassword = async (req, res) => {
     if (result.error === 'RESET_TOKEN_INVALID') {
       return res.status(400).json({
         success: false,
+        code: 'RESET_TOKEN_INVALID',
         message: 'This reset link is invalid, expired, or already used. Request a new link.'
       });
     }
     if (result.error) {
-      return res.status(400).json({ success: false, message: result.message });
+      return res.status(400).json({
+        success: false,
+        code: result.error,
+        message: result.message
+      });
     }
     return res.status(200).json({
       success: true,

@@ -11,8 +11,8 @@ describe('ForgotPassword', () => {
 
   beforeEach(async () => {
     forgotPassword = vi.fn().mockReturnValue(of({
-      success: true,
-      message: 'If an account exists, a reset link will be sent.'
+      requestAccepted: true,
+      message: 'Request received. If an account matches this email, a reset link will be sent.'
     }));
     await TestBed.configureTestingModule({
       imports: [ForgotPassword],
@@ -26,18 +26,19 @@ describe('ForgotPassword', () => {
     fixture.detectChanges();
   });
 
-  it('submits the normalized email and shows the generic response', () => {
+  it('submits the normalized email and shows a neutral, non-success status', () => {
     component.form.controls.email.setValue(' owner@example.test ');
     component.submit();
 
     expect(forgotPassword).toHaveBeenCalledWith('owner@example.test');
-    expect(component.successMessage).toContain('If an account exists');
+    expect(component.infoMessage).toContain('If an account matches');
+    expect(component.errorMessage).toBe('');
   });
 
-  it('does not show success when the API reports a delivery failure', () => {
+  it('does not claim email delivery when the request cannot be confirmed', () => {
     forgotPassword.mockReturnValue(throwError(() => ({
       error: {
-        message: 'We could not send a password reset email right now. Please try again later.',
+        message: 'We could not process the reset request. Please try again later.',
         requestId: 'request-reference'
       }
     })));
@@ -45,7 +46,20 @@ describe('ForgotPassword', () => {
 
     component.submit();
 
-    expect(component.successMessage).toBe('');
-    expect(component.errorMessage).toContain('could not send a password reset email');
+    expect(component.infoMessage).toBe('');
+    expect(component.errorMessage).toContain('could not process the reset request');
+  });
+
+  it('does not show request-accepted status for an unconfirmed response', () => {
+    forgotPassword.mockReturnValue(of({
+      success: false,
+      message: 'Reset email could not be confirmed.'
+    }));
+    component.form.controls.email.setValue('owner@example.test');
+
+    component.submit();
+
+    expect(component.infoMessage).toBe('');
+    expect(component.errorMessage).toBe('Reset email could not be confirmed.');
   });
 });

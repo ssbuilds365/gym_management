@@ -1,6 +1,6 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { ActivatedRoute, provideRouter, Router } from '@angular/router';
-import { of } from 'rxjs';
+import { of, throwError } from 'rxjs';
 import { AuthService } from '../../../services/auth';
 import { ResetPassword } from './reset-password';
 
@@ -8,10 +8,12 @@ describe('ResetPassword', () => {
   let fixture: ComponentFixture<ResetPassword>;
   let component: ResetPassword;
   let resetPassword: ReturnType<typeof vi.fn>;
+  let validateResetToken: ReturnType<typeof vi.fn>;
   let navigate: ReturnType<typeof vi.fn>;
 
   beforeEach(async () => {
     resetPassword = vi.fn().mockReturnValue(of({ success: true }));
+    validateResetToken = vi.fn().mockReturnValue(of({ success: true, valid: true }));
     navigate = vi.fn();
     await TestBed.configureTestingModule({
       imports: [ResetPassword],
@@ -25,7 +27,7 @@ describe('ResetPassword', () => {
         {
           provide: AuthService,
           useValue: {
-            validateResetToken: vi.fn().mockReturnValue(of({ valid: true })),
+            validateResetToken,
             resetPassword
           }
         }
@@ -65,5 +67,67 @@ describe('ResetPassword', () => {
 
     expect(component.errorMessage).toContain('do not match');
     expect(resetPassword).not.toHaveBeenCalled();
+  });
+
+  it('does not render a reset form when token validation is not confirmed', () => {
+    fixture.destroy();
+    validateResetToken.mockReturnValue(of({ success: false, valid: true }));
+    fixture = TestBed.createComponent(ResetPassword);
+    component = fixture.componentInstance;
+    fixture.detectChanges();
+
+    expect(component.validToken).toBe(false);
+    expect(component.errorMessage).toContain('invalid, expired, or already used');
+  });
+
+  it('does not redirect when the reset endpoint does not confirm success', () => {
+    resetPassword.mockReturnValue(of({
+      success: false,
+      message: 'Password reset was not confirmed.'
+    }));
+    component.form.setValue({
+      newPassword: 'NewPassword2!',
+      confirmPassword: 'NewPassword2!'
+    });
+
+    component.submit();
+
+    expect(navigate).not.toHaveBeenCalled();
+    expect(component.errorMessage).toBe('Password reset was not confirmed.');
+  });
+
+  it('keeps the form available for a retry if the new password was not accepted', () => {
+    resetPassword.mockReturnValue(throwError(() => ({
+      error: {
+        code: 'PASSWORD_UNCHANGED',
+        message: 'Choose a password that differs from your current password.'
+      }
+    })));
+    component.form.setValue({
+      newPassword: 'OldPassword1!',
+      confirmPassword: 'OldPassword1!'
+    });
+
+    component.submit();
+
+    expect(component.validToken).toBe(true);
+    expect(component.errorMessage).toContain('differs from your current password');
+  });
+
+  it('disables the form after the backend rejects the reset token', () => {
+    resetPassword.mockReturnValue(throwError(() => ({
+      error: {
+        code: 'RESET_TOKEN_INVALID',
+        message: 'This reset link is invalid, expired, or already used.'
+      }
+    })));
+    component.form.setValue({
+      newPassword: 'NewPassword2!',
+      confirmPassword: 'NewPassword2!'
+    });
+
+    component.submit();
+
+    expect(component.validToken).toBe(false);
   });
 });

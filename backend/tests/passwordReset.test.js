@@ -14,6 +14,7 @@ const {
   createPasswordResetEmail,
   sendPasswordResetEmail
 } = require('../services/passwordResetEmail');
+const { resetPassword: resetPasswordController } = require('../controllers/authController');
 
 const smtp = {
   host: 'smtp.example.test',
@@ -21,6 +22,23 @@ const smtp = {
   user: 'sender@example.test',
   pass: 'smtp-test-secret',
   from: 'SS Fitness Manager <sender@example.test>'
+};
+
+const callResetPasswordController = async body => {
+  let statusCode = 200;
+  let payload;
+  const response = {
+    status(code) {
+      statusCode = code;
+      return this;
+    },
+    json(value) {
+      payload = value;
+      return this;
+    }
+  };
+  await resetPasswordController({ body }, response);
+  return { statusCode, payload };
 };
 
 const createHarness = async () => {
@@ -457,6 +475,29 @@ test('SMTP delivery requires the recipient to be accepted and supports safe conn
   assert.equal(closed, true);
   assert.equal(transportConfig.secure, false);
   assert.equal(transportConfig.requireTLS, true);
+});
+
+test('reset endpoint reports retryable password errors separately from invalid tokens', async () => {
+  const weakPassword = await callResetPasswordController({
+    token: 'a'.repeat(64),
+    newPassword: 'weak',
+    confirmPassword: 'weak'
+  });
+  assert.equal(weakPassword.payload.code, 'NEW_PASSWORD_INVALID');
+
+  const mismatch = await callResetPasswordController({
+    token: 'a'.repeat(64),
+    newPassword: 'StrongPassword1!',
+    confirmPassword: 'DifferentPassword1!'
+  });
+  assert.equal(mismatch.payload.code, 'PASSWORD_CONFIRMATION_MISMATCH');
+
+  const invalidToken = await callResetPasswordController({
+    token: 'not-a-token',
+    newPassword: 'StrongPassword1!',
+    confirmPassword: 'StrongPassword1!'
+  });
+  assert.equal(invalidToken.payload.code, 'RESET_TOKEN_INVALID');
 });
 
 test('SMTP diagnostics classify failures without returning server messages', () => {

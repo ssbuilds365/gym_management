@@ -53,9 +53,10 @@ export class ResetPassword implements OnInit {
       }))
       .subscribe({
         next: response => {
-          this.validToken = response?.valid === true;
+          this.validToken = response?.success === true && response?.valid === true;
           if (!this.validToken) {
-            this.errorMessage = 'This reset link is invalid, expired, or already used. Request a new link.';
+            this.errorMessage = response?.message ||
+              'This reset link is invalid, expired, or already used. Request a new link.';
           }
         },
         error: error => {
@@ -106,12 +107,20 @@ export class ResetPassword implements OnInit {
       this.changeDetector.markForCheck();
     }))
       .subscribe({
-        next: () => this.router.navigate(['/login'], {
+      next: response => {
+        if (response?.success !== true) {
+          if (response?.code === 'RESET_TOKEN_INVALID') this.validToken = false;
+          this.errorMessage = response?.message ||
+            'Unable to reset your password. Request a new reset link.';
+          return;
+        }
+        void this.router.navigate(['/login'], {
           queryParams: { reset: 'success' },
           replaceUrl: true
-        }),
+        });
+      },
         error: error => {
-          this.validToken = false;
+          if (error.error?.code === 'RESET_TOKEN_INVALID') this.validToken = false;
           this.errorMessage = error.error?.message ||
             'Unable to reset your password. Request a new reset link.';
         }
