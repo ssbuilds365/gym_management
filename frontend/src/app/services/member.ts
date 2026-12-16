@@ -201,15 +201,4 @@ export class MemberService {
     });
   }
 
-  previewMemberImportDeletion(batchId: string): Observable<any> {
-    return this.http.get(`${this.apiUrl}/import/history/${batchId}/delete-preview`);
-  }
-
-  deleteImportedMembers(batchId: string): Observable<any> {
-    return this.http.post(
-      `${this.apiUrl}/import/history/${batchId}/delete`,
-      { confirmation: 'DELETE' }
-    );
-  }
-
 }

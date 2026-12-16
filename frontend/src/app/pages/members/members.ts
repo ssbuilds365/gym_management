@@ -115,7 +115,6 @@ export class Members implements OnInit, OnChanges, OnDestroy {
   importHistory: any[] = [];
   importHistoryLoading = false;
   selectedImportBatch: any = null;
-  importDeletionPreview: any = null;
   importing = false;
   private lastLoadedAt = 0;
   private plansLoadedAt = 0;
@@ -303,6 +302,9 @@ totalDueAmount = 0;
   }
 
   ngOnChanges(changes: SimpleChanges): void {
+    if (changes['active'] && !this.active && this.faceCameraActive) {
+      this.stopFaceCamera();
+    }
     const registrationRequest = changes['registrationRequest']?.currentValue;
     if (
       registrationRequest?.requestId &&
@@ -1101,7 +1103,6 @@ totalDueAmount = 0;
   closeImportHistory(): void {
     this.showImportHistory = false;
     this.selectedImportBatch = null;
-    this.importDeletionPreview = null;
   }
 
   onImportFileSelected(event: Event): void {
@@ -1234,28 +1235,6 @@ totalDueAmount = 0;
   downloadImportReport(batch: any, format: 'csv' | 'xlsx' = 'csv'): void {
     this.memberService.downloadMemberImportReport(batch._id, format).subscribe({
       next: blob => this.downloadBlob(blob, `import-${batch._id}.${format}`)
-    });
-  }
-
-  previewImportDeletion(batch: any): void {
-    this.memberService.previewMemberImportDeletion(batch._id).subscribe({
-      next: response => {
-        this.selectedImportBatch = batch;
-        this.importDeletionPreview = response;
-      }
-    });
-  }
-
-  deleteImportedBatch(batch: any): void {
-    if (!confirm(`Move imported members from "${batch.filename}" to the Recycle Bin? Members with related records will be skipped.`)) {
-      return;
-    }
-    this.memberService.deleteImportedMembers(batch._id).subscribe({
-      next: response => {
-        this.successMessage = `${response.movedToRecycleBin} members moved to Recycle Bin; ${response.requiresReview} require review.`;
-        this.importDeletionPreview = null;
-        this.loadMembers();
-      }
     });
   }
 

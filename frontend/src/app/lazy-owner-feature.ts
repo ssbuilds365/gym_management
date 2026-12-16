@@ -21,6 +21,9 @@ const loadFeature = (featureName: string): Promise<Type<unknown>> => {
   switch (featureName) {
     case 'Members':
       return import('./pages/members/members').then(module => module.Members);
+    case 'Personal Trainer Dashboard':
+      return import('./pages/personal-trainer-dashboard/personal-trainer-dashboard')
+        .then(module => module.PersonalTrainerDashboard);
     case 'Membership Plans':
       return import('./pages/membership-plans/membership-plans').then(module => module.MembershipPlans);
     case 'Attendance':
@@ -41,10 +44,20 @@ const loadFeature = (featureName: string): Promise<Type<unknown>> => {
       return import('./pages/reports/reports').then(module => module.Reports);
     case 'Settings':
       return import('./pages/settings/settings').then(module => module.BusinessSettings);
-    case 'Recycle Bin':
-      return import('./pages/recycle-bin/recycle-bin').then(module => module.RecycleBin);
     case 'Membership Expiry':
       return import('./pages/membership-expiry/membership-expiry').then(module => module.MembershipExpiry);
+    case 'Upcoming Sessions':
+      return import('./pages/personal-trainer-sessions/personal-trainer-sessions')
+        .then(module => module.PersonalTrainerSessions);
+    case 'Expiring Training Plans':
+      return import('./pages/personal-trainer-expiring-plans/personal-trainer-expiring-plans')
+        .then(module => module.PersonalTrainerExpiringPlans);
+    case 'Pending Payments':
+      return import('./pages/personal-trainer-pending-payments/personal-trainer-pending-payments')
+        .then(module => module.PersonalTrainerPendingPayments);
+    case 'Notes':
+      return import('./pages/personal-trainer-notes/personal-trainer-notes')
+        .then(module => module.PersonalTrainerNotes);
     default:
       return Promise.reject(new Error(`Unknown lazy owner feature: ${featureName}`));
   }
@@ -52,13 +65,20 @@ const loadFeature = (featureName: string): Promise<Type<unknown>> => {
 
 const featureLoaders = new Map<string, Promise<Type<unknown>>>();
 
-export const preloadLazyOwnerFeature = (featureName: string): Promise<Type<unknown>> => {
+const getFeatureLoader = (featureName: string): Promise<Type<unknown>> => {
   let loader = featureLoaders.get(featureName);
   if (!loader) {
     loader = loadFeature(featureName);
     featureLoaders.set(featureName, loader);
+    void loader.catch(() => {
+      if (featureLoaders.get(featureName) === loader) featureLoaders.delete(featureName);
+    });
   }
   return loader;
+};
+
+export const preloadLazyOwnerFeature = (featureName: string): Promise<Type<unknown>> => {
+  return getFeatureLoader(featureName);
 };
 
 @Component({
@@ -70,7 +90,10 @@ export class LazyOwnerFeature implements OnChanges, OnDestroy {
   @Input({ required: true }) featureName = '';
   @Input() active = false;
   @Input() inputs: Record<string, unknown> = {};
+  @Input() retryKey = 0;
   @Output() events = new EventEmitter<LazyFeatureEvent>();
+  @Output() loadingChange = new EventEmitter<boolean>();
+  @Output() loadError = new EventEmitter<unknown>();
 
   @ViewChild('host', { read: ViewContainerRef, static: true })
   host?: ViewContainerRef;
@@ -80,7 +103,7 @@ export class LazyOwnerFeature implements OnChanges, OnDestroy {
   private destroyed = false;
 
   ngOnChanges(changes: SimpleChanges): void {
-    if (changes['active'] || changes['featureName'] || changes['inputs']) {
+    if (changes['active'] || changes['featureName'] || changes['inputs'] || changes['retryKey']) {
       if (this.active) {
         void this.createFeature();
       } else {
@@ -100,21 +123,18 @@ export class LazyOwnerFeature implements OnChanges, OnDestroy {
       return;
     }
 
-    let loader = featureLoaders.get(this.featureName);
-    if (!loader) {
-      loader = loadFeature(this.featureName);
-      featureLoaders.set(this.featureName, loader);
-    }
-
+    this.loadingChange.emit(true);
     try {
-      const componentType = await loader;
-      if (this.destroyed || this.componentRef || !this.host) return;
+      const componentType = await getFeatureLoader(this.featureName);
+      if (this.destroyed || this.componentRef || !this.host || !this.active) return;
       this.host.clear();
       this.componentRef = this.host.createComponent(componentType as Type<any>);
       this.applyInputs();
       this.bindOutputs();
     } catch (error) {
-      console.error(`Unable to load ${this.featureName}:`, error);
+      this.loadError.emit(error);
+    } finally {
+      this.loadingChange.emit(false);
     }
   }
 
@@ -138,7 +158,8 @@ export class LazyOwnerFeature implements OnChanges, OnDestroy {
         'loggedOut',
         'passwordChanged',
         'navigateToMenu',
-        'memberSelected'
+        'memberSelected',
+        'navigate'
       ].includes(name)) continue;
 
       const subscription = (emitter as any).subscribe((value: unknown) =>

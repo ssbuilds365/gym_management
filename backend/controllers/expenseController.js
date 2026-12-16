@@ -7,7 +7,6 @@ const Expense = require('../models/Expense');
 const ExpenseAudit = require('../models/ExpenseAudit');
 const ExpenseCategory = require('../models/ExpenseCategory');
 const TrashItem = require('../models/TrashItem');
-const { createTrashRecord } = require('../services/trashService');
 const {
   DEFAULT_EXPENSE_CATEGORIES,
   PAYMENT_METHODS,
@@ -456,7 +455,6 @@ exports.archiveExpense = async (req, res) => {
   const session = await mongoose.startSession();
   try {
     let archived;
-    let trashItem;
     await session.withTransaction(async () => {
       const expense = await Expense.findOne({
         _id: req.params.id,
@@ -480,28 +478,12 @@ exports.archiveExpense = async (req, res) => {
         before,
         after: expenseSnapshot(expense)
       }], { session });
-      if (req.recycleBinDelete) {
-        trashItem = await createTrashRecord({
-          req,
-          modelName: 'Expense',
-          record: expense,
-          recordName: expense.title,
-          restoreMode: 'soft',
-          permanentDeleteAllowed: false,
-          permanentDeleteRestriction: 'Expense and financial audit history must be retained.',
-          reason: req.body?.reason,
-          session
-        });
-      }
       archived = expense;
     });
     if (!archived) return res.status(404).json({ success: false, message: 'Active expense not found' });
     return res.json({
       success: true,
-      message: req.recycleBinDelete
-        ? 'Expense moved to the Recycle Bin. Its financial history is retained.'
-        : 'Expense archived. Its history and payment records are retained.',
-      trashItemId: trashItem?._id,
+      message: 'Expense archived. Its history and payment records are retained.',
       expense: serializeExpense(archived)
     });
   } catch (error) {
@@ -513,7 +495,6 @@ exports.archiveExpense = async (req, res) => {
 };
 
 exports.deleteExpense = (req, res) => {
-  req.recycleBinDelete = true;
   return exports.archiveExpense(req, res);
 };
 

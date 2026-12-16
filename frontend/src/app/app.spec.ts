@@ -107,11 +107,13 @@ describe('App', () => {
     expect(fixture.nativeElement.querySelector('h1')?.textContent).toContain('Dashboard');
   });
 
-  it('keeps Settings and Recycle Bin in System navigation', () => {
+  it('keeps Settings in System navigation without a Recycle Bin entry', () => {
     const fixture = TestBed.createComponent(App);
     const systemGroup = fixture.componentInstance.menuGroups.find(group => group.title === 'SYSTEM');
 
-    expect(systemGroup?.items.map(item => item.name)).toEqual(['Settings', 'Recycle Bin']);
+    expect(systemGroup?.items.map(item => item.name)).toEqual(['Settings']);
+    expect(fixture.componentInstance.menuGroups.flatMap(group => group.items.map(item => item.name)))
+      .not.toContain('Recycle Bin');
   });
 
   it('shows Feedback Receive and separate Trainer and Staff entries in Management navigation', () => {

@@ -1,6 +1,13 @@
 type PreloadTask = () => Promise<unknown>;
 type PreloadPriority = 'intent' | 'idle';
 
+export interface IdlePreloadConditions {
+  mobile: boolean;
+  saveData?: boolean;
+  effectiveType?: string;
+  downlink?: number;
+}
+
 interface PreloadEntry {
   key: string;
   task: PreloadTask;
@@ -71,6 +78,12 @@ const scheduleIdle = (callback: () => void): void => {
   }
 };
 
+export const canPreloadOnIdle = (conditions: IdlePreloadConditions): boolean =>
+  !conditions.mobile &&
+  !conditions.saveData &&
+  !['slow-2g', '2g'].includes(conditions.effectiveType || '') &&
+  !(typeof conditions.downlink === 'number' && conditions.downlink < 1);
+
 export const preloadOwnerFeature = (
   featureName: string,
   task: PreloadTask,
@@ -100,6 +113,14 @@ export const drainTrainerPreloads = (): void => {
 };
 
 export const scheduleIdlePreloads = (tasks: Array<() => void>): void => {
+  if (typeof window === 'undefined' || typeof navigator === 'undefined') return;
+  const connection = (navigator as Navigator & {
+    connection?: { saveData?: boolean; effectiveType?: string; downlink?: number };
+  }).connection;
+  const mobile = window.matchMedia?.('(max-width: 767px)').matches === true ||
+    window.matchMedia?.('(pointer: coarse)').matches === true;
+  if (!canPreloadOnIdle({ mobile, ...connection })) return;
+
   let index = 0;
   const runNext = () => {
     if (index >= tasks.length) return;

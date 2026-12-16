@@ -71,6 +71,17 @@ describe('Enquiries', () => {
     expect(component.total).toBe(0);
   });
 
+  it('reuses recently loaded enquiries and dashboard data when the feature is revisited', () => {
+    const listRequestCount = service.list.mock.calls.length;
+    const dashboardRequestCount = service.dashboard.mock.calls.length;
+
+    component.active = true;
+    component.ngOnChanges({ active: new SimpleChange(false, true, false) });
+
+    expect(service.list).toHaveBeenCalledTimes(listRequestCount);
+    expect(service.dashboard).toHaveBeenCalledTimes(dashboardRequestCount);
+  });
+
   it('passes source, assigned staff, and date filters to the paginated API query', () => {
     component.search = 'Asha';
     component.statusFilter = 'INTERESTED';

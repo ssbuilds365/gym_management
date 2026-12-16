@@ -5,9 +5,7 @@ import {
   Component,
   EventEmitter,
   OnDestroy,
-  Output,
-  SimpleChange,
-  SimpleChanges
+  Output
 } from '@angular/core';
 import {
   NavigationCancel,
@@ -16,12 +14,12 @@ import {
   NavigationStart,
   Router,
   RouterLink,
-  RouterLinkActive,
-  RouterOutlet
+  RouterLinkActive
 } from '@angular/router';
 import { Observable, Subscription } from 'rxjs';
 import { environment } from '../../../environments/environment';
 import { PersonalTrainerReminders, SessionReminderSnapshot } from '../../services/personal-trainer-reminders';
+import { LazyOwnerFeature, preloadLazyOwnerFeature } from '../../lazy-owner-feature';
 import {
   drainTrainerPreloads,
   preloadTrainerFeature,
@@ -38,7 +36,7 @@ interface PersonalTrainerNavItem {
   selector: 'app-personal-trainer-shell',
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [CommonModule, RouterLink, RouterLinkActive, RouterOutlet],
+  imports: [CommonModule, RouterLink, RouterLinkActive, LazyOwnerFeature],
   templateUrl: './personal-trainer-shell.html',
   styleUrl: './personal-trainer-shell.scss'
 })
@@ -58,8 +56,7 @@ export class PersonalTrainerShell implements OnDestroy {
     { label: 'Feedback Receive', path: 'feedback', icon: '★' },
     { label: 'Notes', path: 'notes', icon: '▤' },
     { label: 'Reports & Analytics', path: 'reports', icon: '▥' },
-    { label: 'Settings', path: 'settings', icon: '⚙' },
-    { label: 'Recycle Bin', path: 'recycle-bin', icon: '▣' }
+    { label: 'Settings', path: 'settings', icon: '⚙' }
   ];
 
   ownerName = 'Personal Trainer';
@@ -69,15 +66,24 @@ export class PersonalTrainerShell implements OnDestroy {
   mobileMenuOpen = false;
   routeLoading = true;
   featureError = '';
-  private featureSubscriptions = new Subscription();
+  featureErrors: Record<string, string> = {};
+  featureLoadingPaths = new Set<string>();
+  retryCounts: Record<string, number> = {};
+  private readonly featureInputState: Record<string, Record<string, unknown>> = {
+    dashboard: { trainerName: 'Personal Trainer' },
+    members: { active: false, businessType: 'Personal Trainer', focusMember: null, registrationRequest: null, conversionResult: null },
+    attendance: { active: false },
+    payments: { active: false, businessType: 'Personal Trainer' },
+    enquiries: { active: false, memberConversionSubmission: null },
+    feedback: { businessType: 'Personal Trainer' },
+    reports: { businessType: 'Personal Trainer' }
+  };
   private readonly routeErrorSubscription: Subscription;
   private failedFeatureUrl = '';
   private pendingPath = 'dashboard';
   private memberRegistrationRequest: any = null;
   private memberConversionSubmission: any = null;
   private memberConversionResult: any = null;
-  private enquiryComponent: any = null;
-  private memberComponent: any = null;
   private destroyed = false;
   readonly reminderSnapshot$: Observable<SessionReminderSnapshot>;
 
@@ -91,19 +97,24 @@ export class PersonalTrainerShell implements OnDestroy {
     this.scheduleIdlePreloads();
     this.routeErrorSubscription = this.router.events.subscribe(event => {
       if (event instanceof NavigationStart && event.url.startsWith('/trainer/')) {
+        this.setFeatureActive(this.activePath, false);
         this.routeLoading = true;
         this.pendingPath = event.url.split('?')[0].split('/').pop() || 'dashboard';
         this.featureError = '';
         this.changeDetector.markForCheck();
       } else if (event instanceof NavigationEnd && event.urlAfterRedirects.startsWith('/trainer/')) {
+        this.setFeatureActive(this.activePath, true);
         this.routeLoading = false;
         this.failedFeatureUrl = '';
         this.featureError = '';
+        this.featureErrors = { ...this.featureErrors, [this.activePath]: '' };
         this.changeDetector.markForCheck();
       } else if (event instanceof NavigationCancel && event.url.startsWith('/trainer/')) {
+        this.setFeatureActive(this.activePath, true);
         this.routeLoading = false;
         this.changeDetector.markForCheck();
       } else if (event instanceof NavigationError && event.url.startsWith('/trainer/')) {
+        this.setFeatureActive(this.activePath, true);
         this.routeLoading = false;
         this.failedFeatureUrl = event.url;
         this.featureError = 'Unable to load this section. Check your connection and retry.';
@@ -117,6 +128,7 @@ export class PersonalTrainerShell implements OnDestroy {
       this.businessName = business.businessName || environment.appName;
       this.businessLogoUrl = business.logoUrl || '';
       this.businessTimeZone = business.timeZone || 'Asia/Kolkata';
+      this.featureInputState['dashboard'] = { trainerName: this.ownerName };
     } catch {
       this.ownerName = 'Personal Trainer';
       this.businessName = environment.appName;
@@ -126,7 +138,6 @@ export class PersonalTrainerShell implements OnDestroy {
 
   ngOnDestroy(): void {
     this.destroyed = true;
-    this.featureSubscriptions.unsubscribe();
     this.routeErrorSubscription.unsubscribe();
     this.reminders.stopPolling();
   }
@@ -146,38 +157,8 @@ export class PersonalTrainerShell implements OnDestroy {
   }
 
   private loadTrainerFeature(path: string): Promise<unknown> {
-    switch (path) {
-      case 'dashboard':
-        return import('../personal-trainer-dashboard/personal-trainer-dashboard');
-      case 'members':
-        return import('../members/members');
-      case 'attendance':
-        return import('../attendance/attendance');
-      case 'payments':
-        return import('../payments/payments');
-      case 'expenses':
-        return import('../expenses/expense-tracker');
-      case 'enquiries':
-        return import('../enquiries/enquiries');
-      case 'sessions':
-        return import('../personal-trainer-sessions/personal-trainer-sessions');
-      case 'expiring-plans':
-        return import('../personal-trainer-expiring-plans/personal-trainer-expiring-plans');
-      case 'pending-payments':
-        return import('../personal-trainer-pending-payments/personal-trainer-pending-payments');
-      case 'feedback':
-        return import('../personal-trainer-feedback/personal-trainer-feedback');
-      case 'notes':
-        return import('../personal-trainer-notes/personal-trainer-notes');
-      case 'reports':
-        return import('../reports/reports');
-      case 'settings':
-        return import('../settings/settings');
-      case 'recycle-bin':
-        return import('../recycle-bin/recycle-bin');
-      default:
-        return Promise.resolve();
-    }
+    const featureName = this.featureNameForPath(path);
+    return preloadLazyOwnerFeature(featureName);
   }
 
   get activePath(): string {
@@ -208,79 +189,102 @@ export class PersonalTrainerShell implements OnDestroy {
     void this.navigateTo(path);
   }
 
-  onFeatureActivate(component: any): void {
-    this.featureSubscriptions.unsubscribe();
-    this.featureSubscriptions = new Subscription();
-    this.featureError = '';
+  featureNameForPath(path: string): string {
+    return ({
+      dashboard: 'Personal Trainer Dashboard',
+      members: 'Members',
+      attendance: 'Attendance',
+      payments: 'Payments & Fees',
+      expenses: 'Expense Tracker',
+      enquiries: 'Enquiry Management',
+      sessions: 'Upcoming Sessions',
+      'expiring-plans': 'Expiring Training Plans',
+      'pending-payments': 'Pending Payments',
+      feedback: 'Feedback Receive',
+      notes: 'Notes',
+      reports: 'Reports & Analytics',
+      settings: 'Settings'
+    } as Record<string, string>)[path] || '';
+  }
 
-    if (component?.navigate instanceof EventEmitter) {
-      component.trainerName = this.ownerName;
-      this.featureSubscriptions.add(component.navigate.subscribe((label: string) => {
-        this.navigateToLabel(label);
-        this.changeDetector.markForCheck();
-      }));
-    }
-    if (component?.memberRegistrationRequested?.subscribe) {
-      component.active = true;
-      component.businessName = this.businessName;
-      component.memberConversionSubmission = this.memberConversionSubmission;
-      if (this.memberConversionSubmission) {
-        this.callInputChanges(component, {
-          memberConversionSubmission: this.memberConversionSubmission
-        });
-      }
-      this.featureSubscriptions.add(component.memberRegistrationRequested.subscribe((request: any) => {
-        this.memberRegistrationRequest = request;
+  featureInputsFor(path: string): Record<string, unknown> {
+    return this.featureInputState[path] || EMPTY_FEATURE_INPUTS;
+  }
+
+  handleLazyFeatureEvent(event: { name: string; value: unknown }): void {
+    switch (event.name) {
+      case 'navigate':
+      case 'navigateToMenu':
+        this.navigateToLabel(String(event.value || ''));
+        break;
+      case 'memberRegistrationRequested':
+        this.memberRegistrationRequest = event.value;
         this.memberConversionResult = null;
+        this.updateFeatureInput('members', 'registrationRequest', event.value);
+        this.updateFeatureInput('members', 'conversionResult', null);
         void this.navigateTo('members');
-        this.changeDetector.markForCheck();
-      }));
-      this.featureSubscriptions.add(component.memberConversionCompleted.subscribe((result: any) => {
+        break;
+      case 'memberConversionCompleted':
         this.memberConversionSubmission = null;
-        this.memberConversionResult = result;
-        if (!result?.error) this.memberRegistrationRequest = null;
+        this.memberConversionResult = event.value;
+        const conversionFailed = typeof event.value === 'object' &&
+          event.value !== null &&
+          'error' in event.value &&
+          Boolean(event.value.error);
+        if (!conversionFailed) this.memberRegistrationRequest = null;
+        this.updateFeatureInput('enquiries', 'memberConversionSubmission', null);
+        this.updateFeatureInput('members', 'registrationRequest', this.memberRegistrationRequest);
+        this.updateFeatureInput('members', 'conversionResult', event.value);
         void this.navigateTo('members');
-        this.changeDetector.markForCheck();
-      }));
-    }
-    if (component?.conversionSubmitted?.subscribe) {
-      component.active = true;
-      component.businessType = 'Personal Trainer';
-      const changes: Record<string, unknown> = {};
-      if (this.memberRegistrationRequest) changes['registrationRequest'] = this.memberRegistrationRequest;
-      if (this.memberConversionResult) changes['conversionResult'] = this.memberConversionResult;
-      this.callInputChanges(component, changes);
-      this.featureSubscriptions.add(component.conversionSubmitted.subscribe((submission: any) => {
+        break;
+      case 'conversionSubmitted':
         this.memberConversionResult = null;
-        this.memberConversionSubmission = submission;
+        this.memberConversionSubmission = event.value;
+        this.updateFeatureInput('members', 'conversionResult', null);
+        this.updateFeatureInput('enquiries', 'memberConversionSubmission', event.value);
         void this.navigateTo('enquiries');
-        this.changeDetector.markForCheck();
-      }));
-    }
-    if ('businessName' in (component || {})) component.businessName = this.businessName;
-    if ('timeZone' in (component || {})) component.timeZone = this.businessTimeZone;
-    if (component?.businessUpdated?.subscribe) {
-      this.featureSubscriptions.add(component.businessUpdated.subscribe((name: string) => {
-        this.businessName = name;
-        this.changeDetector.markForCheck();
-      }));
-      this.featureSubscriptions.add(component.businessLogoUpdated.subscribe(() => undefined));
-      this.featureSubscriptions.add(component.loggedOut.subscribe(() => this.logout()));
-      this.featureSubscriptions.add(component.passwordChanged.subscribe(() => this.logout()));
-    }
-    if (component?.navigateToMenu?.subscribe) {
-      this.featureSubscriptions.add(component.navigateToMenu.subscribe((label: string) => {
-        this.navigateToLabel(label);
-        this.changeDetector.markForCheck();
-      }));
+        break;
+      case 'memberSelected':
+        this.updateFeatureInput('members', 'focusMember', event.value);
+        void this.navigateTo('members');
+        break;
+      case 'businessUpdated':
+        this.businessName = String(event.value || this.businessName);
+        break;
+      case 'loggedOut':
+      case 'passwordChanged':
+        this.logout();
+        return;
     }
     this.changeDetector.markForCheck();
   }
 
+  onFeatureLoading(path: string, loading: boolean): void {
+    const paths = new Set(this.featureLoadingPaths);
+    if (loading) paths.add(path);
+    else paths.delete(path);
+    this.featureLoadingPaths = paths;
+    this.changeDetector.markForCheck();
+  }
+
+  onFeatureLoadError(path: string, error: unknown): void {
+    console.error(`Unable to load Personal Trainer feature "${path}".`, error);
+    this.featureErrors = {
+      ...this.featureErrors,
+      [path]: 'Unable to load this section. Check your connection and retry.'
+    };
+    this.changeDetector.markForCheck();
+  }
+
   retryFeature(): void {
-    if (!this.failedFeatureUrl) return;
-    this.featureError = '';
-    void this.router.navigateByUrl(`${this.failedFeatureUrl.split('?')[0]}?retry=${Date.now()}`);
+    const path = this.activePath;
+    if (this.featureError && this.failedFeatureUrl) {
+      this.featureError = '';
+      void this.router.navigateByUrl(`${this.failedFeatureUrl.split('?')[0]}?retry=${Date.now()}`);
+      return;
+    }
+    this.featureErrors = { ...this.featureErrors, [path]: '' };
+    this.retryCounts = { ...this.retryCounts, [path]: (this.retryCounts[path] || 0) + 1 };
   }
 
   logout(): void {
@@ -297,15 +301,13 @@ export class PersonalTrainerShell implements OnDestroy {
     if (path) void this.navigateTo(path);
   }
 
-  private callInputChanges(component: any, values: Record<string, unknown>): void {
-    const changes: SimpleChanges = {};
-    for (const [name, value] of Object.entries(values)) {
-      const previousValue = component[name] ?? null;
-      component[name] = value;
-      changes[name] = new SimpleChange(previousValue, value, true);
-    }
-    if (Object.keys(changes).length && typeof component.ngOnChanges === 'function') {
-      component.ngOnChanges(changes);
+  private updateFeatureInput(path: string, name: string, value: unknown): void {
+    this.featureInputState[path] = { ...this.featureInputState[path], [name]: value };
+  }
+
+  private setFeatureActive(path: string, active: boolean): void {
+    if (['members', 'attendance', 'payments', 'enquiries'].includes(path)) {
+      this.updateFeatureInput(path, 'active', active);
     }
   }
 
@@ -314,3 +316,5 @@ export class PersonalTrainerShell implements OnDestroy {
     return this.router.navigate(['/trainer', path]);
   }
 }
+
+const EMPTY_FEATURE_INPUTS: Record<string, unknown> = {};

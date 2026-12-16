@@ -48,14 +48,27 @@
       <button type="button" class="trainer-logout" (click)="logout()">Log Out</button>
     </header>
     <section class="trainer-feature">
-      <section class="trainer-module-skeleton" *ngIf="routeLoading" role="status" aria-live="polite">
+      <section class="trainer-module-skeleton"
+        *ngIf="!featureErrors[activePath] && (routeLoading || featureLoadingPaths.has(activePath))"
+        role="status" aria-live="polite">
         <strong>Loading {{ loadingTitle }}…</strong>
         <span></span><span></span><div></div>
       </section>
-      <router-outlet (activate)="onFeatureActivate($event)"></router-outlet>
+      <div class="trainer-load-error" *ngIf="featureError || featureErrors[activePath]" role="alert">
+        <span>{{ featureError || featureErrors[activePath] }}</span>
+        <button type="button" (click)="retryFeature()">Retry</button>
+      </div>
+      <div *ngFor="let item of items; trackBy: trackNavItem" [hidden]="activePath !== item.path">
+        <app-lazy-owner-feature
+          [featureName]="featureNameForPath(item.path)"
+          [active]="activePath === item.path"
+          [inputs]="featureInputsFor(item.path)"
+          [retryKey]="retryCounts[item.path] || 0"
+          (events)="handleLazyFeatureEvent($event)"
+          (loadingChange)="onFeatureLoading(item.path, $event)"
+          (loadError)="onFeatureLoadError(item.path, $event)">
+        </app-lazy-owner-feature>
+      </div>
     </section>
-    <div class="trainer-load-error" *ngIf="featureError" role="alert">
-      <span>{{ featureError }}</span><button type="button" (click)="retryFeature()">Retry</button>
-    </div>
   </main>
 </div>

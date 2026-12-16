@@ -23,8 +23,6 @@ describe('Members', () => {
     getMemberImportHistory: ReturnType<typeof vi.fn>;
     getMemberImportBatch: ReturnType<typeof vi.fn>;
     downloadMemberImportReport: ReturnType<typeof vi.fn>;
-    previewMemberImportDeletion: ReturnType<typeof vi.fn>;
-    deleteImportedMembers: ReturnType<typeof vi.fn>;
     deleteMember: ReturnType<typeof vi.fn>;
   };
   let planService: {
@@ -58,8 +56,6 @@ describe('Members', () => {
       getMemberImportHistory: vi.fn(),
       getMemberImportBatch: vi.fn(),
       downloadMemberImportReport: vi.fn(),
-      previewMemberImportDeletion: vi.fn(),
-      deleteImportedMembers: vi.fn(),
       deleteMember: vi.fn().mockReturnValue(of({ message: 'Deleted' }))
     };
     planService = {

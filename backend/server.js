@@ -64,7 +64,6 @@ app.use('/api/trainers-staff', require('./routes/trainerStaffRoutes'));
 app.use('/api/business', require('./routes/businessRoutes'));
 app.use('/api/reports', require('./routes/reportRoutes'));
 app.use('/api/expenses', require('./routes/expenseRoutes'));
-app.use('/api/system', require('./routes/trashRoutes'));
 app.use('/api/kiosk', require('./routes/kioskRoutes'));
 app.use('/api/biometric', require('./routes/biometricRoutes'));
 app.use('/api/personal-trainer', require('./routes/personalTrainerRoutes'));

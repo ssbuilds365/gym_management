@@ -88,6 +88,8 @@ export class Enquiries implements OnInit, OnChanges {
   private conversionSubscriptionActive = false;
   private lastCompletedConversionRequestId = '';
   private lastConversionAttemptId = '';
+  private lastListLoadedAt = 0;
+  private lastDashboardLoadedAt = 0;
   enquiryForm: any = this.emptyEnquiry();
   followUpForm: any = this.emptyFollowUp();
   trialForm: any = this.emptyTrial();
@@ -107,8 +109,10 @@ export class Enquiries implements OnInit, OnChanges {
 
   ngOnChanges(changes: SimpleChanges): void {
     if (changes['active']?.currentValue && !changes['active'].firstChange) {
-      this.loadList();
-      this.loadDashboard();
+      if (!this.loading && Date.now() - this.lastListLoadedAt >= 60_000) this.loadList();
+      if (!this.dashboardLoading && Date.now() - this.lastDashboardLoadedAt >= 60_000) {
+        this.loadDashboard();
+      }
     }
     const submission = changes['memberConversionSubmission']?.currentValue;
     if (submission) this.completeConversion(submission);
@@ -184,6 +188,7 @@ export class Enquiries implements OnInit, OnChanges {
           ...item,
           status: this.normalizeStatus(item.status)
         }));
+        this.lastListLoadedAt = Date.now();
         const pagination = response.pagination || {};
         this.total = Number(pagination.total ?? response.total ?? this.enquiries.length);
         this.totalPages = Number(pagination.totalPages ?? Math.ceil(this.total / this.limit));
@@ -204,7 +209,10 @@ export class Enquiries implements OnInit, OnChanges {
       this.dashboardLoading = false;
       this.changeDetector.markForCheck();
     })).subscribe({
-      next: response => this.dashboard = response.dashboard || response.data || response,
+      next: response => {
+        this.dashboard = response.dashboard || response.data || response;
+        this.lastDashboardLoadedAt = Date.now();
+      },
       error: error => this.dashboardError = this.errorText(error, 'Unable to load enquiry dashboard.')
     });
   }

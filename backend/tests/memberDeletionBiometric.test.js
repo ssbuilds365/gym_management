@@ -25,7 +25,6 @@ const TrainerSessionSchedule = require('../models/TrainerSessionSchedule');
 const TrainerMonthlyDue = require('../models/TrainerMonthlyDue');
 const TrainerPTPackage = require('../models/TrainerPTPackage');
 const TrainerPTPayment = require('../models/TrainerPTPayment');
-const TrashItem = require('../models/TrashItem');
 const { deleteMember } = require('../controllers/memberController');
 
 const tenantId = '507f1f77bcf86cd799439012';
@@ -79,7 +78,6 @@ const installMocks = (t, { businessType = 'Gym', transactionUnavailable = false,
     delete: [],
     update: [],
     audit: null,
-    trash: null,
     memberSaves: 0,
     member
   };
@@ -146,18 +144,6 @@ const installMocks = (t, { businessType = 'Gym', transactionUnavailable = false,
       { _id: paidMembershipId, paidAmount: 300 }
     ]);
   });
-  t.mock.method(TrashItem, 'findOne', filter => {
-    calls.find.push({ model: 'TrashItem', filter });
-    return query(calls.trash);
-  });
-  t.mock.method(TrashItem, 'create', async (records, options) => {
-    calls.trash = {
-      ...records[0],
-      _id: 'trash-1',
-      save: async () => {}
-    };
-    return [calls.trash];
-  });
   t.mock.method(MemberDeletionAudit, 'create', async records => {
     calls.audit = records[0];
     return records;
@@ -220,7 +206,7 @@ test('gym-owner deletion is tenant-scoped, removes operational PII, and retains 
   }, res);
 
   assert.equal(res.statusCode, 200);
-  assert.equal(res.body.trashItemId, 'trash-1');
+  assert.equal('trashItemId' in res.body, false);
   assert.equal(res.body.retainedFinancialRecords.payments, 1);
   assert.equal(res.body.retainedFinancialRecords.memberships, 2);
   assert.equal(res.body.retainedFinancialRecords.trainerPayments, 3);
@@ -228,8 +214,6 @@ test('gym-owner deletion is tenant-scoped, removes operational PII, and retains 
   assert.equal(calls.audit.deletedAttendanceCount, 2);
   assert.equal(calls.audit.deletedFeedbackCount, 1);
   assert.equal(calls.audit.scrubbedCampaignRecipientCount, 2);
-  assert.equal(calls.trash.recordName, 'Deleted member');
-  assert.equal(calls.trash.snapshot, null);
 
   const attendance = calls.delete.find(call => call.model === 'Attendance');
   assert.equal(attendance.filter.tenantId, tenantId);
@@ -270,7 +254,7 @@ test('personal-trainer deletion resumes safely after a staged failure without du
   const secondResponse = response();
   await deleteMember(req, secondResponse);
   assert.equal(secondResponse.statusCode, 200);
-  assert.equal(secondResponse.body.trashItemId, 'trash-1');
+  assert.equal('trashItemId' in secondResponse.body, false);
   assert.equal(calls.audit.status, 'COMPLETED');
   assert.equal(calls.audit.businessId, businessId);
   assert.equal(calls.delete.filter(call => call.model === 'Attendance').length, 2);
@@ -279,7 +263,6 @@ test('personal-trainer deletion resumes safely after a staged failure without du
   assert.equal(calls.member.fullName, 'Deleted member');
   assert.equal(calls.member.email, '');
   assert.equal(calls.member.qrTokenHash, null);
-  assert.equal(calls.trash.recordName, 'Deleted member');
   assert.equal(calls.audit.retainedTrainerPaymentCount, 3);
 
   const completedStageCount = calls.delete.length;
@@ -287,7 +270,7 @@ test('personal-trainer deletion resumes safely after a staged failure without du
   const repeatedResponse = response();
   await deleteMember(req, repeatedResponse);
   assert.equal(repeatedResponse.statusCode, 200);
-  assert.equal(repeatedResponse.body.trashItemId, 'trash-1');
+  assert.equal('trashItemId' in repeatedResponse.body, false);
   assert.equal(calls.delete.length, completedStageCount);
   assert.equal(calls.audit, completedAudit);
 });

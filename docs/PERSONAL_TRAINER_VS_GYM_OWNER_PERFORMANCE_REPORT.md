@@ -1,6 +1,7 @@
 # Personal Trainer vs Gym Owner Performance Report
 
 > Historical snapshot: Global Message and Database Storage have since been removed. See [the module-removal and member-data report](./MODULE_REMOVAL_MEMBER_DATA_CLEANUP_AND_PERFORMANCE_REPORT.md) for the current state and measurements.
+> PT navigation and Recycle Bin changes made after this snapshot are documented in [the PT performance and Recycle Bin removal report](./PT_PERFORMANCE_AND_RECYCLE_BIN_REMOVAL_REPORT.md); this report describes the prior routed-component lifecycle.
 
 ## Executive summary
 

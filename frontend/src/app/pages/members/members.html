@@ -125,21 +125,10 @@
                       <td>
                         <button type="button" class="history-btn" (click)="viewImportBatch(batch)">View</button>
                         <button type="button" class="history-btn" (click)="downloadImportReport(batch)">Report</button>
-                        <button type="button" class="delete-btn" (click)="previewImportDeletion(batch)">Delete Members</button>
                       </td>
                     </tr>
                   </tbody>
                 </table>
-              </div>
-
-              <div class="import-deletion-preview" *ngIf="importDeletionPreview">
-                <h3>Delete Imported Members Preview</h3>
-                <p>{{ importDeletionPreview.filename }} · {{ importDeletionPreview.createdAt | date:'dd MMM yyyy, hh:mm a' }}</p>
-                <p>Imported: {{ importDeletionPreview.totalImported }} · Eligible:
-                  {{ importDeletionPreview.eligibleCount }} · Requiring review:
-                  {{ importDeletionPreview.requiringReviewCount }}</p>
-                <button type="button" class="delete-btn" [disabled]="importDeletionPreview.eligibleCount === 0"
-                        (click)="deleteImportedBatch(selectedImportBatch)">Move Eligible Members to Recycle Bin</button>
               </div>
             </div>
           </div>

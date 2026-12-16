@@ -112,6 +112,11 @@ export class Attendance implements OnInit, OnDestroy, OnChanges {
   }
 
   ngOnChanges(changes: SimpleChanges): void {
+    if (changes['active'] && !changes['active'].firstChange && !this.active) {
+      this.stopQRScanner();
+      this.clearQRImagePreview();
+      this.stopFaceCamera();
+    }
     if (
       changes['active'] &&
       !changes['active'].firstChange &&

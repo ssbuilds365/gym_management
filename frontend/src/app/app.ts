@@ -143,8 +143,7 @@ export class App implements OnInit, OnDestroy {
     {
       title: 'SYSTEM',
       items: [
-        { name: 'Settings', icon: '⚙' },
-        { name: 'Recycle Bin', icon: '▣' }
+        { name: 'Settings', icon: '⚙' }
       ]
     }
   ];
@@ -177,8 +176,7 @@ export class App implements OnInit, OnDestroy {
         {
           title: 'SYSTEM',
           items: [
-            { name: 'Settings', icon: '⚙' },
-            { name: 'Recycle Bin', icon: '▣' }
+            { name: 'Settings', icon: '⚙' }
           ]
         }
       ];
@@ -208,8 +206,7 @@ export class App implements OnInit, OnDestroy {
       {
         title: 'SYSTEM',
         items: [
-          { name: 'Settings', icon: '⚙' },
-          { name: 'Recycle Bin', icon: '▣' }
+          { name: 'Settings', icon: '⚙' }
         ]
       }
     ];
@@ -405,8 +402,7 @@ export class App implements OnInit, OnDestroy {
       '/trainers': 'Trainers',
       '/staff': 'Staff',
       '/reports': 'Reports & Analytics',
-      '/settings': 'Settings',
-      '/recycle-bin': 'Recycle Bin'
+      '/settings': 'Settings'
     };
     return names[path] || 'Dashboard';
   }
@@ -546,8 +542,7 @@ export class App implements OnInit, OnDestroy {
       Trainers: '/trainers',
       Staff: '/staff',
       'Reports & Analytics': '/reports',
-      Settings: '/settings',
-      'Recycle Bin': '/recycle-bin'
+      Settings: '/settings'
     };
     if (gymRoutes[name]) {
       const targetUrl = gymRoutes[name].split('?')[0];

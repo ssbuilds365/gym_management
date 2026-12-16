@@ -57,8 +57,6 @@ router.get('/import/template', protectOwner, memberImport.downloadMemberImportTe
 router.get('/import/history', protectOwner, memberImport.getMemberImportHistory);
 router.get('/import/history/:batchId', protectOwner, memberImport.getMemberImportBatch);
 router.get('/import/history/:batchId/report', protectOwner, memberImport.downloadMemberImportReport);
-router.get('/import/history/:batchId/delete-preview', protectOwner, memberImport.previewMemberImportDeletion);
-router.post('/import/history/:batchId/delete', protectOwner, memberImport.deleteImportedMembers);
 
 router.post('/', protectOwner, createMember);
 
