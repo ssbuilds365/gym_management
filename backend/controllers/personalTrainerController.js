@@ -405,6 +405,7 @@ const getDueTrainerSessionReminders = async (req, business, now) => {
     }
   }
 
+  
   const sessions = await TrainerSession.find({
     ...scope,
     status: 'Scheduled',
