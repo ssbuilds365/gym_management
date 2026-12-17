@@ -60,6 +60,13 @@ describe('Members face biometric actions', () => {
     expect(component.members[0].biometricStatus).toBe('NotRegistered');
     expect(fixture.nativeElement.textContent).toContain('Face Not Registered');
     expect(fixture.nativeElement.textContent).toContain('Register Face');
+
+    const row = fixture.nativeElement.querySelector('.member-data-row') as HTMLTableRowElement;
+    expect(row.querySelector('[data-label="Face biometric"]')).toBeNull();
+    expect(row.querySelector('.member-actions-menu .face-menu-status')?.textContent)
+      .toContain('Face Not Registered');
+    expect(row.querySelector('.member-actions-menu .face-enrollment-action')?.textContent)
+      .toContain('Register Face');
   });
 
   it('shows update and removal actions for a backend-registered member', () => {
@@ -73,12 +80,16 @@ describe('Members face biometric actions', () => {
     fixture.detectChanges();
 
     expect(component.members[0].biometricStatus).toBe('Registered');
-    expect(fixture.nativeElement.textContent).toContain('Face Registered');
+    expect(fixture.nativeElement.querySelector('.face-menu-status')?.textContent)
+      .toContain('Registered');
     expect(fixture.nativeElement.textContent).toContain('Update Face');
     expect(fixture.nativeElement.textContent).toContain('Remove Face');
 
-    const updateButton = Array.from(fixture.nativeElement.querySelectorAll('button'))
-      .find((button: any) => button.textContent.trim() === 'Update Face') as HTMLButtonElement;
+    (fixture.nativeElement.querySelector('.member-actions-toggle') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    const updateButton = fixture.nativeElement.querySelector(
+      '.member-actions-menu.open .face-enrollment-action'
+    ) as HTMLButtonElement;
     updateButton.click();
     fixture.detectChanges();
 

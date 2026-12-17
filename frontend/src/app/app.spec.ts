@@ -1,5 +1,5 @@
 import { TestBed } from '@angular/core/testing';
-import { provideRouter } from '@angular/router';
+import { Router, provideRouter } from '@angular/router';
 import { BehaviorSubject, of, Subject } from 'rxjs';
 import { App, isPublicFeedbackUrl } from './app';
 import { AuthService } from './services/auth';
@@ -138,6 +138,20 @@ describe('App', () => {
 
     expect(fixture.nativeElement.textContent).not.toContain('Subscription Status');
     expect(fixture.nativeElement.textContent).not.toContain('View Subscription');
+  });
+
+  it('routes Gym Owner member-card renewal requests to the existing Dashboard renewal flow', () => {
+    const fixture = TestBed.createComponent(App);
+    const app = fixture.componentInstance;
+    vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
+    app.selectedMenu = 'Members';
+
+    const member = { _id: 'member-1', fullName: 'Alex Member' };
+    app.handleLazyOwnerEvent({ name: 'membershipRenewalRequested', value: member });
+
+    expect(app.membershipRenewalRequest?.member).toBe(member);
+    expect(app.membershipRenewalRequest?.requestId).toBeTruthy();
+    expect(app.selectedMenu).toBe('Dashboard');
   });
 
   it('opens WhatsApp with a personalized message for a valid Indian number', () => {

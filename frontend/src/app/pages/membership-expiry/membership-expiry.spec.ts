@@ -116,6 +116,29 @@ describe('MembershipExpiry', () => {
     expect(selected).toHaveBeenCalledWith(member);
   });
 
+  it('opens the existing owner renewal workflow for a Members card request', () => {
+    fixture.componentRef.setInput('renewalRequest', {
+      requestId: 'owner-renewal-1',
+      member: {
+        _id: 'member-card-1',
+        fullName: 'Alex Member',
+        phone: '+91 98765 43210',
+        membership: {
+          endDate: '2026-03-02',
+          planPrice: 125,
+          planId: { _id: 'plan-1', planName: 'Monthly', price: 100 }
+        }
+      }
+    });
+    fixture.detectChanges();
+
+    expect(component.showRenewal).toBe(true);
+    expect(component.selectedMember?.memberId).toBe('member-card-1');
+    expect(component.selectedMember?.planName).toBe('Monthly');
+    expect(component.renewalStartDate).toBe('2026-03-03');
+    expect(membershipPlans.getPlans).toHaveBeenCalledOnce();
+  });
+
   it('renews through the existing pending-membership workflow and refreshes the dashboard', () => {
     component.openRenewal(member);
     component.selectedPlanId = 'plan-1';

@@ -151,6 +151,7 @@ export class LazyOwnerFeature implements OnChanges, OnDestroy {
       if (!emitter || typeof (emitter as any).subscribe !== 'function') continue;
       if (![
         'conversionSubmitted',
+        'membershipRenewalRequested',
         'memberRegistrationRequested',
         'memberConversionCompleted',
         'businessUpdated',

@@ -64,6 +64,8 @@ export class App implements OnInit, OnDestroy {
   birthdaysError = '';
   birthdayActionError = '';
   memberToFocus: ExpiringMember | null = null;
+  membershipRenewalRequest: { requestId: string; member: any } | null = null;
+  private membershipRenewalRequestSequence = 0;
   memberRegistrationRequest: any = null;
   memberConversionSubmission: any = null;
   memberConversionResult: any = null;
@@ -470,6 +472,7 @@ export class App implements OnInit, OnDestroy {
     this.businessName = this.appName;
     this.businessLogoUrl = '';
     this.selectedMenu = 'Dashboard';
+    this.membershipRenewalRequest = null;
 
     this.mobileMenuOpen = false;
     this.sessionWarning = false;
@@ -613,6 +616,15 @@ export class App implements OnInit, OnDestroy {
         break;
       case 'memberSelected':
         this.openMemberFromExpiry(event.value as ExpiringMember);
+        break;
+      case 'membershipRenewalRequested':
+        if (this.businessType !== 'Personal Trainer') {
+          this.membershipRenewalRequest = {
+            requestId: `member-renewal-${++this.membershipRenewalRequestSequence}`,
+            member: event.value
+          };
+          this.selectMenu('Dashboard');
+        }
         break;
     }
   }

@@ -1226,6 +1226,32 @@ table {
   display: none;
 }
 
+.member-card-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.member-card-renew {
+  min-height: 36px;
+  margin: 0;
+  padding: 8px 12px;
+  border: 1px solid #6b2029;
+  border-radius: 7px;
+  background: #3a151a;
+  color: #ff7b84;
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+
+  &:hover {
+    border-color: #ed2635;
+    background: #ed2635;
+    color: #fff;
+  }
+}
+
 .member-actions-menu {
   position: relative;
 }
@@ -1269,6 +1295,21 @@ table {
   min-height: 40px;
   margin: 0;
   text-align: left;
+}
+
+.face-menu-status {
+  display: grid;
+  gap: 4px;
+  padding: 8px 9px;
+  border-top: 1px solid #404040;
+  color: #f5f5f5;
+  font-size: 12px;
+  line-height: 1.4;
+
+  small {
+    color: #999;
+    font-size: 11px;
+  }
 }
 
 .pagination {
@@ -1464,7 +1505,7 @@ table {
   .responsive-members .table-card .table-responsive tbody tr.member-data-row {
     position: relative;
     display: grid;
-    grid-template-columns: 22px minmax(0, 1fr) 34px;
+    grid-template-columns: 22px minmax(0, 1fr);
     grid-auto-rows: min-content;
     align-items: start;
     gap: 9px 8px;
@@ -1533,12 +1574,12 @@ table {
 
   .responsive-members .table-card .member-data-row > td:nth-child(3) {
     grid-column: 2 / -1;
-    grid-row: 2;
+    grid-row: 3;
   }
 
   .responsive-members .table-card .member-data-row > td:nth-child(4) {
     grid-column: 2 / -1;
-    grid-row: 3;
+    grid-row: 4;
   }
 
   .responsive-members .member-phone-link {
@@ -1555,50 +1596,55 @@ table {
 
   .responsive-members .table-card .member-data-row > td:nth-child(5) {
     grid-column: 2 / -1;
-    grid-row: 4;
+    grid-row: 5;
   }
 
   .responsive-members .table-card .member-data-row > td:nth-child(6) {
     grid-column: 2 / -1;
-    grid-row: 5;
+    grid-row: 6;
   }
 
   .responsive-members .table-card .member-data-row > td:nth-child(7) {
     grid-column: 2 / -1;
-    grid-row: 6;
+    grid-row: 7;
   }
 
   .responsive-members .table-card .member-data-row > td:nth-child(8) {
     grid-column: 2 / -1;
-    grid-row: 7;
+    grid-row: 8;
   }
 
   .responsive-members .table-card .member-data-row > td:nth-child(9) {
     grid-column: 2 / -1;
-    grid-row: 8;
-  }
-
-  .responsive-members .table-card .member-data-row > td:nth-child(10) {
-    grid-column: 2 / -1;
     grid-row: 9;
   }
 
-  .responsive-members .table-card .member-data-row > td:nth-child(11) {
+  .responsive-members .table-card .member-data-row > td:nth-child(10) {
     grid-column: 2 / -1;
     grid-row: 10;
   }
 
   .responsive-members .table-card .member-data-row > td.member-actions-cell {
-    grid-column: 3;
-    grid-row: 1;
-    justify-self: end;
+    grid-column: 2 / -1;
+    grid-row: 2;
   }
 
-  .responsive-members .table-card .member-data-row .face-row-actions {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
-    margin-top: 8px;
+  .responsive-members .member-card-actions {
+    justify-content: space-between;
+    width: 100%;
+  }
+
+  .responsive-members .member-card-renew {
+    min-height: 40px;
+    padding: 8px 14px;
+  }
+
+  .responsive-members .member-actions-menu {
+    margin-left: auto;
+  }
+
+  .responsive-members .member-actions-menu.open .actions {
+    max-width: calc(100vw - 24px);
   }
 
   .responsive-members .empty-member-row,

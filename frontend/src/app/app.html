@@ -496,6 +496,7 @@
       <app-lazy-owner-feature
         featureName="Membership Expiry"
         [active]="selectedMenu === 'Dashboard'"
+        [inputs]="{ renewalRequest: membershipRenewalRequest }"
         (events)="handleLazyOwnerEvent($event)">
       </app-lazy-owner-feature>
 

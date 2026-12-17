@@ -119,6 +119,9 @@ describe('Members', () => {
 
     const membersPage = fixture.nativeElement.querySelector('.members-page') as HTMLElement;
     const row = fixture.nativeElement.querySelector('.member-data-row') as HTMLTableRowElement;
+    const ownerRenewalRequested = vi.fn();
+    const openRenewal = vi.spyOn(component, 'openRenewal').mockImplementation(() => {});
+    component.membershipRenewalRequested.subscribe(ownerRenewalRequested);
     expect(membersPage.classList.contains('responsive-members')).toBe(true);
     expect(membersPage.classList.contains('owner-members')).toBe(true);
     expect(row.querySelector('.member-actions-menu')).not.toBeNull();
@@ -126,7 +129,10 @@ describe('Members', () => {
     expect((row.querySelector('.member-phone-link') as HTMLAnchorElement).getAttribute('href'))
       .toBe('tel:1234567890');
     expect(row.querySelector('.financial-btn')).not.toBeNull();
-    expect(row.querySelector('.renew-btn')).toBeNull();
+    expect(row.querySelector('.member-card-renew')?.textContent?.trim()).toBe('Renew Plan');
+    expect(row.querySelector('.member-actions-menu .renew-btn')).toBeNull();
+    (row.querySelector('.member-card-renew') as HTMLButtonElement).click();
+    expect(ownerRenewalRequested).toHaveBeenCalledWith(member);
 
     component.toggleMemberActions(member._id);
     expect(component.openMemberActionsId).toBe(member._id);
@@ -141,7 +147,11 @@ describe('Members', () => {
     expect((row.querySelector('.member-phone-link') as HTMLAnchorElement).getAttribute('href'))
       .toBe('tel:1234567890');
     expect(row.querySelector('.financial-btn')).toBeNull();
-    expect(row.querySelector('.renew-btn')).not.toBeNull();
+    expect(row.querySelector('.member-card-renew')?.textContent?.trim()).toBe('Renew Plan');
+    expect(row.querySelector('.member-actions-menu .renew-btn')).toBeNull();
+    (row.querySelector('.member-card-renew') as HTMLButtonElement).click();
+    expect(openRenewal).toHaveBeenCalledWith(member);
+    expect(ownerRenewalRequested).toHaveBeenCalledTimes(1);
   });
 
   it('closes outside clicks and switches the open menu for both roles', () => {

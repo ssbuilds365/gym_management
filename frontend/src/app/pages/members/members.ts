@@ -56,6 +56,7 @@ export class Members implements OnInit, OnChanges, OnDestroy {
   @Input() conversionResult: any = null;
   @Input() businessType: string = 'Gym';
   @Output() conversionSubmitted = new EventEmitter<any>();
+  @Output() membershipRenewalRequested = new EventEmitter<any>();
   private handledRegistrationRequestId = '';
   private handledConversionResultId = '';
   registrationMemberId = '';
@@ -2006,6 +2007,11 @@ totalDueAmount = 0;
         }
       });
     }
+  }
+
+  requestMembershipRenewal(member: any): void {
+    if (this.businessType === 'Personal Trainer') return;
+    this.membershipRenewalRequested.emit(member);
   }
 
   closeRenewal(): void {

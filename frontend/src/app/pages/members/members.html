@@ -277,7 +277,6 @@
                         <th>EXPIRY DATE</th>
                         <th>PAYMENT</th>
                         <th>STATUS</th>
-                        <th>FACE BIOMETRIC</th>
                         <th>ACTIONS</th>
                     </tr>
                 </thead>
@@ -346,83 +345,93 @@
                             </span>
                         </td>
 
-                        <td data-label="Face biometric">
-                            <span class="face-status"
-                                [ngClass]="member.biometricStatus?.toLowerCase() || 'loading'"
-                                [title]="member.biometricStatusError || ''">
-                                {{
-                                  member.biometricStatusLoading ? 'Checking…' :
-                                  member.biometricStatus === 'Registered' ? 'Face Registered' :
-                                  member.biometricStatus === 'NotRegistered' ? 'Face Not Registered' :
-                                  member.biometricStatus === 'MigrationRequired' ? 'Re-enrollment required' :
-                                  'Status unavailable'
-                                }}
-                            </span>
-                            <small *ngIf="member.biometricStatus === 'Registered' && member.biometricRegisteredAt">
-                                {{ member.biometricRegisteredAt | date:'dd MMM yyyy' }}
-                            </small>
-                            <button type="button" class="history-btn" *ngIf="member.biometricStatus === 'Unavailable'"
-                                (click)="loadFaceStatus(member._id)">Retry status</button>
-                            <div class="face-row-actions">
-                                <button type="button" class="history-btn"
-                                    *ngIf="['NotRegistered', 'MigrationRequired'].includes(member.biometricStatus)"
-                                    (click)="openFaceEnrollment(member)" [disabled]="member.status !== 'Active'"
-                                    title="Face registration requires an active member">
-                                    {{ member.biometricStatus === 'MigrationRequired' ? 'Re-enroll Face' : 'Register Face' }}
-                                </button>
-                                <button type="button" class="history-btn"
-                                    *ngIf="member.biometricStatus === 'Registered'"
-                                    (click)="openFaceEnrollment(member)" [disabled]="member.status !== 'Active'"
-                                    title="Face registration requires an active member">Update Face</button>
-                                <button type="button" class="delete-btn"
-                                    *ngIf="member.biometricStatus === 'Registered'"
-                                    (click)="removeFaceForMember(member)"
-                                    [disabled]="faceRemovingMemberId === member._id">
-                                    {{ faceRemovingMemberId === member._id ? 'Removing…' : 'Remove Face' }}
-                                </button>
-                            </div>
-                        </td>
-
-                        <!-- Actions -->
-                        <!-- Actions -->
                         <td class="member-actions-cell">
-                            <div class="member-actions-menu"
-                                [class.open]="openMemberActionsId === member._id">
-                                <button type="button" class="member-actions-toggle"
-                                    [attr.aria-expanded]="openMemberActionsId === member._id"
-                                    [attr.aria-label]="'Actions for ' + member.fullName"
-                                    (click)="toggleMemberActions(member._id, $event)">
-                                    <span aria-hidden="true">⋮</span>
+                            <div class="member-card-actions">
+                                <button type="button" class="renew-btn member-card-renew"
+                                    *ngIf="businessType === 'Personal Trainer'"
+                                    (click)="openRenewal(member)">
+                                    Renew Plan
                                 </button>
-                                <div class="actions"
-                                    [style.top.px]="openMemberActionsId === member._id ? memberActionsPosition?.top : null"
-                                    [style.left.px]="openMemberActionsId === member._id ? memberActionsPosition?.left : null">
-
-                                    <button type="button" class="history-btn" (click)="closeMemberActions(); openMembershipHistory(member)">
-                                        History
+                                <button type="button" class="renew-btn member-card-renew"
+                                    *ngIf="businessType !== 'Personal Trainer'"
+                                    (click)="requestMembershipRenewal(member)">
+                                    Renew Plan
+                                </button>
+                                <div class="member-actions-menu"
+                                    [class.open]="openMemberActionsId === member._id">
+                                    <button type="button" class="member-actions-toggle"
+                                        [attr.aria-expanded]="openMemberActionsId === member._id"
+                                        [attr.aria-label]="'Actions for ' + member.fullName"
+                                        (click)="toggleMemberActions(member._id, $event)">
+                                        <span aria-hidden="true">⋮</span>
                                     </button>
+                                    <div class="actions"
+                                        [style.top.px]="openMemberActionsId === member._id ? memberActionsPosition?.top : null"
+                                        [style.left.px]="openMemberActionsId === member._id ? memberActionsPosition?.left : null">
 
-                                    <button type="button" class="financial-btn" *ngIf="businessType !== 'Personal Trainer'" (click)="closeMemberActions(); openFinancialDetails(member)">
-                                        Financial Details
-                                    </button>
+                                        <button type="button" class="history-btn" (click)="closeMemberActions(); openMembershipHistory(member)">
+                                            History
+                                        </button>
 
-                                    <button type="button" class="renew-btn" *ngIf="businessType === 'Personal Trainer'" (click)="closeMemberActions(); openRenewal(member)">
-                                        Renew Plan
-                                    </button>
+                                        <button type="button" class="financial-btn" *ngIf="businessType !== 'Personal Trainer'" (click)="closeMemberActions(); openFinancialDetails(member)">
+                                            Financial Details
+                                        </button>
 
-                                    <button type="button" class="edit-btn" (click)="closeMemberActions(); openEditForm(member)">
-                                        Edit
-                                    </button>
+                                        <button type="button" class="edit-btn" (click)="closeMemberActions(); openEditForm(member)">
+                                            Edit
+                                        </button>
 
-                                    <button type="button" class="delete-btn" (click)="closeMemberActions(); deleteMember(member)"
-                                        [disabled]="deletingMemberId === member._id">
-                                        {{ deletingMemberId === member._id ? 'Deleting…' : 'Delete Permanently' }}
-                                    </button>
+                                        <button type="button" class="delete-btn" (click)="closeMemberActions(); deleteMember(member)"
+                                            [disabled]="deletingMemberId === member._id">
+                                            {{ deletingMemberId === member._id ? 'Deleting…' : 'Delete Permanently' }}
+                                        </button>
 
-                                    <button type="button" class="qr-btn" (click)="closeMemberActions(); generateQR(member)">
-                                        Generate QR
-                                    </button>
+                                        <button type="button" class="qr-btn" (click)="closeMemberActions(); generateQR(member)">
+                                            Generate QR
+                                        </button>
 
+                                        <div class="face-menu-status" role="status">
+                                            <strong>Face Biometric</strong>
+                                            <span class="face-status"
+                                                [ngClass]="member.biometricStatus?.toLowerCase() || 'loading'"
+                                                [title]="member.biometricStatusError || ''">
+                                                {{
+                                                  member.biometricStatusLoading ? 'Checking…' :
+                                                  member.biometricStatus === 'Registered' ? 'Registered' :
+                                                  member.biometricStatus === 'NotRegistered' ? 'Face Not Registered' :
+                                                  member.biometricStatus === 'MigrationRequired' ? 'Re-enrollment required' :
+                                                  'Status unavailable'
+                                                }}
+                                            </span>
+                                            <small *ngIf="member.biometricStatus === 'Registered' && member.biometricRegisteredAt">
+                                                Registered {{ member.biometricRegisteredAt | date:'dd MMM yyyy' }}
+                                            </small>
+                                        </div>
+                                        <button type="button" class="history-btn"
+                                            *ngIf="member.biometricStatus === 'Unavailable'"
+                                            (click)="closeMemberActions(); loadFaceStatus(member._id)">
+                                            Retry status
+                                        </button>
+
+                                        <button type="button" class="history-btn face-enrollment-action"
+                                            *ngIf="['NotRegistered', 'MigrationRequired'].includes(member.biometricStatus)"
+                                            (click)="closeMemberActions(); openFaceEnrollment(member)"
+                                            [disabled]="member.status !== 'Active'"
+                                            title="Face registration requires an active member">
+                                            {{ member.biometricStatus === 'MigrationRequired' ? 'Re-enroll Face' : 'Register Face' }}
+                                        </button>
+                                        <button type="button" class="history-btn face-enrollment-action"
+                                            *ngIf="member.biometricStatus === 'Registered'"
+                                            (click)="closeMemberActions(); openFaceEnrollment(member)"
+                                            [disabled]="member.status !== 'Active'"
+                                            title="Face registration requires an active member">Update Face</button>
+                                        <button type="button" class="delete-btn"
+                                            *ngIf="member.biometricStatus === 'Registered'"
+                                            (click)="closeMemberActions(); removeFaceForMember(member)"
+                                            [disabled]="faceRemovingMemberId === member._id">
+                                            {{ faceRemovingMemberId === member._id ? 'Removing…' : 'Remove Face' }}
+                                        </button>
+                                    </div>
                                 </div>
                             </div>
                         </td>
@@ -430,7 +439,7 @@
                     </tr>
 
                     <tr *ngIf="!loading && members.length === 0" class="empty-member-row">
-                        <td colspan="12" class="empty-state">
+                        <td colspan="11" class="empty-state">
                             No members found. Add your first member!
                         </td>
                     </tr>

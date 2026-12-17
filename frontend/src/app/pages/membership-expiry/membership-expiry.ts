@@ -3,9 +3,12 @@ import {
   ChangeDetectorRef,
   Component,
   EventEmitter,
+  Input,
+  OnChanges,
   OnDestroy,
   OnInit,
-  Output
+  Output,
+  SimpleChanges
 } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { finalize, Subscription } from 'rxjs';
@@ -43,8 +46,9 @@ interface MembershipPlan {
   templateUrl: './membership-expiry.html',
   styleUrl: './membership-expiry.scss'
 })
-export class MembershipExpiry implements OnInit, OnDestroy {
+export class MembershipExpiry implements OnChanges, OnInit, OnDestroy {
   @Output() memberSelected = new EventEmitter<ExpiringMember>();
+  @Input() renewalRequest: { requestId: string; member: any } | null = null;
 
   expiringNext7DaysCount = 0;
   expiringTodayCount = 0;
@@ -82,12 +86,25 @@ export class MembershipExpiry implements OnInit, OnDestroy {
   private plansRequest?: Subscription;
   private refreshSubscription?: Subscription;
   private searchTimer?: ReturnType<typeof setTimeout>;
+  private pendingRenewalRequest: { requestId: string; member: any } | null = null;
+  private handledRenewalRequestId = '';
 
   constructor(
     private readonly dashboard: DashboardService,
     private readonly membershipPlans: MembershipPlanService,
     private readonly changeDetector: ChangeDetectorRef
   ) {}
+
+  ngOnChanges(changes: SimpleChanges): void {
+    if (
+      !changes['renewalRequest'] ||
+      !this.renewalRequest ||
+      this.renewalRequest.requestId === this.handledRenewalRequestId
+    ) return;
+
+    this.pendingRenewalRequest = this.renewalRequest;
+    this.openPendingRenewalRequest();
+  }
 
   ngOnInit(): void {
     this.refreshSubscription = this.dashboard.refreshRequested$.subscribe(() => {
@@ -141,13 +158,82 @@ export class MembershipExpiry implements OnInit, OnDestroy {
             this.total = response.pagination?.total || 0;
             this.totalPages = response.pagination?.totalPages || 0;
           }
+          this.openPendingRenewalRequest();
         },
         error: error => {
           console.error('Membership expiry loading error:', error);
           this.errorMessage =
             error.error?.message || 'Unable to load membership expiry information.';
+          this.todayDate = this.todayDate || this.getBusinessToday();
+          this.openPendingRenewalRequest();
         }
       });
+  }
+
+  private openPendingRenewalRequest(): void {
+    if (!this.pendingRenewalRequest || !this.todayDate) return;
+
+    const request = this.pendingRenewalRequest;
+    this.pendingRenewalRequest = null;
+    this.handledRenewalRequestId = request.requestId;
+    if (!request.member?._id) {
+      this.renewalError = 'Unable to identify this member for renewal.';
+      this.showRenewal = true;
+      return;
+    }
+
+    const membership = request.member.membership || {};
+    const plan = membership.planId && typeof membership.planId === 'object'
+      ? membership.planId
+      : null;
+    const endDate = String(membership.endDate || '');
+    const hasEndDate = Boolean(membership.endDateLocal || endDate);
+    const endDateLocal = String(
+      membership.endDateLocal ||
+      (endDate
+        ? (/^\d{4}-\d{2}-\d{2}$/.test(endDate)
+          ? endDate
+          : this.formatBusinessDate(endDate))
+        : this.todayDate)
+    );
+    const remainingDays = hasEndDate
+      ? Math.round((
+          new Date(`${endDateLocal}T00:00:00.000Z`).getTime() -
+          new Date(`${this.todayDate}T00:00:00.000Z`).getTime()
+        ) / 86_400_000)
+      : -1;
+    const planPrice = membership.planPrice ?? plan?.price;
+    const expiringMember: ExpiringMember = {
+      memberId: String(request.member._id),
+      membershipId: String(membership._id || ''),
+      fullName: String(request.member.fullName || 'Member'),
+      phone: String(request.member.phone || ''),
+      planName: String(plan?.planName || membership.planName || ''),
+      planId: String(plan?._id || membership.planId || ''),
+      startDate: String(membership.startDate || ''),
+      endDate: endDate || endDateLocal,
+      endDateLocal,
+      remainingDays,
+      status: remainingDays < 0 ? 'expired' : remainingDays === 0 ? 'today' : 'expiringSoon',
+      ...(typeof planPrice === 'number' ? { planPrice } : {})
+    };
+
+    this.openRenewal(expiringMember);
+  }
+
+  private getBusinessToday(): string {
+    return this.formatBusinessDate(new Date());
+  }
+
+  private formatBusinessDate(value: string | Date): string {
+    const parts = new Intl.DateTimeFormat('en', {
+      timeZone: this.timeZone || 'Asia/Kolkata',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit'
+    }).formatToParts(value instanceof Date ? value : new Date(value));
+    const part = (type: string) => parts.find(item => item.type === type)?.value || '';
+    return `${part('year')}-${part('month')}-${part('day')}`;
   }
 
   openAll(): void {
