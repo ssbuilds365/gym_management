@@ -49,7 +49,12 @@ export class PersonalTrainerReminders {
   }
 
   openWhatsAppReminder(session: any, timeZone = 'Asia/Kolkata'): Observable<any> {
-    const url = buildSessionReminderWhatsAppUrl(session, timeZone);
+    let url: string;
+    try {
+      url = buildSessionReminderWhatsAppUrl(session, timeZone);
+    } catch (error) {
+      return throwError(() => error);
+    }
     const popup = window.open('about:blank', '_blank');
     if (!popup) {
       return throwError(() => new Error('WhatsApp could not be opened. Allow pop-ups and try again.'));

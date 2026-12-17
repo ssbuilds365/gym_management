@@ -55,7 +55,7 @@ describe('PersonalTrainerReminders', () => {
       reminderStatus?: string;
     } = {
       _id: 'session-one',
-      startAt: '2026-12-05T01:00:00.000Z',
+      startAt: new Date(Date.now() + 5 * 60_000).toISOString(),
       client: { fullName: 'Praveen', phone: '9876543210' }
     };
 
@@ -65,5 +65,26 @@ describe('PersonalTrainerReminders', () => {
     expect(popup.location.href).toContain('https://wa.me/919876543210?text=');
     expect(session.reminderStatus).toBe('WhatsApp Opened');
     expect(popup.close).not.toHaveBeenCalled();
+  });
+
+  it('does not open WhatsApp for a session that has already started', () => {
+    const open = vi.spyOn(window, 'open');
+    const service = {
+      markSessionReminderOpened: vi.fn()
+    };
+    const reminders = new PersonalTrainerReminders(service as unknown as PersonalTrainerService);
+    const onError = vi.fn();
+
+    reminders.openWhatsAppReminder({
+      _id: 'past-session',
+      startAt: '2000-01-01T00:00:00.000Z',
+      client: { fullName: 'Praveen', phone: '9876543210' }
+    }).subscribe({ error: onError });
+
+    expect(onError).toHaveBeenCalledWith(expect.objectContaining({
+      message: 'Session reminders are available only before the session starts.'
+    }));
+    expect(open).not.toHaveBeenCalled();
+    expect(service.markSessionReminderOpened).not.toHaveBeenCalled();
   });
 });

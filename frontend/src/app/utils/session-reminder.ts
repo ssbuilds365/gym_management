@@ -27,13 +27,21 @@ export const buildSessionReminderWhatsAppUrl = (
   now = new Date()
 ): string => {
   const startAt = new Date(session.startAt);
-  const clientName = String(session.client?.fullName || 'there').trim();
-  const startTime = new Intl.DateTimeFormat('en-IN', {
+  const clientName = String(session.client?.fullName || '').trim() || 'there';
+  const minutesUntilStart = Math.ceil((startAt.getTime() - now.getTime()) / 60000);
+  if (Number.isNaN(startAt.getTime()) || minutesUntilStart <= 0) {
+    throw new Error('Session reminders are available only before the session starts.');
+  }
+  const startTime = new Intl.DateTimeFormat('en-US', {
     timeZone,
     hour: '2-digit',
     minute: '2-digit',
     hour12: true
   }).format(startAt);
+  const normalizedGender = String(session.client?.gender || '').trim().toLowerCase();
+  const genderTitle = normalizedGender === 'male'
+    ? 'Sir'
+    : normalizedGender === 'female' ? 'Mam' : '';
   const sessionDate = getDateParts(startAt, timeZone);
   const today = getDateParts(now, timeZone);
   const dateReference = sessionDate.year === today.year
@@ -47,9 +55,8 @@ export const buildSessionReminderWhatsAppUrl = (
       month: 'long',
       year: 'numeric'
     }).format(startAt)}`;
-  const minutesUntilStart = Math.max(1, Math.ceil((startAt.getTime() - now.getTime()) / 60000));
   const message = [
-    `Hi ${clientName}! 👋`,
+    `Hi ${clientName}${genderTitle ? ` ${genderTitle}` : ''} 👋`,
     '',
     'This is a friendly reminder from your personal trainer.',
     '',

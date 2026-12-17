@@ -209,7 +209,7 @@ const getTrainerSessionsForRange = async (req, business, from, to, options = {})
   };
   if (memberIds) scheduleFilter.memberId = { $in: memberIds };
   const schedules = await TrainerSessionSchedule.find(scheduleFilter)
-    .populate('memberId', 'fullName phone memberId')
+    .populate('memberId', 'fullName phone memberId gender')
     .lean();
   const schedulesById = new Map(schedules.map(schedule => [String(schedule._id), schedule]));
   const sessionFilter = {
@@ -221,7 +221,7 @@ const getTrainerSessionsForRange = async (req, business, from, to, options = {})
     sessionFilter.status = { $in: options.includeStatuses };
   }
   const storedSessions = await TrainerSession.find(sessionFilter)
-    .populate('memberId', 'fullName phone memberId')
+    .populate('memberId', 'fullName phone memberId gender')
     .sort({ startAt: 1 })
     .lean();
 
@@ -233,7 +233,7 @@ const getTrainerSessionsForRange = async (req, business, from, to, options = {})
   if (memberIds) exceptionFilter.memberId = { $in: memberIds };
   const exceptions = schedules.length
     ? await TrainerSession.find(exceptionFilter)
-      .populate('memberId', 'fullName phone memberId')
+      .populate('memberId', 'fullName phone memberId gender')
       .lean()
     : [];
   const results = new Map();
@@ -331,7 +331,8 @@ const serializeSession = session => {
       _id: member._id,
       fullName: member.fullName,
       phone: member.phone,
-      memberId: member.memberId
+      memberId: member.memberId,
+      gender: member.gender
     } : null
   };
 };
@@ -375,7 +376,7 @@ const getDueTrainerSessionReminders = async (req, business, now) => {
     status: 'Active',
     startDate: { $lte: toDate },
     $or: [{ endDate: '' }, { endDate: { $gte: fromDate } }]
-  }).populate('memberId', 'fullName phone memberId').lean();
+  }).populate('memberId', 'fullName phone memberId gender').lean();
 
   const virtualOccurrences = [];
   for (const schedule of schedules) {
@@ -408,7 +409,7 @@ const getDueTrainerSessionReminders = async (req, business, now) => {
     ...scope,
     status: 'Scheduled',
     startAt: { $gt: now, $lte: until }
-  }).populate('memberId', 'fullName phone memberId').sort({ startAt: 1 }).lean();
+  }).populate('memberId', 'fullName phone memberId gender').sort({ startAt: 1 }).lean();
   const exceptions = virtualOccurrences.length
     ? await TrainerSession.find({
       ...scope,
