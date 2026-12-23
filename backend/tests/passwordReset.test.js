@@ -1,9 +1,11 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const bcrypt = require('bcryptjs');
+const Owner = require('../models/Owner');
 const {
   PASSWORD_RESET_TTL_MS,
   hashResetToken,
+  validateResetPassword,
   requestPasswordReset,
   findValidPasswordReset,
   resetOwnerPassword
@@ -14,7 +16,10 @@ const {
   createPasswordResetEmail,
   sendPasswordResetEmail
 } = require('../services/passwordResetEmail');
-const { resetPassword: resetPasswordController } = require('../controllers/authController');
+const {
+  forgotPassword: forgotPasswordController,
+  resetPassword: resetPasswordController
+} = require('../controllers/authController');
 
 const smtp = {
   host: 'smtp.example.test',
@@ -37,8 +42,30 @@ const callResetPasswordController = async body => {
       return this;
     }
   };
+
   await resetPasswordController({ body }, response);
   return { statusCode, payload };
+};
+
+const callForgotPasswordController = async body => {
+  const res = {
+    statusCode: 200,
+    headers: {},
+    status(code) {
+      this.statusCode = code;
+      return this;
+    },
+    set(name, value) {
+      this.headers[name] = value;
+      return this;
+    },
+    json(payload) {
+      this.payload = payload;
+      return this;
+    }
+  };
+  await forgotPasswordController({ body }, res);
+  return res;
 };
 
 const createHarness = async () => {
@@ -184,6 +211,7 @@ test('forgot password stores only a hashed, expiring token and emails the reset 
   assert.equal(harness.records[0].tokenHash, hashResetToken(rawToken));
   assert.equal(harness.records[0].tokenHash.includes(rawToken), false);
   assert.equal(harness.records[0].expiresAt.getTime(), now.getTime() + PASSWORD_RESET_TTL_MS);
+  assert.equal(PASSWORD_RESET_TTL_MS, 30 * 60 * 1000);
 });
 
 test('unknown email receives the same generic service result without creating a token', async () => {
@@ -196,6 +224,21 @@ test('unknown email receives the same generic service result without creating a 
     ownerModel: harness.dependencies.ownerModel,
     resetTokenModel: harness.dependencies.resetTokenModel,
     emailSender: async () => { emailSent = true; }
+  });
+
+  test('forgot endpoint keeps an unknown-email response generic and returns a support reference', async t => {
+    t.mock.method(Owner, 'find', () => ({
+      select: () => ({
+        limit: async () => []
+      })
+    }));
+    const res = await callForgotPasswordController({ email: 'unknown@example.test' });
+
+    assert.equal(res.statusCode, 202);
+    assert.equal(res.payload.requestAccepted, true);
+    assert.equal(res.payload.requestId, res.headers['X-Request-ID']);
+    assert.match(res.payload.message, /If an account matches this email/);
+    assert.equal(res.payload.message.includes('sent successfully'), false);
   });
 
   assert.deepEqual(result, { success: true });
@@ -305,6 +348,27 @@ test('production reset links reject non-HTTPS frontend configuration before owne
   assert.equal(queriedOwners, false);
 });
 
+test('production reset links reject HTTPS localhost origins before owner lookup', async () => {
+  const harness = await createHarness();
+  let queriedOwners = false;
+  await assert.rejects(requestPasswordReset({
+    email: harness.owner.email,
+    smtp,
+    frontendUrl: 'https://localhost:4200',
+    nodeEnv: 'production',
+    ownerModel: {
+      find: () => {
+        queriedOwners = true;
+        throw new Error('owner lookup must not happen');
+      }
+    },
+    resetTokenModel: harness.dependencies.resetTokenModel,
+    emailSender: async () => {}
+  }), error => error.code === 'RESET_URL_INVALID');
+  assert.equal(queriedOwners, false);
+  assert.equal(harness.records.length, 0);
+});
+
 test('email failure invalidates the generated reset token and reports delivery failure', async () => {
   const harness = await createHarness();
   await assert.rejects(requestPasswordReset({
@@ -351,6 +415,28 @@ test('password reset rejects expired and reused tokens', async () => {
   }), null);
 });
 
+test('token validation is read-only and leaves a valid token usable', async () => {
+  const harness = await createHarness();
+  const token = 'c'.repeat(64);
+  const record = {
+    _id: 'valid-read-only',
+    ownerId: harness.owner._id,
+    tenantId: harness.owner.tenantId,
+    tokenHash: hashResetToken(token),
+    expiresAt: new Date(Date.now() + 30 * 60 * 1000),
+    usedAt: null
+  };
+  harness.records.push(record);
+
+  const validated = await findValidPasswordReset({
+    token,
+    resetTokenModel: harness.dependencies.resetTokenModel
+  });
+
+  assert.equal(validated, record);
+  assert.equal(record.usedAt, null);
+});
+
 test('valid reset changes password once and revokes sessions only for that owner', async () => {
   const harness = await createHarness();
   const rawToken = 'c'.repeat(64);
@@ -392,13 +478,18 @@ test('valid reset changes password once and revokes sessions only for that owner
 });
 
 test('reset email is branded and SMTP credentials remain transport-only', async () => {
+  const resetUrl = 'https://gym.example.test/reset-password?token=abc';
   const content = createPasswordResetEmail({
-    resetUrl: 'https://gym.example.test/reset-password?token=abc',
+    resetUrl,
     ownerName: '<Owner>'
   });
   assert.equal(content.subject, 'Reset Your SS Fitness Manager Password');
   assert.match(content.html, /SS FITNESS/);
-  assert.match(content.html, /15 minutes/);
+  assert.ok(content.html.includes(`href="${resetUrl}"`));
+  assert.ok(content.text.includes(resetUrl));
+  assert.match(content.html, /30 minutes/);
+  assert.match(content.text, /SS Builds365/);
+  assert.match(content.text, /valid for 30 minutes/);
   assert.match(content.html, /&lt;Owner&gt;/);
   assert.match(content.text, /ignore this email/);
 
@@ -418,6 +509,12 @@ test('reset email is branded and SMTP credentials remain transport-only', async 
         }
       };
     }
+  });
+
+  test('reset passwords require length and mixed character classes', () => {
+    assert.equal(validateResetPassword('NewPassword2!'), '');
+    assert.match(validateResetPassword('password123'), /uppercase and lowercase/);
+    assert.match(validateResetPassword('PasswordOnly!'), /uppercase and lowercase/);
   });
   assert.equal(transportConfig.secure, true);
   assert.equal(transportConfig.requireTLS, false);

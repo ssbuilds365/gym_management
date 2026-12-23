@@ -2,7 +2,7 @@ import { CommonModule } from '@angular/common';
 import { ChangeDetectorRef, Component, OnInit } from '@angular/core';
 import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
 import { ActivatedRoute, Router, RouterModule } from '@angular/router';
-import { finalize } from 'rxjs';
+import { finalize, timeout } from 'rxjs';
 import { AuthService } from '../../../services/auth';
 
 @Component({
@@ -30,16 +30,17 @@ export class ResetPassword implements OnInit {
     private readonly changeDetector: ChangeDetectorRef
   ) {
     this.form = formBuilder.nonNullable.group({
-      newPassword: ['', [Validators.required, Validators.minLength(8)]],
+      newPassword: ['', [
+        Validators.required,
+        Validators.minLength(8),
+        Validators.pattern(/^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[^A-Za-z0-9]).+$/)
+      ]],
       confirmPassword: ['', Validators.required]
     });
   }
 
   ngOnInit(): void {
     this.token = this.route.snapshot.queryParamMap.get('token') || '';
-    if (this.token && typeof window !== 'undefined') {
-      window.history.replaceState(window.history.state, '', '/reset-password');
-    }
     if (!this.token) {
       this.validating = false;
       this.errorMessage = 'This reset link is invalid or expired. Request a new link.';
@@ -47,7 +48,7 @@ export class ResetPassword implements OnInit {
     }
 
     this.auth.validateResetToken(this.token)
-      .pipe(finalize(() => {
+      .pipe(timeout({ first: 15000 }), finalize(() => {
         this.validating = false;
         this.changeDetector.markForCheck();
       }))
@@ -102,7 +103,7 @@ export class ResetPassword implements OnInit {
     this.auth.resetPassword({
       token: this.token,
       ...this.form.getRawValue()
-    }).pipe(finalize(() => {
+    }).pipe(timeout({ first: 20000 }), finalize(() => {
       this.loading = false;
       this.changeDetector.markForCheck();
     }))

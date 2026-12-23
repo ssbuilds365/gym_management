@@ -1,10 +1,20 @@
 import { CommonModule } from '@angular/common';
 import { ChangeDetectionStrategy, ChangeDetectorRef, Component, Input, OnDestroy, OnInit } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { MemberService } from '../../services/member';
+import { Subscription, timeout } from 'rxjs';
 import { PersonalTrainerService } from '../../services/personal-trainer';
-import { createWhatsAppUrl, normalizeIndianMobile } from '../../utils/whatsapp';
-import { Subscription } from 'rxjs';
+
+interface FeedbackSummary {
+  total: number;
+  averageRating: number;
+  ratingCounts: Record<string, number>;
+}
+
+const emptySummary = (): FeedbackSummary => ({
+  total: 0,
+  averageRating: 0,
+  ratingCounts: { '1': 0, '2': 0, '3': 0, '4': 0, '5': 0 }
+});
 
 @Component({
   selector: 'app-personal-trainer-feedback',
@@ -18,36 +28,48 @@ export class PersonalTrainerFeedback implements OnInit, OnDestroy {
   @Input() businessType = 'Personal Trainer';
 
   feedbackUrl = '';
+  qrDataUrl = '';
+  active = true;
   feedback: any[] = [];
-  members: any[] = [];
-  selected = new Set<string>();
+  summary = emptySummary();
+  ratingValues = [5, 4, 3, 2, 1];
+  selectedFeedback: any | null = null;
   search = '';
+  rating = 'all';
+  sort = 'newest';
   page = 1;
   limit = 20;
   totalPages = 1;
-  memberSearch = '';
-  sendOpen = false;
-  trainerName = '';
-  sendingMemberId = '';
   loading = false;
+  settingsLoading = false;
+  savingSettings = false;
   error = '';
   success = '';
   private searchTimer?: ReturnType<typeof setTimeout>;
+  private refreshTimer?: ReturnType<typeof setInterval>;
   private listRequest?: Subscription;
   private settingsRequest?: Subscription;
   private readonly actionRequests = new Subscription();
   private settingsLoaded = false;
   private listSequence = 0;
+  private destroyed = false;
 
   constructor(
     private service: PersonalTrainerService,
-    private memberService: MemberService,
     private changeDetector: ChangeDetectorRef
   ) {}
 
-  ngOnInit(): void { this.load(); }
+  ngOnInit(): void {
+    this.load();
+    this.refreshTimer = setInterval(() => {
+      if (!this.loading) this.load();
+    }, 60000);
+  }
+
   ngOnDestroy(): void {
+    this.destroyed = true;
     this.clearSearchTimer();
+    if (this.refreshTimer) clearInterval(this.refreshTimer);
     this.listRequest?.unsubscribe();
     this.settingsRequest?.unsubscribe();
     this.actionRequests.unsubscribe();
@@ -61,33 +83,64 @@ export class PersonalTrainerFeedback implements OnInit, OnDestroy {
     }, 250);
   }
 
+  onFilterChange(): void {
+    this.page = 1;
+    this.load();
+  }
+
   load(): void {
     this.loading = true;
     this.error = '';
     this.changeDetector.markForCheck();
     if (!this.settingsLoaded && !this.settingsRequest) {
-      this.settingsRequest = this.service.getFeedbackSettings().subscribe({
+      this.settingsLoading = true;
+      const request = this.service.getFeedbackSettings().pipe(
+        timeout({ first: 15000 })
+      ).subscribe({
         next: response => {
-          this.feedbackUrl = response.feedbackUrl || '';
+          this.settingsLoading = false;
+          if (response?.success !== true || typeof response.feedbackUrl !== 'string' || !response.feedbackUrl) {
+            this.feedbackUrl = '';
+            this.error = 'Feedback settings are unavailable. Refresh to try again.';
+            this.settingsRequest = undefined;
+            this.changeDetector.markForCheck();
+            return;
+          }
+          this.feedbackUrl = response.feedbackUrl;
+          this.active = response.active !== false;
           this.settingsLoaded = true;
           this.settingsRequest = undefined;
+          this.generateQrCode(this.feedbackUrl);
           this.changeDetector.markForCheck();
         },
         error: error => {
-          this.error = error.error?.message || 'Unable to load feedback URL';
+          this.settingsLoading = false;
+          this.error = error.error?.message || (
+            error.status === 0 || error.name === 'TimeoutError'
+              ? 'Feedback settings are unavailable. Check your connection and try again.'
+              : 'Unable to load feedback settings. Please try again.'
+          );
           this.settingsRequest = undefined;
           this.changeDetector.markForCheck();
         }
       });
+      this.settingsRequest = request.closed ? undefined : request;
     }
 
     const sequence = ++this.listSequence;
     this.listRequest?.unsubscribe();
-    this.listRequest = this.service.listFeedback(this.search, this.page, this.limit).subscribe({
+    this.listRequest = this.service.listFeedback(
+      this.search,
+      this.page,
+      this.limit,
+      this.rating,
+      this.sort
+    ).subscribe({
       next: response => {
         if (sequence !== this.listSequence) return;
         this.loading = false;
         this.feedback = response.feedback || [];
+        this.summary = response.summary || emptySummary();
         this.totalPages = response?.pagination?.totalPages || 1;
         this.changeDetector.markForCheck();
       },
@@ -116,6 +169,23 @@ export class PersonalTrainerFeedback implements OnInit, OnDestroy {
     this.searchTimer = undefined;
   }
 
+  private async generateQrCode(url: string): Promise<void> {
+    if (!url) {
+      this.qrDataUrl = '';
+      return;
+    }
+    try {
+      const QRCode = await import('qrcode');
+      const dataUrl = await QRCode.toDataURL(url, { width: 220, margin: 1 });
+      if (this.destroyed || this.feedbackUrl !== url) return;
+      this.qrDataUrl = dataUrl;
+      this.changeDetector.markForCheck();
+    } catch {
+      this.error = 'Unable to generate the feedback QR code';
+      this.changeDetector.markForCheck();
+    }
+  }
+
   copyUrl(): void {
     if (!this.feedbackUrl) {
       this.error = 'Feedback URL is not available yet';
@@ -126,101 +196,76 @@ export class PersonalTrainerFeedback implements OnInit, OnDestroy {
       return;
     }
     navigator.clipboard.writeText(this.feedbackUrl).then(() => {
-      this.success = 'Feedback URL copied';
+      this.success = 'Permanent feedback link copied';
       this.error = '';
+      this.changeDetector.markForCheck();
     }).catch(() => {
       this.error = 'Unable to copy the feedback URL';
+      this.changeDetector.markForCheck();
     });
   }
 
-  regenerate(): void {
-    this.actionRequests.add(this.service.regenerateFeedbackToken().subscribe({
-      next: response => {
-        this.feedbackUrl = response.feedbackUrl;
-        this.success = 'Feedback URL regenerated. Previous links are now invalid.';
-        this.error = '';
-        this.changeDetector.markForCheck();
-      },
-      error: error => {
-        this.error = error.error?.message || 'Unable to regenerate feedback URL';
-        this.changeDetector.markForCheck();
-      },
-    }));
-  }
-
-  openSend(): void {
-    this.sendOpen = true;
-    this.selected.clear();
-    this.memberSearch = '';
-    this.actionRequests.add(this.memberService.getAllMatchingMembers('', '').subscribe({
-      next: members => {
-        this.members = members;
-        this.changeDetector.markForCheck();
-      },
-      error: error => {
-        this.error = error.error?.message || 'Unable to load clients';
-        this.changeDetector.markForCheck();
-      }
-    }));
-  }
-
-  toggle(member: any): void {
-    this.selected.has(member._id) ? this.selected.delete(member._id) : this.selected.add(member._id);
-  }
-
-  selectAll(): void {
-    this.visibleMembers().forEach(member => this.selected.add(member._id));
-  }
-
-  clearSelection(): void { this.selected.clear(); }
-
-  visibleMembers(): any[] {
-    const query = this.memberSearch.trim().toLowerCase();
-    return this.members.filter(member => !query || member.fullName?.toLowerCase().includes(query) || member.phone?.includes(query));
-  }
-
-  sendViaWhatsApp(member: any): void {
-    if (!this.selected.has(member._id) || this.sendingMemberId) return;
-    if (!normalizeIndianMobile(member.phone)) {
-      this.error = 'This client does not have a valid WhatsApp mobile number';
+  shareOnWhatsApp(): void {
+    if (!this.feedbackUrl) {
+      this.error = 'Feedback URL is not available yet';
       return;
     }
-    const popup = window.open('about:blank', '_blank');
+    const message = [
+      'Hi! We would love to hear your feedback about your experience with us.',
+      '',
+      'Please take a moment to share your feedback using this link:',
+      '',
+      this.feedbackUrl,
+      '',
+      'Your feedback helps us improve our services. Thank you!'
+    ].join('\n');
+    const popup = window.open(`https://wa.me/?text=${encodeURIComponent(message)}`, '_blank');
     if (!popup) {
       this.error = 'Allow pop-ups to open WhatsApp';
+      this.changeDetector.markForCheck();
       return;
     }
     popup.opener = null;
     this.error = '';
-    this.sendingMemberId = member._id;
-    this.actionRequests.add(this.service.createMemberFeedbackLink(member._id).subscribe({
+  }
+
+  toggleCollection(): void {
+    if (this.savingSettings) return;
+    this.savingSettings = true;
+    this.actionRequests.add(this.service.updateFeedbackSettings(!this.active).subscribe({
       next: response => {
-        if (!response.feedbackUrl) {
-          popup.close();
-          this.sendingMemberId = '';
-          this.error = 'Feedback link was not returned by the server';
-          this.changeDetector.markForCheck();
-          return;
-        }
-        const serviceName = this.businessType === 'Personal Trainer' ? 'personal training service' : 'gym';
-        const message = `Hello! We value your feedback. Please take a moment to share your experience with our ${serviceName} using this link: ${response.feedbackUrl}. Thank you!`;
-        popup.location.href = createWhatsAppUrl(member.phone, message);
-        this.sendingMemberId = '';
+        this.active = response.active !== false;
+        this.savingSettings = false;
+        this.success = this.active
+          ? 'Feedback collection enabled'
+          : 'Feedback collection paused. Your link has not changed.';
+        this.error = '';
         this.changeDetector.markForCheck();
       },
       error: error => {
-        popup.close();
-        this.sendingMemberId = '';
-        this.error = error.error?.message || 'Unable to create a feedback link';
+        this.savingSettings = false;
+        this.error = error.error?.message || 'Unable to update feedback collection';
         this.changeDetector.markForCheck();
       }
     }));
+  }
+
+  openFeedback(item: any): void {
+    this.selectedFeedback = item;
+  }
+
+  closeFeedback(): void {
+    this.selectedFeedback = null;
   }
 
   deleteFeedback(item: any): void {
     if (!window.confirm('Permanently delete this feedback?')) return;
     this.actionRequests.add(this.service.deleteFeedback(item._id).subscribe({
-      next: () => this.load(),
+      next: () => {
+        if (this.selectedFeedback?._id === item._id) this.selectedFeedback = null;
+        this.success = 'Feedback deleted';
+        this.load();
+      },
       error: error => {
         this.error = error.error?.message || 'Unable to delete feedback';
         this.changeDetector.markForCheck();

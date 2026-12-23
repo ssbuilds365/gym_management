@@ -1,4 +1,5 @@
 import {
+  ChangeDetectorRef,
   Component,
   ComponentRef,
   EventEmitter,
@@ -84,13 +85,20 @@ export const preloadLazyOwnerFeature = (featureName: string): Promise<Type<unkno
 @Component({
   selector: 'app-lazy-owner-feature',
   standalone: true,
-  template: '<ng-template #host></ng-template>'
+  template: `
+    <ng-template #host></ng-template>
+    <div role="alert" [hidden]="!showLoadError || !loadErrorMessage">
+      <span>{{ loadErrorMessage }}</span>
+      <button type="button" (click)="retryLoad()">Retry</button>
+    </div>
+  `
 })
 export class LazyOwnerFeature implements OnChanges, OnDestroy {
   @Input({ required: true }) featureName = '';
   @Input() active = false;
   @Input() inputs: Record<string, unknown> = {};
   @Input() retryKey = 0;
+  @Input() showLoadError = true;
   @Output() events = new EventEmitter<LazyFeatureEvent>();
   @Output() loadingChange = new EventEmitter<boolean>();
   @Output() loadError = new EventEmitter<unknown>();
@@ -101,6 +109,9 @@ export class LazyOwnerFeature implements OnChanges, OnDestroy {
   private componentRef?: ComponentRef<any>;
   private outputSubscriptions: Array<{ unsubscribe: () => void }> = [];
   private destroyed = false;
+  loadErrorMessage = '';
+
+  constructor(private readonly changeDetector: ChangeDetectorRef) {}
 
   ngOnChanges(changes: SimpleChanges): void {
     if (changes['active'] || changes['featureName'] || changes['inputs'] || changes['retryKey']) {
@@ -124,6 +135,7 @@ export class LazyOwnerFeature implements OnChanges, OnDestroy {
     }
 
     this.loadingChange.emit(true);
+    this.loadErrorMessage = '';
     try {
       const componentType = await getFeatureLoader(this.featureName);
       if (this.destroyed || this.componentRef || !this.host || !this.active) return;
@@ -132,10 +144,19 @@ export class LazyOwnerFeature implements OnChanges, OnDestroy {
       this.applyInputs();
       this.bindOutputs();
     } catch (error) {
+      this.loadErrorMessage = 'Unable to load this section. Check your connection and retry.';
       this.loadError.emit(error);
+      this.changeDetector.markForCheck();
     } finally {
       this.loadingChange.emit(false);
+      this.changeDetector.markForCheck();
     }
+  }
+
+  retryLoad(): void {
+    this.loadErrorMessage = '';
+    this.changeDetector.markForCheck();
+    void this.createFeature();
   }
 
   private applyInputs(): void {

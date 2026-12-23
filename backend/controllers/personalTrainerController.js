@@ -59,6 +59,15 @@ const ensurePersonalTrainer = async (req, res) => {
   return business;
 };
 
+const ensureNotesBusiness = async (req, res) => {
+  const business = await Business.findById(req.tenantId).select('_id').lean();
+  if (!business) {
+    res.status(404).json({ success: false, message: 'Business not found' });
+    return null;
+  }
+  return business;
+};
+
 const ensureFeedbackBusiness = async (req, res) => {
   const business = await Business.findById(req.tenantId).select('businessType businessName').lean();
   if (!business) {
@@ -143,10 +152,11 @@ const utcDateParts = value => {
 
 const isDueDateOverdue = (value, now, timeZone) => {
   if (!value) return false;
-  const expiryDate = new Date(value);
-  if (Number.isNaN(expiryDate.getTime())) return false;
-  const today = getLocalDateParts(now, timeZone);
-  return dateString(utcDateParts(expiryDate)) < dateString(today);
+  const dueDate = new Date(value);
+  if (Number.isNaN(dueDate.getTime())) return false;
+  const { year, month, day } = getLocalDateParts(now, timeZone);
+  const today = localDateTimeToUtc({ year, month, day }, timeZone);
+  return dueDate < today;
 };
 
 const nextDateString = (value, days = 1) => {
@@ -1048,7 +1058,7 @@ exports.getPTMemberAttendanceReport = async (req, res) => {
       tenantId: req.tenantId,
       businessId: req.owner.businessId,
       deletedAt: null
-    }).select('_id fullName phone legacyMemberId joiningDate status').lean();
+    }).select('_id fullName phone gender legacyMemberId joiningDate status').lean();
     if (!member) return res.status(404).json({ success: false, message: 'Client not found in this Personal Trainer account' });
     const [ownsPackage, ownsAssignment] = await Promise.all([
       TrainerPTPackage.exists({
@@ -1158,6 +1168,7 @@ exports.getPTMemberAttendanceReport = async (req, res) => {
       person: {
         id: String(member._id),
         name: member.fullName,
+        gender: member.gender,
         publicId: member.legacyMemberId || String(member._id),
         contactNumber: member.phone || '',
         joiningDate: member.joiningDate,
@@ -1202,7 +1213,7 @@ exports.getPTBirthdays = async (req, res) => {
         'birthdayParts.day': today.day
       } },
       { $sort: { fullName: 1, _id: 1 } },
-      { $project: { fullName: 1, phone: 1, dateOfBirth: 1 } }
+      { $project: { fullName: 1, phone: 1, gender: 1, dateOfBirth: 1 } }
     ]);
     return res.json({
       success: true,
@@ -1212,6 +1223,7 @@ exports.getPTBirthdays = async (req, res) => {
         _id: member._id,
         fullName: member.fullName,
         phone: member.phone,
+        gender: member.gender,
         dateOfBirth: member.dateOfBirth,
         age: today.year - new Date(member.dateOfBirth).getUTCFullYear()
       }))
@@ -1528,7 +1540,7 @@ exports.getDashboardExpiringPlans = async (req, res) => {
                       $expr: { $eq: ['$_id', '$$memberId'] }
                     }
                   },
-                  { $project: { fullName: 1, phone: 1, legacyMemberId: 1 } }
+                  { $project: { fullName: 1, phone: 1, gender: 1, legacyMemberId: 1 } }
                 ],
                 as: 'member'
               }
@@ -1613,6 +1625,7 @@ exports.getDashboardExpiringPlans = async (req, res) => {
             {
               $group: {
                 _id: null,
+                totalTrainingPlans: { $sum: 1 },
                 expiringInNext5Days: {
                   $sum: {
                     $cond: [
@@ -1672,6 +1685,7 @@ exports.getDashboardExpiringPlans = async (req, res) => {
               _id: plan.member._id,
               fullName: plan.member.fullName,
               phone: plan.member.phone,
+              gender: plan.member.gender,
               memberId: plan.member.legacyMemberId
             },
             packageName: plan.packageName,
@@ -1690,6 +1704,7 @@ exports.getDashboardExpiringPlans = async (req, res) => {
           timeZone,
           expiringPlans: plans,
           summary: {
+            totalTrainingPlans: counts.totalTrainingPlans || 0,
             expiringInNext5Days: counts.expiringInNext5Days || 0,
             expiringToday: counts.expiringToday || 0,
             alreadyExpired: counts.alreadyExpired || 0
@@ -1700,7 +1715,7 @@ exports.getDashboardExpiringPlans = async (req, res) => {
 
       const packages = await TrainerPTPackage.find(packageFilter)
         .select('memberId packageName endDate totalFeeMinor status')
-        .populate('memberId', 'fullName phone legacyMemberId')
+        .populate('memberId', 'fullName phone gender legacyMemberId')
         .sort({ endDate: 1 })
         .limit(5)
         .lean();
@@ -1770,6 +1785,7 @@ exports.getDashboardExpiringPlans = async (req, res) => {
             endDate: { $type: 'date' }
           }).select('_id status endDate').lean();
           const summary = {
+            totalTrainingPlans: allRelevant.length,
             expiringInNext5Days: allRelevant.filter(pkg => pkg.status === 'Active' && pkg.endDate >= ptWindow.start && pkg.endDate < ptWindow.endExclusive).length,
             expiringToday: allRelevant.filter(pkg => pkg.status === 'Active' && pkg.endDate >= todayUtc && pkg.endDate < tomorrowUtc).length,
             alreadyExpired: allRelevant.filter(pkg => pkg.status !== 'Active' || pkg.endDate < todayUtc).length
@@ -1791,6 +1807,7 @@ exports.getDashboardExpiringPlans = async (req, res) => {
         endDate: { $type: 'date' }
       }).select('_id status endDate').lean();
       const summary = {
+        totalTrainingPlans: allRelevant.length,
         expiringInNext5Days: allRelevant.filter(pkg => pkg.status === 'Active' && pkg.endDate >= ptWindow.start && pkg.endDate < ptWindow.endExclusive).length,
         expiringToday: allRelevant.filter(pkg => pkg.status === 'Active' && pkg.endDate >= todayUtc && pkg.endDate < tomorrowUtc).length,
         alreadyExpired: allRelevant.filter(pkg => pkg.status !== 'Active' || pkg.endDate < todayUtc).length
@@ -2858,7 +2875,7 @@ exports.deleteSession = async (req, res) => {
 };
 
 exports.listNotes = async (req, res) => {
-  const business = await ensurePersonalTrainer(req, res);
+  const business = await ensureNotesBusiness(req, res);
   if (!business) return;
   const search = String(req.query.search || '').trim().slice(0, 100);
   const page = Math.max(1, Math.min(100000, Number.parseInt(req.query.page, 10) || 1));
@@ -2891,12 +2908,12 @@ exports.listNotes = async (req, res) => {
 };
 
 exports.createNote = async (req, res) => {
-  const business = await ensurePersonalTrainer(req, res);
+  const business = await ensureNotesBusiness(req, res);
   if (!business) return;
-  const title = String(req.body?.title || '').trim();
-  const content = String(req.body?.content || '').trim();
+  const title = typeof req.body?.title === 'string' ? req.body.title.trim() : '';
+  const content = typeof req.body?.content === 'string' ? req.body.content : '';
   if (!title || title.length > 160) return res.status(400).json({ success: false, message: 'Title is required and must be 160 characters or fewer' });
-  if (!content || content.length > 10000) return res.status(400).json({ success: false, message: 'Note content is required and must be 10,000 characters or fewer' });
+  if (!content.trim() || content.length > 10000) return res.status(400).json({ success: false, message: 'Note content is required and must be 10,000 characters or fewer' });
   const note = await PersonalNote.create({
     tenantId: req.tenantId,
     businessId: req.owner.businessId,
@@ -2908,9 +2925,31 @@ exports.createNote = async (req, res) => {
 };
 
 exports.updateNote = async (req, res) => {
-  const business = await ensurePersonalTrainer(req, res);
+  const business = await ensureNotesBusiness(req, res);
   if (!business) return;
   if (!validId(req.params.id)) return res.status(400).json({ success: false, message: 'Invalid note ID' });
+  const body = req.body && typeof req.body === 'object' && !Array.isArray(req.body)
+    ? req.body
+    : {};
+  const hasTitle = Object.prototype.hasOwnProperty.call(body, 'title');
+  const hasContent = Object.prototype.hasOwnProperty.call(body, 'content');
+  if (!hasTitle && !hasContent) {
+    return res.status(400).json({ success: false, message: 'Provide a note title or content to update' });
+  }
+  if (hasTitle && typeof body.title !== 'string') {
+    return res.status(400).json({ success: false, message: 'Title must be text' });
+  }
+  if (hasContent && typeof body.content !== 'string') {
+    return res.status(400).json({ success: false, message: 'Note content must be text' });
+  }
+  const title = hasTitle ? body.title.trim() : undefined;
+  const content = hasContent ? body.content : undefined;
+  if (hasTitle && (!title || title.length > 160)) {
+    return res.status(400).json({ success: false, message: 'Title is required and must be 160 characters or fewer' });
+  }
+  if (hasContent && (!content.trim() || content.length > 10000)) {
+    return res.status(400).json({ success: false, message: 'Note content is required and must be 10,000 characters or fewer' });
+  }
   const note = await PersonalNote.findOne({
     _id: req.params.id,
     tenantId: req.tenantId,
@@ -2918,14 +2957,8 @@ exports.updateNote = async (req, res) => {
     ownerId: req.owner._id
   });
   if (!note) return res.status(404).json({ success: false, message: 'Note not found' });
-  if (req.body?.title !== undefined) {
-    note.title = String(req.body.title).trim();
-    if (!note.title || note.title.length > 160) return res.status(400).json({ success: false, message: 'Title is required and must be 160 characters or fewer' });
-  }
-  if (req.body?.content !== undefined) {
-    note.content = String(req.body.content).trim();
-    if (!note.content || note.content.length > 10000) return res.status(400).json({ success: false, message: 'Note content is required and must be 10,000 characters or fewer' });
-  }
+  if (hasTitle) note.title = title;
+  if (hasContent) note.content = content;
   await note.save();
   return res.json({ success: true, note });
 };
@@ -3554,7 +3587,7 @@ exports.getPTEligibleMembers = async (req, res) => {
       businessId: req.owner.businessId,
       status: { $ne: 'PAID' },
       remainingMinor: { $gt: 0 }
-    }).populate('memberId', 'fullName phone legacyMemberId')
+    }).populate('memberId', 'fullName phone gender legacyMemberId')
       .populate('packageId', 'packageName')
       .sort({ billingYear: 1, billingMonth: 1 })
       .lean();
@@ -3569,6 +3602,7 @@ exports.getPTEligibleMembers = async (req, res) => {
           _id: memberId,
           fullName: due.memberId.fullName,
           phone: due.memberId.phone,
+          gender: due.memberId.gender,
           totalFee: 0,
           alreadyPaid: 0,
           pendingAmount: 0,
@@ -3599,7 +3633,7 @@ exports.getPTEligibleMembers = async (req, res) => {
 };
 
 exports.deleteNote = async (req, res) => {
-  const business = await ensurePersonalTrainer(req, res);
+  const business = await ensureNotesBusiness(req, res);
   if (!business) return;
   if (!validId(req.params.id)) return res.status(400).json({ success: false, message: 'Invalid note ID' });
   const session = await mongoose.startSession();
@@ -3679,46 +3713,109 @@ const loadPublicFeedbackTarget = async token => {
         tenantId: link.tenantId,
         businessId: link.businessId,
         deletedAt: null
-      }).select('_id fullName phone').lean()
+      }).select('_id').lean()
     ]);
     return business && member
       ? { kind: 'member', link, business, member }
       : { kind: 'unavailable' };
   }
 
-  const settings = await FeedbackSettings.findOne({ tokenHash, active: true })
-    .select('tenantId businessId createdBy')
+  const settings = await FeedbackSettings.findOne({ tokenHash })
+    .select('tenantId businessId scopeType scopeId createdBy active')
     .lean();
   if (!settings) return { kind: 'unavailable' };
+  if (settings.active === false) return { kind: 'disabled' };
   const business = await Business.findOne({
     _id: settings.businessId,
     tenantId: settings.tenantId
-  }).select('businessName').lean();
-  return business
-    ? { kind: 'business', settings, business }
-    : { kind: 'unavailable' };
+  }).select('businessName businessType').lean();
+  if (!business) return { kind: 'unavailable' };
+  const scopeType = settings.scopeType ||
+    (business.businessType === 'Personal Trainer' ? 'trainer' : 'business');
+  if ((business.businessType === 'Personal Trainer') !== (scopeType === 'trainer')) {
+    return { kind: 'unavailable' };
+  }
+  return { kind: 'business', settings: { ...settings, scopeType }, business };
 };
 
 exports.getFeedbackSettings = async (req, res) => {
   try {
     const business = await ensureFeedbackBusiness(req, res);
     if (!business) return;
-    let settings = await FeedbackSettings.findOne({
+    const scopeType = business.businessType === 'Personal Trainer' ? 'trainer' : 'business';
+    const scopeId = scopeType === 'trainer' ? req.owner._id : req.owner.businessId;
+    const filter = {
       tenantId: req.tenantId,
-      businessId: req.owner.businessId
-    }).select('+publicToken').lean();
+      businessId: req.owner.businessId,
+      scopeType,
+      scopeId
+    };
+    let settings = await FeedbackSettings.findOne(filter).select('+publicToken').lean();
     if (!settings) {
-      const token = crypto.randomBytes(24).toString('base64url');
-      settings = await FeedbackSettings.create({
+      const legacySettings = await FeedbackSettings.findOne({
         tenantId: req.tenantId,
         businessId: req.owner.businessId,
-        tokenHash: hashPublicToken(token),
-        publicToken: token,
-        active: true,
-        createdBy: req.owner._id
+        createdBy: req.owner._id,
+        $or: [
+          { scopeType: { $exists: false } },
+          { scopeId: { $exists: false } }
+        ]
+      }).select('+publicToken').lean();
+      if (legacySettings) {
+        try {
+          settings = await FeedbackSettings.findOneAndUpdate({
+            _id: legacySettings._id,
+            tenantId: req.tenantId,
+            businessId: req.owner.businessId,
+            createdBy: req.owner._id,
+            $or: [
+              { scopeType: { $exists: false } },
+              { scopeId: { $exists: false } }
+            ]
+          }, {
+            $set: { scopeType, scopeId }
+          }, {
+            new: true,
+            runValidators: true
+          }).select('+publicToken').lean();
+        } catch (error) {
+          if (error.code !== 11000) throw error;
+          settings = await FeedbackSettings.findOne(filter).select('+publicToken').lean();
+        }
+      }
+    }
+    if (!settings) {
+      const token = crypto.randomBytes(24).toString('base64url');
+      try {
+        settings = await FeedbackSettings.findOneAndUpdate(filter, {
+          $setOnInsert: {
+            tokenHash: hashPublicToken(token),
+            publicToken: token,
+            active: true,
+            createdBy: req.owner._id
+          }
+        }, { new: true, upsert: true, setDefaultsOnInsert: true })
+          .select('+publicToken')
+          .lean();
+      } catch (error) {
+        if (error.code !== 11000) throw error;
+        settings = await FeedbackSettings.findOne(filter).select('+publicToken').lean();
+        if (!settings) {
+          console.error('Get feedback settings duplicate-key recovery failed', {
+            errorName: error.name,
+            errorCode: error.code,
+            index: error.keyPattern || null
+          });
+          throw error;
+        }
+      }
+    }
+    if (!settings) {
+      return res.status(503).json({
+        success: false,
+        code: 'FEEDBACK_SETTINGS_UNAVAILABLE',
+        message: 'Feedback settings could not be initialized. Please try again.'
       });
-      settings = settings.toObject();
-      settings.publicToken = token;
     }
     const publicToken = settings.publicToken || null;
     const url = publicToken ? makePublicFeedbackUrl(publicToken, business.businessType) : null;
@@ -3734,82 +3831,33 @@ exports.getFeedbackSettings = async (req, res) => {
   }
 };
 
-exports.regenerateFeedbackToken = async (req, res) => {
+exports.updateFeedbackSettings = async (req, res) => {
   try {
     const business = await ensureFeedbackBusiness(req, res);
     if (!business) return;
-    const token = crypto.randomBytes(24).toString('base64url');
-    await FeedbackSettings.findOneAndUpdate(
-      { tenantId: req.tenantId, businessId: req.owner.businessId },
-      {
-        tenantId: req.tenantId,
-        businessId: req.owner.businessId,
-        tokenHash: hashPublicToken(token),
-        publicToken: token,
-        active: true,
-        createdBy: req.owner._id
-      },
-      { upsert: true, new: true }
-    );
-    return res.json({
-      success: true,
-      feedbackUrl: makePublicFeedbackUrl(token, business.businessType)
-    });
-  } catch (error) {
-    console.error('Regenerate feedback token error:', error);
-    return res.status(500).json({ success: false, message: 'Unable to regenerate feedback URL' });
-  }
-};
-
-exports.createMemberFeedbackLink = async (req, res) => {
-  let session;
-  try {
-    const business = await ensureFeedbackBusiness(req, res);
-    if (!business) return;
-    const memberId = String(req.params.memberId || '');
-    if (!validId(memberId)) return res.status(400).json({ success: false, message: 'Invalid client ID' });
-    const member = await Member.findOne({
-      _id: memberId,
+    if (typeof req.body?.active !== 'boolean') {
+      return res.status(400).json({ success: false, message: 'Feedback collection status must be enabled or disabled' });
+    }
+    const scopeType = business.businessType === 'Personal Trainer' ? 'trainer' : 'business';
+    const scopeId = scopeType === 'trainer' ? req.owner._id : req.owner.businessId;
+    const settings = await FeedbackSettings.findOneAndUpdate({
       tenantId: req.tenantId,
       businessId: req.owner.businessId,
-      deletedAt: null
-    }).select('_id').lean();
-    if (!member) return res.status(404).json({ success: false, message: 'Client not found' });
-
-    const token = crypto.randomBytes(32).toString('base64url');
-    const issuedAt = new Date();
-    const expiresAt = new Date(issuedAt.getTime() + 30 * 24 * 60 * 60 * 1000);
-    session = await mongoose.startSession();
-    await session.withTransaction(async () => {
-      await TrainerFeedbackLink.updateMany({
-        tenantId: req.tenantId,
-        businessId: req.owner.businessId,
-        memberId: member._id,
-        active: true
-      }, {
-        $set: { active: false, revokedAt: issuedAt }
-      }, { session });
-      await TrainerFeedbackLink.create([{
-        tenantId: req.tenantId,
-        businessId: req.owner.businessId,
-        trainerId: req.owner._id,
-        memberId: member._id,
-        tokenHash: hashPublicToken(token),
-        expiresAt,
-        active: true,
-        createdBy: req.owner._id
-      }], { session });
-    });
-    return res.status(201).json({
+      scopeType,
+      scopeId
+    }, {
+      $set: { active: req.body.active }
+    }, { new: true }).lean();
+    if (!settings) {
+      return res.status(404).json({ success: false, message: 'Feedback settings were not found' });
+    }
+    return res.json({
       success: true,
-      feedbackUrl: makePublicFeedbackUrl(token, business.businessType),
-      expiresAt
+      active: settings.active !== false
     });
   } catch (error) {
-    console.error('Create PT feedback link error:', error);
-    return res.status(500).json({ success: false, message: 'Unable to create feedback link' });
-  } finally {
-    if (session) await session.endSession();
+    console.error('Update feedback settings error:', error);
+    return res.status(500).json({ success: false, message: 'Unable to update feedback settings' });
   }
 };
 
@@ -3820,31 +3868,79 @@ exports.listFeedback = async (req, res) => {
     const search = String(req.query.search || '').trim().slice(0, 100);
     const page = Math.max(1, Math.min(100000, Number.parseInt(req.query.page, 10) || 1));
     const limit = Math.max(1, Math.min(50, Number.parseInt(req.query.limit, 10) || 20));
-    const filter = {
+    const scopeFilter = {
       tenantId: req.tenantId,
-      businessId: req.owner.businessId,
-      trainerId: req.owner._id
+      businessId: req.owner.businessId
     };
+    if (business.businessType === 'Personal Trainer') scopeFilter.trainerId = req.owner._id;
+    const filter = { ...scopeFilter };
+    const rating = String(req.query.rating || 'all');
+    if (rating !== 'all') {
+      if (!/^[1-5]$/.test(rating)) {
+        return res.status(400).json({ success: false, message: 'Rating filter must be between 1 and 5' });
+      }
+      filter.rating = Number(rating);
+    }
     if (search) {
       const safe = search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
       filter.$or = [
         { clientName: { $regex: safe, $options: 'i' } },
-        { message: { $regex: safe, $options: 'i' } }
+        { message: { $regex: safe, $options: 'i' } },
+        { suggestions: { $regex: safe, $options: 'i' } }
       ];
     }
-    const [feedback, total] = await Promise.all([
+    const sortOrder = String(req.query.sort || 'newest');
+    const sortOptions = {
+      newest: { createdAt: -1, _id: -1 },
+      oldest: { createdAt: 1, _id: 1 },
+      highest: { rating: -1, createdAt: -1, _id: -1 },
+      lowest: { rating: 1, createdAt: -1, _id: -1 }
+    };
+    if (!sortOptions[sortOrder]) {
+      return res.status(400).json({ success: false, message: 'Unsupported feedback sort order' });
+    }
+    const [feedback, total, aggregates] = await Promise.all([
       Feedback.find(filter)
-        .select('_id clientName rating message createdAt')
-        .sort({ createdAt: -1 })
+        .select('_id clientName phone rating serviceRating trainerRating message suggestions createdAt updatedAt')
+        .sort(sortOptions[sortOrder])
         .skip((page - 1) * limit)
         .limit(limit)
         .lean(),
-      Feedback.countDocuments(filter)
+      Feedback.countDocuments(filter),
+      Feedback.aggregate([
+        { $match: scopeFilter },
+        {
+          $group: {
+            _id: null,
+            total: { $sum: 1 },
+            averageRating: { $avg: '$rating' },
+            oneStar: { $sum: { $cond: [{ $eq: ['$rating', 1] }, 1, 0] } },
+            twoStar: { $sum: { $cond: [{ $eq: ['$rating', 2] }, 1, 0] } },
+            threeStar: { $sum: { $cond: [{ $eq: ['$rating', 3] }, 1, 0] } },
+            fourStar: { $sum: { $cond: [{ $eq: ['$rating', 4] }, 1, 0] } },
+            fiveStar: { $sum: { $cond: [{ $eq: ['$rating', 5] }, 1, 0] } }
+          }
+        }
+      ])
     ]);
+    const aggregate = aggregates[0] || {};
     return res.json({
       success: true,
       feedback,
       total,
+      summary: {
+        total: aggregate.total || 0,
+        averageRating: aggregate.averageRating
+          ? Number(aggregate.averageRating.toFixed(1))
+          : 0,
+        ratingCounts: {
+          1: aggregate.oneStar || 0,
+          2: aggregate.twoStar || 0,
+          3: aggregate.threeStar || 0,
+          4: aggregate.fourStar || 0,
+          5: aggregate.fiveStar || 0
+        }
+      },
       pagination: {
         page,
         limit,
@@ -3867,12 +3963,13 @@ exports.deleteFeedback = async (req, res) => {
     session = await mongoose.startSession();
     let trashItem;
     await session.withTransaction(async () => {
-      const feedback = await Feedback.findOne({
+      const filter = {
         _id: req.params.id,
         tenantId: req.tenantId,
-        businessId: req.owner.businessId,
-        $or: [{ trainerId: req.owner._id }, { trainerId: null }]
-      }).session(session);
+        businessId: req.owner.businessId
+      };
+      if (business.businessType === 'Personal Trainer') filter.trainerId = req.owner._id;
+      const feedback = await Feedback.findOne(filter).session(session);
       if (!feedback) {
         const error = new Error('Feedback not found');
         error.status = 404;
@@ -3933,6 +4030,13 @@ exports.getPublicFeedbackForm = async (req, res) => {
         message: 'This feedback link has already been used.'
       });
     }
+    if (target.kind === 'disabled') {
+      return res.status(410).json({
+        success: false,
+        code: 'FEEDBACK_LINK_DISABLED',
+        message: 'Feedback collection is currently disabled for this account.'
+      });
+    }
     if (target.kind !== 'business' && target.kind !== 'member') {
       return res.status(404).json({
         success: false,
@@ -3943,7 +4047,7 @@ exports.getPublicFeedbackForm = async (req, res) => {
     return res.json({
       success: true,
       businessName: target.business.businessName || 'Fitness business',
-      clientName: target.kind === 'member' ? target.member.fullName || '' : ''
+      clientName: ''
     });
   } catch (error) {
     console.error('Get public PT feedback form error:', error);
@@ -3977,6 +4081,13 @@ exports.submitPublicFeedback = async (req, res) => {
         message: 'This feedback link has already been used.'
       });
     }
+    if (target.kind === 'disabled') {
+      return res.status(410).json({
+        success: false,
+        code: 'FEEDBACK_LINK_DISABLED',
+        message: 'Feedback collection is currently disabled for this account.'
+      });
+    }
     if (target.kind !== 'business' && target.kind !== 'member') {
       return res.status(404).json({
         success: false,
@@ -3984,29 +4095,60 @@ exports.submitPublicFeedback = async (req, res) => {
         message: 'This feedback link is invalid or unavailable.'
       });
     }
+    const textFields = ['clientName', 'phone', 'message', 'suggestions', 'website'];
+    if (textFields.some(field => req.body?.[field] != null && typeof req.body[field] !== 'string')) {
+      return res.status(400).json({ success: false, message: 'Feedback fields must be text' });
+    }
+    if (sanitizeFeedbackValue(req.body?.website)) {
+      return res.status(400).json({
+        success: false,
+        code: 'FEEDBACK_SPAM_REJECTED',
+        message: 'Unable to submit feedback. Please try again.'
+      });
+    }
     const submittedName = sanitizeFeedbackValue(req.body?.clientName).replace(/[<>]/g, '');
     const submittedPhone = sanitizeFeedbackValue(req.body?.phone);
     const rating = Number(req.body?.rating);
     const message = sanitizeFeedbackValue(req.body?.message).replace(/[<>]/g, '');
-    if (
-      (target.kind === 'business' && (!submittedName || submittedName.length > 120))
-      || (target.kind === 'business' && (
-        submittedPhone.length > 30 || !/^[+\d().\-\s]*$/.test(submittedPhone)
-      ))
-    ) return res.status(400).json({ success: false, message: 'Enter a valid client name and phone number' });
+    const suggestions = sanitizeFeedbackValue(req.body?.suggestions).replace(/[<>]/g, '');
+    const optionalRating = value => {
+      if (value == null || value === '') return null;
+      const parsed = Number(value);
+      return Number.isInteger(parsed) && parsed >= 1 && parsed <= 5 ? parsed : false;
+    };
+    const serviceRating = optionalRating(req.body?.serviceRating);
+    const trainerRating = optionalRating(req.body?.trainerRating);
+    if (!submittedName || submittedName.length > 120) {
+      return res.status(400).json({ success: false, message: 'Enter a valid client name' });
+    }
+    if (submittedPhone.length > 30 || !/^[+\d().\-\s]*$/.test(submittedPhone)) {
+      return res.status(400).json({ success: false, message: 'Enter a valid phone number' });
+    }
     if (!Number.isInteger(rating) || rating < 1 || rating > 5) return res.status(400).json({ success: false, message: 'Select a rating from 1 to 5' });
     if (!message || message.length > 3000) return res.status(400).json({ success: false, message: 'Enter feedback between 1 and 3000 characters' });
+    if (suggestions.length > 2000) return res.status(400).json({ success: false, message: 'Suggestions must be 2000 characters or fewer' });
+    if (serviceRating === false || trainerRating === false) {
+      return res.status(400).json({ success: false, message: 'Optional ratings must be between 1 and 5' });
+    }
     const linkedMember = target.kind === 'member' ? target.member : null;
     const settings = target.kind === 'business' ? target.settings : null;
     const feedback = {
       tenantId: target.kind === 'member' ? target.link.tenantId : settings.tenantId,
       businessId: target.kind === 'member' ? target.link.businessId : settings.businessId,
-      trainerId: target.kind === 'member' ? target.link.trainerId : settings.createdBy,
+      trainerId: target.kind === 'member'
+        ? target.link.trainerId
+        : settings.scopeType === 'trainer'
+          ? settings.scopeId || settings.createdBy
+          : null,
       memberId: linkedMember?._id || null,
-      clientName: linkedMember?.fullName || submittedName,
-      phone: linkedMember?.phone || submittedPhone,
+      clientName: submittedName,
+      phone: submittedPhone,
       rating,
-      message
+      serviceRating: serviceRating || undefined,
+      trainerRating: trainerRating || undefined,
+      message,
+      suggestions,
+      sourceIpHash: req.ip ? hashPublicToken(req.ip) : ''
     };
 
     if (target.kind === 'member') {
@@ -4075,52 +4217,44 @@ const getPersonalTrainerPendingDueSummary = async (tenantId, businessId, now, ti
       }
     },
     {
-      $lookup: {
-        from: TrainerPTPackage.collection.name,
-        let: { packageId: '$packageId', tenantId: '$tenantId', businessId: '$businessId' },
-        pipeline: [
-          {
-            $match: {
-              $expr: {
-                $and: [
-                  { $eq: ['$_id', '$$packageId'] },
-                  { $eq: ['$tenantId', '$$tenantId'] },
-                  { $eq: ['$businessId', '$$businessId'] }
-                ]
-              }
-            }
-          },
-          { $project: { endDate: 1 } }
-        ],
-        as: 'trainingPlan'
-      }
-    },
-    {
-      $addFields: {
-        effectiveDueDate: {
-          $ifNull: [{ $arrayElemAt: ['$trainingPlan.endDate', 0] }, null]
-        }
-      }
-    },
-    {
       $group: {
         _id: '$memberId',
         totalOutstandingMinor: { $sum: '$remainingMinor' },
         unpaidCount: { $sum: { $cond: [{ $eq: ['$status', 'UNPAID'] }, 1, 0] } },
         partialCount: { $sum: { $cond: [{ $eq: ['$status', 'PARTIALLY PAID'] }, 1, 0] } },
+        dueTodayCount: {
+          $sum: {
+            $cond: [
+              {
+                $and: [
+                  { $ne: ['$dueDate', null] },
+                  {
+                    $eq: [
+                      { $dateToString: { format: '%Y-%m-%d', date: '$dueDate', timezone: timeZone } },
+                      today
+                    ]
+                  },
+                  { $ne: ['$status', 'PAID'] }
+                ]
+              },
+              1,
+              0
+            ]
+          }
+        },
         overdueCount: {
           $sum: {
             $cond: [
               {
                 $and: [
-                  { $ne: ['$effectiveDueDate', null] },
+                  { $ne: ['$dueDate', null] },
                   {
                     $lt: [
                       {
                         $dateToString: {
                           format: '%Y-%m-%d',
-                          date: '$effectiveDueDate',
-                          timezone: 'UTC'
+                          date: '$dueDate',
+                          timezone: timeZone
                         }
                       },
                       today
@@ -4142,6 +4276,7 @@ const getPersonalTrainerPendingDueSummary = async (tenantId, businessId, now, ti
         totalOutstandingMinor: { $sum: '$totalOutstandingMinor' },
         unpaidCount: { $sum: '$unpaidCount' },
         partialCount: { $sum: '$partialCount' },
+        dueTodayCount: { $sum: '$dueTodayCount' },
         overdueCount: { $sum: '$overdueCount' },
         memberCount: { $sum: 1 }
       }
@@ -4152,6 +4287,7 @@ const getPersonalTrainerPendingDueSummary = async (tenantId, businessId, now, ti
     totalOutstanding: fromMinorUnits(totals?.totalOutstandingMinor || 0),
     unpaidCount: totals?.unpaidCount || 0,
     partialCount: totals?.partialCount || 0,
+    dueTodayCount: totals?.dueTodayCount || 0,
     overdueCount: totals?.overdueCount || 0,
     memberCount: totals?.memberCount || 0
   };
@@ -4195,7 +4331,11 @@ exports.listPersonalTrainerPendingDues = async (req, res) => {
     const now = new Date();
     const timeZone = isValidTimeZone(business.timeZone) ? business.timeZone : DEFAULT_TIME_ZONE;
     const todayParts = getLocalDateParts(now, timeZone);
-    const todayDate = new Date(Date.UTC(todayParts.year, todayParts.month - 1, todayParts.day));
+    const todayDate = localDateTimeToUtc({
+      year: todayParts.year,
+      month: todayParts.month,
+      day: todayParts.day
+    }, timeZone);
     const page = Math.max(1, Number.parseInt(req.query.page, 10) || 1);
     const limit = Math.min(50, Math.max(1, Number.parseInt(req.query.limit, 10) || 25));
     const filter = {
@@ -4217,14 +4357,7 @@ exports.listPersonalTrainerPendingDues = async (req, res) => {
     if (String(req.query.overdue).toLowerCase() === 'true') {
       filter.status = { $in: ['UNPAID', 'PARTIALLY PAID'] };
     }
-    if (filterOverdue) {
-      const expiredPackageIds = await TrainerPTPackage.distinct('_id', {
-        tenantId: req.tenantId,
-        businessId: req.owner.businessId,
-        endDate: { $lt: todayDate }
-      });
-      filter.packageId = { $in: expiredPackageIds };
-    }
+    if (filterOverdue) filter.dueDate = { $lt: todayDate };
     const search = String(req.query.search || '').trim().slice(0, 100);
     if (search) {
       const escaped = search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -4247,8 +4380,8 @@ exports.listPersonalTrainerPendingDues = async (req, res) => {
     const [rows, total, summary] = await Promise.all([
       TrainerMonthlyDue.find(filter)
         .select('_id memberId packageId billingMonth billingYear dueDate agreedFeeMinor confirmedPaidMinor remainingMinor status')
-        .populate('memberId', 'fullName phone legacyMemberId')
-        .populate('packageId', 'endDate')
+        .populate('memberId', 'fullName phone gender legacyMemberId')
+        .populate('packageId', 'packageName packageType endDate')
         .sort({ dueDate: 1, billingYear: 1, billingMonth: 1 })
         .skip((page - 1) * limit)
         .limit(limit)
@@ -4257,19 +4390,25 @@ exports.listPersonalTrainerPendingDues = async (req, res) => {
       summaryRequest
     ]);
     const duesWithDisplayStatus = rows.map(due => {
-      const planExpiry = due.packageId && typeof due.packageId === 'object'
-        ? due.packageId.endDate
+      const trainingPlan = due.packageId && typeof due.packageId === 'object'
+        ? due.packageId
         : null;
-      const dueDate = planExpiry || null;
+      const dueDate = due.dueDate || null;
       const { packageId, ...dueData } = due;
+      const overdue = due.status !== 'PAID' && isDueDateOverdue(dueDate, now, timeZone);
       return {
         ...dueData,
         dueDate,
+        packageName: trainingPlan?.packageName || null,
+        packageType: trainingPlan?.packageType || null,
+        packageExpiryDate: trainingPlan?.endDate || null,
         status: due.status === 'PAID'
           ? 'PAID'
-          : isDueDateOverdue(dueDate, now, timeZone)
+          : overdue
             ? 'OVERDUE'
-            : due.status
+            : due.status === 'OVERDUE'
+              ? (Number(due.confirmedPaidMinor) > 0 ? 'PARTIALLY PAID' : 'UNPAID')
+              : due.status
       };
     });
     const response = {

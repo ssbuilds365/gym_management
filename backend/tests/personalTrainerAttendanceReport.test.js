@@ -5,7 +5,10 @@ const Member = require('../models/Member');
 const TrainerPTPackage = require('../models/TrainerPTPackage');
 const TrainerAssignment = require('../models/TrainerAssignment');
 const Attendance = require('../models/Attendance');
-const { getPTMemberAttendanceReport } = require('../controllers/personalTrainerController');
+const {
+  getPTMemberAttendanceReport,
+  getPTBirthdays
+} = require('../controllers/personalTrainerController');
 
 const tenantId = '507f1f77bcf86cd799439011';
 const businessId = '507f1f77bcf86cd799439012';
@@ -43,6 +46,7 @@ const setupReportMocks = (t, records) => {
       _id: memberId,
       fullName: 'Test Member',
       phone: '9876543210',
+      gender: 'Female',
       legacyMemberId: 'PT-001',
       joiningDate: new Date('2020-01-01T00:00:00.000Z'),
       status: 'Active'
@@ -114,6 +118,7 @@ test('PT attendance report returns one actual day per date and scopes the indexe
 
   assert.equal(res.statusCode, 200);
   assert.equal(res.body.timeZone, 'Asia/Kolkata');
+  assert.equal(res.body.person.gender, 'Female');
   assert.equal(res.body.daily.length, 3);
   assert.deepEqual(res.body.daily.map(row => row.date), ['2020-01-03', '2020-01-04', '2020-01-05']);
   assert.equal(res.body.daily[0].status, 'Present');
@@ -144,4 +149,40 @@ test('PT attendance report returns no fabricated days for an empty month', async
   assert.equal(res.body.summary.absentDays, 0);
   assert.equal(res.body.summary.totalAttendanceRecords, 0);
   assert.equal(res.body.summary.attendancePercentage, 0);
+});
+
+test('PT birthday data includes only the scoped member gender used by greeting previews', async t => {
+  t.mock.method(Business, 'findById', () => ({
+    select() {
+      return this;
+    },
+    lean: async () => ({
+      businessType: 'Personal Trainer',
+      timeZone: 'Asia/Kolkata',
+      businessName: 'Trainer Studio'
+    })
+  }));
+  let pipeline;
+  t.mock.method(Member, 'aggregate', async value => {
+    pipeline = value;
+    return [{
+      _id: memberId,
+      fullName: 'Reena',
+      phone: '9876543210',
+      gender: 'Female',
+      dateOfBirth: new Date('2000-01-01T00:00:00.000Z')
+    }];
+  });
+  const res = response();
+
+  await getPTBirthdays({
+    tenantId,
+    owner: { businessId }
+  }, res);
+
+  assert.equal(res.statusCode, 200);
+  assert.equal(res.body.members[0].gender, 'Female');
+  assert.equal(pipeline[0].$match.tenantId, tenantId);
+  assert.equal(pipeline[0].$match.businessId, businessId);
+  assert.equal(pipeline.at(-1).$project.gender, 1);
 });

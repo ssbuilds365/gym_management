@@ -4,6 +4,7 @@ import { FormsModule } from '@angular/forms';
 import { Router } from '@angular/router';
 import { catchError, map, of, Subject, switchMap, takeUntil, timeout, timer } from 'rxjs';
 import { PersonalTrainerService } from '../../services/personal-trainer';
+import { formatMemberGreeting } from '../../utils/member-greeting';
 
 @Component({
   selector: 'app-personal-trainer-expiring-plans',
@@ -17,6 +18,7 @@ export class PersonalTrainerExpiringPlans implements OnInit, OnDestroy {
   search = '';
   status = '';
   expiry = '';
+  filtersOpen = true;
   page = 1;
   limit = 10;
   totalPages = 1;
@@ -119,6 +121,14 @@ export class PersonalTrainerExpiringPlans implements OnInit, OnDestroy {
     this.load();
   }
 
+  toggleFilters(): void {
+    this.filtersOpen = !this.filtersOpen;
+  }
+
+  backToDashboard(): void {
+    void this.router.navigate(['/trainer/dashboard']);
+  }
+
   trackByPlan(_index: number, plan: any): string {
     return String(plan.packageId || plan._id || `${plan.member?._id}:${plan.expiryDate}`);
   }
@@ -165,7 +175,10 @@ export class PersonalTrainerExpiringPlans implements OnInit, OnDestroy {
     let expiryClass = 'unknown';
     if (validRemainingDays !== null) {
       if (alreadyExpired) {
-        expiryLabel = validRemainingDays < 0 ? `${Math.abs(validRemainingDays)} Days Overdue` : 'Expired';
+        const overdueDays = Math.abs(validRemainingDays);
+        expiryLabel = validRemainingDays < 0
+          ? `${overdueDays} Day${overdueDays === 1 ? '' : 's'} Overdue`
+          : 'Expired';
         expiryCategory = 'Already Expired';
         expiryClass = 'expired';
       } else if (validRemainingDays === 0) {
@@ -173,12 +186,12 @@ export class PersonalTrainerExpiringPlans implements OnInit, OnDestroy {
         expiryCategory = 'Expiring Today';
         expiryClass = 'today';
       } else if (validRemainingDays <= 5) {
-        expiryLabel = `${validRemainingDays} Days Left`;
+        expiryLabel = `${validRemainingDays} Day${validRemainingDays === 1 ? '' : 's'} Left`;
         expiryCategory = 'Expiring Soon';
         expiryClass = 'soon';
       } else {
-        expiryLabel = `${validRemainingDays} Days Left`;
-        expiryCategory = 'Active / Not Expiring';
+        expiryLabel = `${validRemainingDays} Day${validRemainingDays === 1 ? '' : 's'} Left`;
+        expiryCategory = 'Active / Valid';
         expiryClass = 'active';
       }
     }
@@ -199,9 +212,9 @@ export class PersonalTrainerExpiringPlans implements OnInit, OnDestroy {
     const expiryDate = new Date(plan.expiryDate);
     if (!Number.isFinite(expiryDate.getTime())) return '';
     const dateLabel = new Intl.DateTimeFormat('en-IN', {
-      timeZone: 'Asia/Kolkata'
+      timeZone: this.timeZone
     }).format(expiryDate);
-    const message = `Hello ${plan.member?.fullName || 'Client'}, this is a reminder that your ${plan.packageName || 'personal training'} plan expires on ${dateLabel}. Please renew it at your convenience.`;
+    const message = `${formatMemberGreeting(plan.member?.fullName || 'Client', plan.member?.gender)} this is a reminder that your ${plan.packageName || 'personal training'} plan expires on ${dateLabel}. Please renew it at your convenience.`;
     return `https://wa.me/${phone}?text=${encodeURIComponent(message)}`;
   }
 }

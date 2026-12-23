@@ -135,7 +135,7 @@ describe('Enquiries', () => {
 
     expect(url).toContain('https://wa.me/919876543210?text=');
     const message = decodeURIComponent(url.split('?text=')[1]);
-    expect(message).toContain("Hello Asha Rao Ma'am,");
+    expect(message).toContain('Hello Asha Rao Mam,');
     expect(message).toContain('Regards,\nTeam SS Builds');
     expect(message).toContain('a convenient time when we can call you');
     expect(component.phoneUrl('98765-43210')).toBe('tel:+919876543210');

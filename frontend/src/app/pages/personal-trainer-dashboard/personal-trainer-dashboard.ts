@@ -5,6 +5,7 @@ import { FormsModule } from '@angular/forms';
 import { PersonalTrainerService } from '../../services/personal-trainer';
 import { finalize, Observable, Subscription, timeout } from 'rxjs';
 import { createWhatsAppUrl } from '../../utils/whatsapp';
+import { formatMemberGreeting } from '../../utils/member-greeting';
 import { debounceTime, distinctUntilChanged, Subject } from 'rxjs';
 import { DashboardService } from '../../services/dashboard';
 import { PersonalTrainerReminders, SessionReminderSnapshot } from '../../services/personal-trainer-reminders';
@@ -334,7 +335,7 @@ export class PersonalTrainerDashboard implements OnInit, OnDestroy {
   }
 
   birthdayWhatsApp(member: any): string {
-    const message = `Happy Birthday ${member.fullName}! 🎂🎉\n\nWishing you a wonderful year filled with good health, happiness and fitness success.\n\nKeep training, stay strong and keep achieving your goals!\n\nBest wishes,\n${this.trainerName || 'Your Personal Trainer'}`;
+    const message = `${formatMemberGreeting(member.fullName, member.gender, 'Happy Birthday', '! 🎂🎉')}\n\nWishing you a wonderful year filled with good health, happiness and fitness success.\n\nKeep training, stay strong and keep achieving your goals!\n\nBest wishes,\n${this.trainerName || 'Your Personal Trainer'}`;
     try {
       return createWhatsAppUrl(member.phone, message);
     } catch {
@@ -674,7 +675,7 @@ export class PersonalTrainerDashboard implements OnInit, OnDestroy {
   sendAttendanceReportWhatsApp(): void {
     if (!this.attendanceReport) return;
     const person = this.attendanceReport.person;
-    const message = `Hello ${person.name},\n\nPlease find your attendance summary for ${this.attendanceMonth}/${this.attendanceYear}.\n\nPresent Days: ${this.attendanceReport.summary.presentDays}\nAbsent Days: ${this.attendanceReport.summary.absentDays}\nAttendance Percentage: ${this.attendanceReport.summary.attendancePercentage}%\n\nBest wishes,\n${this.trainerName || 'Your Personal Trainer'}\n\nPlease download your report separately if needed.`;
+    const message = `${formatMemberGreeting(person.name, person.gender)}\n\nPlease find your attendance summary for ${this.attendanceMonth}/${this.attendanceYear}.\n\nPresent Days: ${this.attendanceReport.summary.presentDays}\nAbsent Days: ${this.attendanceReport.summary.absentDays}\nAttendance Percentage: ${this.attendanceReport.summary.attendancePercentage}%\n\nBest wishes,\n${this.trainerName || 'Your Personal Trainer'}\n\nPlease download your report separately if needed.`;
     try {
       window.open(createWhatsAppUrl(person.contactNumber, message), '_blank', 'noopener');
     } catch {

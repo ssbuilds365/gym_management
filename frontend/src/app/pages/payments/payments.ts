@@ -2,10 +2,12 @@
 import {
   ChangeDetectorRef,
   Component,
+  EventEmitter,
   Input,
   OnChanges,
   OnDestroy,
   OnInit,
+  Output,
   SimpleChanges
 } from '@angular/core';
 import { CommonModule } from '@angular/common';
@@ -18,6 +20,8 @@ import { ManagementService } from '../../services/management';
 import { environment } from '../../../environments/environment';
 import { GST_STATES } from '../../utils/gst-states';
 import { PersonalTrainerService } from '../../services/personal-trainer';
+import { createWhatsAppUrl, normalizeIndianMobile } from '../../utils/whatsapp';
+import { formatMemberGreeting } from '../../utils/member-greeting';
 
 type PaymentCategory = 'gym-membership' | 'personal-training';
 
@@ -25,6 +29,7 @@ interface EligibleMember {
   _id: string;
   fullName: string;
   phone: string;
+  gender?: string | null;
   totalFee: number;
   alreadyPaid: number;
   pendingAmount: number;
@@ -43,6 +48,7 @@ export class Payments implements OnInit, OnChanges, OnDestroy {
   readonly appName = environment.appName;
   @Input() active = false;
   @Input() businessType = 'Gym';
+  @Output() memberSelected = new EventEmitter<any>();
 
   payments: any[] = [];
   paymentSearch = '';
@@ -65,7 +71,20 @@ export class Payments implements OnInit, OnChanges, OnDestroy {
   private queuedPaymentPage?: number;
   private lastLoadedAt = 0;
   private eligibleMembersRequest?: Subscription;
+  private eligibleMembersRequestSequence = 0;
+  private eligibleMembersCategory: PaymentCategory | null = null;
+  private pendingCollectionMemberId = '';
+  private eligibleMembersCache = new Map<PaymentCategory, {
+    members: EligibleMember[];
+    loadedAt: number;
+  }>();
+  private readonly rupeeFormatter = new Intl.NumberFormat('en-IN', {
+    style: 'currency',
+    currency: 'INR',
+    maximumFractionDigits: 2
+  });
   private gstSettingsRequest?: Subscription;
+  private balanceHistoryRequest?: Subscription;
   private ptPaymentsRequest?: Subscription;
   private ptPaymentRequestId = '';
   private ptPaymentRequestFingerprint = '';
@@ -85,6 +104,15 @@ export class Payments implements OnInit, OnChanges, OnDestroy {
   gstSettings: { gstEnabled: boolean; gstPercentage: number } | null = null;
 
   showPaymentForm = false;
+  pendingBalancesOpen = false;
+  balanceCategory: PaymentCategory = 'gym-membership';
+  balanceSearch = '';
+  balanceStatus = '';
+  balancesError = '';
+  balanceHistoryMember: EligibleMember | null = null;
+  balancePaymentHistory: any[] = [];
+  balanceHistoryLoading = false;
+  balanceHistoryError = '';
 
   selectedMemberId = '';
   selectedMembershipId = '';
@@ -116,6 +144,7 @@ export class Payments implements OnInit, OnChanges, OnDestroy {
   ngOnDestroy(): void {
     this.eligibleMembersRequest?.unsubscribe();
     this.gstSettingsRequest?.unsubscribe();
+    this.balanceHistoryRequest?.unsubscribe();
     this.ptPaymentsRequest?.unsubscribe();
   }
 
@@ -217,39 +246,73 @@ export class Payments implements OnInit, OnChanges, OnDestroy {
     });
   }
 
-  loadEligibleMembers(): void {
-    if (this.businessType === 'Personal Trainer') {
-      this.membersLoading = true;
-      this.personalTrainerService.getPTEligibleMembers(this.memberSearch).subscribe({
-        next: response => { this.membersLoading = false; this.members = response?.members || []; },
-        error: error => { this.membersLoading = false; this.errorMessage = error.error?.message || 'Unable to load pending fees.'; }
-      });
+  loadEligibleMembers(category: PaymentCategory = this.paymentCategory, force = false): void {
+    const requestSequence = ++this.eligibleMembersRequestSequence;
+    this.eligibleMembersRequest?.unsubscribe();
+    this.eligibleMembersRequest = undefined;
+    if (this.eligibleMembersCategory !== category) this.members = [];
+    this.eligibleMembersCategory = category;
+
+    const cached = this.eligibleMembersCache.get(category);
+    if (
+      this.businessType !== 'Personal Trainer' &&
+      !force &&
+      cached &&
+      Date.now() - cached.loadedAt < 30_000
+    ) {
+      this.members = cached.members;
+      this.membersLoading = false;
+      this.balancesError = '';
+      this.selectPendingCollectionMember();
+      this.changeDetector.markForCheck();
       return;
     }
-    this.eligibleMembersRequest?.unsubscribe();
-    const category = this.paymentCategory;
+
     this.membersLoading = true;
-    this.eligibleMembersRequest = this.paymentService.getEligibleMembers(category)
+    this.balancesError = '';
+    if (this.showPaymentForm) this.errorMessage = '';
+    this.changeDetector.markForCheck();
+    const request = this.businessType === 'Personal Trainer'
+      ? this.personalTrainerService.getPTEligibleMembers(this.memberSearch)
+      : this.paymentService.getEligibleMembers(category);
+    this.eligibleMembersRequest = request
       .pipe(finalize(() => {
+        if (requestSequence !== this.eligibleMembersRequestSequence) return;
         this.membersLoading = false;
+        this.eligibleMembersRequest = undefined;
         this.changeDetector.markForCheck();
       }))
       .subscribe({
-      next: response => {
-        if (this.paymentCategory !== category) return;
-        if (!response?.success || !Array.isArray(response.members)) {
-          this.errorMessage = 'Unable to load members with outstanding fees.';
+        next: response => {
+          if (requestSequence !== this.eligibleMembersRequestSequence) return;
+          if (!response?.success || !Array.isArray(response.members)) {
+            this.members = [];
+            this.balancesError = 'Unable to load members with outstanding balances.';
+            if (this.showPaymentForm) this.errorMessage = this.balancesError;
+            this.changeDetector.markForCheck();
+            return;
+          }
+          this.members = response.members;
+          this.errorMessage = this.showPaymentForm ? '' : this.errorMessage;
+          if (this.businessType !== 'Personal Trainer') {
+            this.eligibleMembersCache.set(category, {
+              members: this.members,
+              loadedAt: Date.now()
+            });
+          }
+          this.balancesError = '';
+          this.selectPendingCollectionMember();
+          this.changeDetector.markForCheck();
+        },
+        error: error => {
+          if (requestSequence !== this.eligibleMembersRequestSequence) return;
+          console.error('Eligible payment members loading error:', error);
+          this.balancesError = error.error?.message || 'Unable to load members with outstanding balances.';
+          if (this.showPaymentForm) this.errorMessage = this.balancesError;
           this.members = [];
-          return;
+          this.changeDetector.markForCheck();
         }
-        this.members = response.members;
-      },
-      error: (error) => {
-        console.error('Eligible payment members loading error:', error);
-        this.errorMessage = error.error?.message || 'Unable to load members with outstanding fees.';
-        this.members = [];
-      }
-    });
+      });
   }
 
   private loadGSTSettings(): void {
@@ -286,6 +349,7 @@ export class Payments implements OnInit, OnChanges, OnDestroy {
     this.selectedMemberId = '';
     this.selectedMembershipId = '';
     this.selectedPTPackageId = '';
+    this.pendingCollectionMemberId = '';
     this.memberships = [];
     this.ptPackages = [];
     this.paymentForm.amount = null;
@@ -296,7 +360,7 @@ export class Payments implements OnInit, OnChanges, OnDestroy {
       this.paymentForm.paymentMethod = 'Cash';
     }
     if (this.showPaymentForm) {
-      this.loadEligibleMembers();
+      this.loadEligibleMembers(this.paymentCategory);
       if (this.paymentCategory === 'gym-membership') this.loadGSTSettings();
     }
   }
@@ -500,9 +564,12 @@ export class Payments implements OnInit, OnChanges, OnDestroy {
         if (response.success) {
           this.successMessage = 'Payment recorded successfully!';
           this.dashboardService.requestRefresh();
-
+          this.eligibleMembersCache.delete(this.paymentCategory);
           this.closePaymentForm();
           this.loadPayments(1);
+          if (this.pendingBalancesOpen && this.businessType !== 'Personal Trainer') {
+            this.loadEligibleMembers(this.balanceCategory, true);
+          }
         }
       },
       error: (error) => {
@@ -560,6 +627,164 @@ export class Payments implements OnInit, OnChanges, OnDestroy {
     if (this.businessType !== 'Personal Trainer') return;
     this.currentPage = 1;
     this.loadPayments(1);
+  }
+
+  togglePendingBalances(): void {
+    this.pendingBalancesOpen = !this.pendingBalancesOpen;
+    if (!this.pendingBalancesOpen) return;
+    this.loadEligibleMembers(this.balanceCategory);
+  }
+
+  onBalanceCategoryChange(): void {
+    this.balanceSearch = '';
+    this.balanceStatus = '';
+    this.loadEligibleMembers(this.balanceCategory);
+  }
+
+  clearBalanceFilters(): void {
+    this.balanceSearch = '';
+    this.balanceStatus = '';
+  }
+
+  get filteredBalanceMembers(): EligibleMember[] {
+    if (this.eligibleMembersCategory !== this.balanceCategory) return [];
+    const query = this.balanceSearch.trim().toLocaleLowerCase();
+    return this.members.filter(member => {
+      const matchesSearch = !query ||
+        [member.fullName, member._id, member.phone]
+          .some(value => String(value || '').toLocaleLowerCase().includes(query));
+      if (!matchesSearch) return false;
+      if (!this.balanceStatus) return true;
+      const plans = this.balancePlans(member);
+      return plans.some(plan => this.balancePaymentStatus(plan) === this.balanceStatus);
+    });
+  }
+
+  get pendingBalancePlanRows(): any[] {
+    return this.filteredBalanceMembers.flatMap(member => this.balancePlans(member))
+      .filter(plan => Number(plan?.pendingAmount) > 0)
+      .filter(plan => !this.balanceStatus || this.balancePaymentStatus(plan) === this.balanceStatus);
+  }
+
+  get pendingBalanceTotal(): number {
+    const minorTotal = this.pendingBalancePlanRows.reduce((total, plan) => {
+      const pending = Number(plan.pendingAmount);
+      return total + (Number.isFinite(pending) && pending > 0 ? Math.round(pending * 100) : 0);
+    }, 0);
+    return minorTotal / 100;
+  }
+
+  get partialBalanceCount(): number {
+    return this.pendingBalancePlanRows
+      .filter(plan => this.balancePaymentStatus(plan) === 'PARTIALLY PAID').length;
+  }
+
+  get unpaidBalanceCount(): number {
+    return this.pendingBalancePlanRows
+      .filter(plan => this.balancePaymentStatus(plan) === 'UNPAID').length;
+  }
+
+  formatRupees(amount: unknown): string {
+    const value = Number(amount);
+    return this.rupeeFormatter.format(Number.isFinite(value) ? value : 0);
+  }
+
+  balancePaymentStatus(plan: any): 'PARTIALLY PAID' | 'UNPAID' {
+    const paid = Number(plan?.alreadyPaid ?? plan?.paidAmount);
+    return Number.isFinite(paid) && paid > 0 ? 'PARTIALLY PAID' : 'UNPAID';
+  }
+
+  balanceProgress(total: unknown, paid: unknown): number {
+    const agreed = Number(total);
+    const received = Number(paid);
+    if (!Number.isFinite(agreed) || agreed <= 0 || !Number.isFinite(received) || received < 0) return 0;
+    return Math.max(0, Math.min(100, Math.round((received / agreed) * 100)));
+  }
+
+  hasBalanceProgress(total: unknown, paid: unknown): boolean {
+    const agreed = Number(total);
+    const received = Number(paid);
+    return Number.isFinite(agreed) && agreed > 0 &&
+      Number.isFinite(received) && received >= 0;
+  }
+
+  balancePlanName(plan: any): string {
+    return plan?.planId?.planName || plan?.packageName || 'Training Plan';
+  }
+
+  balancePlanType(plan: any): string {
+    return plan?.packageType || (this.balanceCategory === 'gym-membership' ? 'Membership' : 'Personal Training');
+  }
+
+  collectFromBalance(member: EligibleMember): void {
+    if (this.paymentCategory !== this.balanceCategory) {
+      this.paymentCategory = this.balanceCategory;
+      this.onPaymentCategoryChange();
+    }
+    this.pendingCollectionMemberId = member._id;
+    this.openPaymentForm();
+    this.selectPendingCollectionMember();
+  }
+
+  viewMemberFromBalance(member: EligibleMember): void {
+    this.memberSelected.emit(member);
+  }
+
+  openBalancePaymentHistory(member: EligibleMember): void {
+    if (!member?._id) return;
+    this.balanceHistoryRequest?.unsubscribe();
+    this.balanceHistoryMember = member;
+    this.balancePaymentHistory = [];
+    this.balanceHistoryError = '';
+    this.balanceHistoryLoading = true;
+    this.balanceHistoryRequest = this.paymentService.getMemberPayments(member._id)
+      .pipe(finalize(() => {
+        this.balanceHistoryLoading = false;
+        this.balanceHistoryRequest = undefined;
+        this.changeDetector.markForCheck();
+      }))
+      .subscribe({
+        next: response => {
+          if (!response?.success || !Array.isArray(response.payments)) {
+            this.balanceHistoryError = 'Unable to load payment history.';
+            return;
+          }
+          this.balancePaymentHistory = response.payments;
+        },
+        error: error => {
+          this.balanceHistoryError = error.error?.message || 'Unable to load payment history.';
+        }
+      });
+  }
+
+  closeBalancePaymentHistory(): void {
+    this.balanceHistoryRequest?.unsubscribe();
+    this.balanceHistoryRequest = undefined;
+    this.balanceHistoryMember = null;
+    this.balancePaymentHistory = [];
+    this.balanceHistoryLoading = false;
+    this.balanceHistoryError = '';
+  }
+
+  whatsappBalanceReminder(member: EligibleMember): string {
+    if (!normalizeIndianMobile(member.phone)) return '';
+    const message = `${formatMemberGreeting(member.fullName || 'Member', member.gender)} this is a friendly reminder that your outstanding SS Fitness Manager balance is ${this.formatRupees(member.pendingAmount)}. Please contact us when convenient to arrange payment. Thank you.`;
+    return createWhatsAppUrl(member.phone, message);
+  }
+
+  private balancePlans(member: EligibleMember): any[] {
+    return this.balanceCategory === 'gym-membership'
+      ? member.memberships || []
+      : member.ptPackages || [];
+  }
+
+  private selectPendingCollectionMember(): void {
+    if (!this.pendingCollectionMemberId) return;
+    const member = this.members.find(item => item._id === this.pendingCollectionMemberId);
+    if (!member) return;
+    this.selectedMemberId = member._id;
+    this.onMemberChange();
+    this.pendingCollectionMemberId = '';
   }
 
   formatDate(date: string): string {

@@ -62,6 +62,14 @@ describe('PublicFeedback', () => {
     expired.component.ngOnInit();
     expect(expired.component.error).toBe('This feedback link has expired. Please contact your trainer.');
     expect(expired.component.canRetryLoad).toBe(false);
+
+    const disabled = createComponent(
+      {},
+      vi.fn(() => throwError(() => ({ error: { code: 'FEEDBACK_LINK_DISABLED' } })))
+    );
+    disabled.component.ngOnInit();
+    expect(disabled.component.error).toBe('Feedback collection is currently disabled for this account.');
+    expect(disabled.component.canRetryLoad).toBe(false);
   });
 
   it('ends a stalled load request and offers a meaningful retry', () => {
@@ -106,13 +114,19 @@ describe('PublicFeedback', () => {
     expect(submitPublicFeedback).not.toHaveBeenCalled();
 
     component.form.rating = 5;
+    component.form.serviceRating = 4;
+    component.form.trainerRating = 5;
     component.form.message = 'Helpful training';
+    component.form.suggestions = 'More evening sessions';
     component.submit();
 
     expect(submitPublicFeedback).toHaveBeenCalledWith(component.token, expect.objectContaining({
       clientName: 'Client One',
       rating: 5,
-      message: 'Helpful training'
+      serviceRating: 4,
+      trainerRating: 5,
+      message: 'Helpful training',
+      suggestions: 'More evening sessions'
     }));
     expect(component.submitted).toBe(true);
   });

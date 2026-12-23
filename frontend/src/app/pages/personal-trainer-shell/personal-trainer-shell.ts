@@ -22,8 +22,7 @@ import { PersonalTrainerReminders, SessionReminderSnapshot } from '../../service
 import { LazyOwnerFeature, preloadLazyOwnerFeature } from '../../lazy-owner-feature';
 import {
   drainTrainerPreloads,
-  preloadTrainerFeature,
-  scheduleIdlePreloads
+  preloadTrainerFeature
 } from '../../services/feature-preloader';
 
 interface PersonalTrainerNavItem {
@@ -31,6 +30,22 @@ interface PersonalTrainerNavItem {
   path: string;
   icon: string;
 }
+
+const TRAINER_PRELOAD_PATHS = [
+  'dashboard',
+  'members',
+  'attendance',
+  'payments',
+  'pending-payments',
+  'expenses',
+  'enquiries',
+  'sessions',
+  'expiring-plans',
+  'feedback',
+  'notes',
+  'reports',
+  'settings'
+];
 
 @Component({
   selector: 'app-personal-trainer-shell',
@@ -94,7 +109,7 @@ export class PersonalTrainerShell implements OnDestroy {
   ) {
     this.reminderSnapshot$ = this.reminders.snapshot$;
     this.reminders.startPolling();
-    this.scheduleIdlePreloads();
+    this.preloadTrainerModules();
     this.routeErrorSubscription = this.router.events.subscribe(event => {
       if (event instanceof NavigationStart && event.url.startsWith('/trainer/')) {
         this.setFeatureActive(this.activePath, false);
@@ -148,12 +163,10 @@ export class PersonalTrainerShell implements OnDestroy {
     drainTrainerPreloads();
   }
 
-  private scheduleIdlePreloads(): void {
-    scheduleIdlePreloads([
-      () => this.preloadFeature('members', 'idle'),
-      () => this.preloadFeature('attendance', 'idle'),
-      () => this.preloadFeature('payments', 'idle')
-    ]);
+  private preloadTrainerModules(): void {
+    for (const path of TRAINER_PRELOAD_PATHS) {
+      this.preloadFeature(path, 'idle');
+    }
   }
 
   private loadTrainerFeature(path: string): Promise<unknown> {
@@ -285,6 +298,7 @@ export class PersonalTrainerShell implements OnDestroy {
     }
     this.featureErrors = { ...this.featureErrors, [path]: '' };
     this.retryCounts = { ...this.retryCounts, [path]: (this.retryCounts[path] || 0) + 1 };
+    this.preloadFeature(path, 'intent');
   }
 
   logout(): void {

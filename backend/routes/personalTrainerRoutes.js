@@ -25,8 +25,7 @@ const {
   getDashboardSessions,
   getDashboardExpiringPlans,
   getFeedbackSettings,
-  regenerateFeedbackToken,
-  createMemberFeedbackLink,
+  updateFeedbackSettings,
   listFeedback,
   deleteFeedback,
   pauseSessionSchedule,
@@ -75,8 +74,7 @@ router.post('/biometric/members/:memberId/face', registerPTFace);
 router.delete('/biometric/members/:memberId/face', removePTFace);
 router.post('/biometric/face/:action', ptFaceAttendance);
 router.get('/feedback/settings', getFeedbackSettings);
-router.post('/feedback/regenerate', regenerateFeedbackToken);
-router.post('/feedback/members/:memberId/link', createMemberFeedbackLink);
+router.patch('/feedback/settings', updateFeedbackSettings);
 router.get('/feedback', listFeedback);
 router.delete('/feedback/:id', deleteFeedback);
 router.get('/members/:memberId/history', getMemberPlanHistory);

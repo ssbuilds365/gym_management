@@ -1,11 +1,15 @@
+import { BehaviorSubject } from 'rxjs';
+
 type PreloadTask = () => Promise<unknown>;
 type PreloadPriority = 'intent' | 'idle';
 
-export interface IdlePreloadConditions {
-  mobile: boolean;
-  saveData?: boolean;
-  effectiveType?: string;
-  downlink?: number;
+export interface FeaturePreloadProgress {
+  total: number;
+  completed: number;
+  completedFeatures: string[];
+  loading: string | null;
+  failed: string[];
+  queued: string[];
 }
 
 interface PreloadEntry {
@@ -19,27 +23,64 @@ const ownerLoaded = new Set<string>();
 const trainerLoaded = new Set<string>();
 const ownerPending = new Set<string>();
 const trainerPending = new Set<string>();
+const ownerFailed = new Set<string>();
+const trainerFailed = new Set<string>();
+let ownerLoading: string | null = null;
+let trainerLoading: string | null = null;
+
+const createProgress = (
+  queue: PreloadEntry[],
+  loaded: Set<string>,
+  pending: Set<string>,
+  failed: Set<string>,
+  loading: string | null
+): FeaturePreloadProgress => ({
+  total: loaded.size + pending.size + failed.size,
+  completed: loaded.size,
+  completedFeatures: [...loaded],
+  loading,
+  failed: [...failed],
+  queued: queue.map(entry => entry.key)
+});
+
+const ownerProgress = new BehaviorSubject<FeaturePreloadProgress>({
+  total: 0, completed: 0, completedFeatures: [], loading: null, failed: [], queued: []
+});
+const trainerProgress = new BehaviorSubject<FeaturePreloadProgress>({
+  total: 0, completed: 0, completedFeatures: [], loading: null, failed: [], queued: []
+});
+
+export const ownerPreloadProgress$ = ownerProgress.asObservable();
+export const trainerPreloadProgress$ = trainerProgress.asObservable();
 
 const queueOneAtATime = (
   queue: PreloadEntry[],
   loaded: Set<string>,
   pending: Set<string>,
+  failed: Set<string>,
   key: string,
   task: PreloadTask,
-  priority: PreloadPriority
+  priority: PreloadPriority,
+  publish: (loading: string | null) => void,
+  loading: string | null
 ): void => {
   if (loaded.has(key)) return;
   if (pending.has(key)) {
     if (priority === 'intent') {
       const queuedIndex = queue.findIndex(entry => entry.key === key);
-      if (queuedIndex > 0) queue.unshift(...queue.splice(queuedIndex, 1));
+      if (queuedIndex > 0) {
+        queue.unshift(...queue.splice(queuedIndex, 1));
+        publish(loading);
+      }
     }
     return;
   }
+  failed.delete(key);
   pending.add(key);
   const entry = { key, task };
   if (priority === 'intent') queue.unshift(entry);
   else queue.push(entry);
+  publish(loading);
 };
 
 let ownerQueueRunning = false;
@@ -49,52 +90,58 @@ const drainQueue = async (
   queue: PreloadEntry[],
   loaded: Set<string>,
   pending: Set<string>,
-  setRunning: (value: boolean) => void
+  failed: Set<string>,
+  setRunning: (value: boolean) => void,
+  publish: (loading: string | null) => void
 ): Promise<void> => {
   setRunning(true);
   while (queue.length) {
     const entry = queue.shift();
     if (!entry) continue;
+    publish(entry.key);
     try {
       await entry.task();
       loaded.add(entry.key);
+      failed.delete(entry.key);
     } catch (error) {
+      failed.add(entry.key);
       console.warn('Feature preload failed; navigation can retry the feature.', error);
     } finally {
       pending.delete(entry.key);
+      publish(null);
     }
   }
   setRunning(false);
+  publish(null);
 };
 
-const scheduleIdle = (callback: () => void): void => {
-  const browser = globalThis as typeof globalThis & {
-    requestIdleCallback?: (cb: () => void) => number;
-  };
-  if (typeof browser.requestIdleCallback === 'function') {
-    browser.requestIdleCallback(callback);
-  } else {
-    setTimeout(callback, 800);
-  }
+const publishOwnerProgress = (loading: string | null): void => {
+  ownerLoading = loading;
+  ownerProgress.next(createProgress(ownerTaskQueue, ownerLoaded, ownerPending, ownerFailed, ownerLoading));
 };
 
-export const canPreloadOnIdle = (conditions: IdlePreloadConditions): boolean =>
-  !conditions.mobile &&
-  !conditions.saveData &&
-  !['slow-2g', '2g'].includes(conditions.effectiveType || '') &&
-  !(typeof conditions.downlink === 'number' && conditions.downlink < 1);
+const publishTrainerProgress = (loading: string | null): void => {
+  trainerLoading = loading;
+  trainerProgress.next(createProgress(trainerTaskQueue, trainerLoaded, trainerPending, trainerFailed, trainerLoading));
+};
 
 export const preloadOwnerFeature = (
   featureName: string,
   task: PreloadTask,
   priority: PreloadPriority = 'intent'
 ): void => {
-  queueOneAtATime(ownerTaskQueue, ownerLoaded, ownerPending, `owner:${featureName}`, task, priority);
+  queueOneAtATime(
+    ownerTaskQueue, ownerLoaded, ownerPending, ownerFailed,
+    `owner:${featureName}`, task, priority, publishOwnerProgress, ownerLoading
+  );
 };
 
 export const drainOwnerPreloads = (): void => {
   if (!ownerQueueRunning) {
-    void drainQueue(ownerTaskQueue, ownerLoaded, ownerPending, value => { ownerQueueRunning = value; });
+    void drainQueue(
+      ownerTaskQueue, ownerLoaded, ownerPending, ownerFailed,
+      value => { ownerQueueRunning = value; }, publishOwnerProgress
+    );
   }
 };
 
@@ -103,29 +150,33 @@ export const preloadTrainerFeature = (
   task: PreloadTask,
   priority: PreloadPriority = 'intent'
 ): void => {
-  queueOneAtATime(trainerTaskQueue, trainerLoaded, trainerPending, `trainer:${featureName}`, task, priority);
+  queueOneAtATime(
+    trainerTaskQueue, trainerLoaded, trainerPending, trainerFailed,
+    `trainer:${featureName}`, task, priority, publishTrainerProgress, trainerLoading
+  );
 };
 
 export const drainTrainerPreloads = (): void => {
   if (!trainerQueueRunning) {
-    void drainQueue(trainerTaskQueue, trainerLoaded, trainerPending, value => { trainerQueueRunning = value; });
+    void drainQueue(
+      trainerTaskQueue, trainerLoaded, trainerPending, trainerFailed,
+      value => { trainerQueueRunning = value; }, publishTrainerProgress
+    );
   }
 };
 
-export const scheduleIdlePreloads = (tasks: Array<() => void>): void => {
-  if (typeof window === 'undefined' || typeof navigator === 'undefined') return;
-  const connection = (navigator as Navigator & {
-    connection?: { saveData?: boolean; effectiveType?: string; downlink?: number };
-  }).connection;
-  const mobile = window.matchMedia?.('(max-width: 767px)').matches === true ||
-    window.matchMedia?.('(pointer: coarse)').matches === true;
-  if (!canPreloadOnIdle({ mobile, ...connection })) return;
-
-  let index = 0;
-  const runNext = () => {
-    if (index >= tasks.length) return;
-    tasks[index++]();
-    scheduleIdle(runNext);
-  };
-  scheduleIdle(runNext);
+const cancelQueuedPreloads = (
+  queue: PreloadEntry[],
+  pending: Set<string>,
+  publish: (loading: string | null) => void,
+  loading: string | null
+): void => {
+  for (const entry of queue.splice(0)) pending.delete(entry.key);
+  publish(loading);
 };
+
+export const cancelOwnerPreloads = (): void =>
+  cancelQueuedPreloads(ownerTaskQueue, ownerPending, publishOwnerProgress, ownerLoading);
+
+export const cancelTrainerPreloads = (): void =>
+  cancelQueuedPreloads(trainerTaskQueue, trainerPending, publishTrainerProgress, trainerLoading);

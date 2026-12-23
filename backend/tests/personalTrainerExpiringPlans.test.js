@@ -66,6 +66,7 @@ test('PT expiry page returns scoped, paginated package data with partial payment
             _id: memberId,
             fullName: 'Test Member',
             phone: '9876543210',
+            gender: 'Female',
             legacyMemberId: 'PT-001'
           },
           packageName: 'Quarterly Training',
@@ -78,6 +79,7 @@ test('PT expiry page returns scoped, paginated package data with partial payment
       }];
     }
     return [{
+      totalTrainingPlans: 1,
       expiringInNext5Days: 1,
       expiringToday: 1,
       alreadyExpired: 0
@@ -93,11 +95,14 @@ test('PT expiry page returns scoped, paginated package data with partial payment
   assert.equal(res.body.expiringPlans.length, 1);
   assert.equal(res.body.expiringPlans[0].packageId, packageId);
   assert.equal(res.body.expiringPlans[0].member.fullName, 'Test Member');
+  assert.equal(res.body.expiringPlans[0].member.gender, 'Female');
   assert.equal(res.body.expiringPlans[0].remainingDays, 0);
   assert.equal(res.body.expiringPlans[0].agreedFee, 500);
   assert.equal(res.body.expiringPlans[0].paidAmount, 200);
   assert.equal(res.body.expiringPlans[0].pendingAmount, 300);
   assert.equal(res.body.expiringPlans[0].paymentStatus, 'Partially Paid');
+  assert.equal(res.body.summary.totalTrainingPlans, 1);
+  assert.equal(res.body.summary.expiringInNext5Days, 1);
   assert.equal(res.body.pagination.total, 1);
   assert.equal(pipelines.length, 2);
 
@@ -109,6 +114,7 @@ test('PT expiry page returns scoped, paginated package data with partial payment
   const memberLookup = pagePipeline.find(stage => stage.$lookup?.from === Member.collection.name);
   assert.equal(memberLookup.$lookup.pipeline[0].$match.tenantId, tenantId);
   assert.equal(memberLookup.$lookup.pipeline[0].$match.businessId, businessId);
+  assert.equal(memberLookup.$lookup.pipeline[1].$project.gender, 1);
 
   const summaryPipeline = pipelines.find(pipeline => !pipeline.some(stage => stage.$facet));
   assert.equal(summaryPipeline[0].$match.tenantId, tenantId);

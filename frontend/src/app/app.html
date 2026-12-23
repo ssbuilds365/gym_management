@@ -616,6 +616,13 @@
       </app-lazy-owner-feature>
     </div>
 
+    <div [hidden]="selectedMenu !== 'Notes'">
+      <app-lazy-owner-feature
+        featureName="Notes"
+        [active]="selectedMenu === 'Notes'">
+      </app-lazy-owner-feature>
+    </div>
+
     <div [hidden]="selectedMenu !== 'Feedback Receive'">
       <app-lazy-owner-feature
         featureName="Feedback Receive"

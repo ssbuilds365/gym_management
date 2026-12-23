@@ -121,6 +121,32 @@ describe('PersonalTrainerService dashboard cache', () => {
     expect(firstResponse.notes[0]._id).toBe('note-1');
   });
 
+  it('updates notes through the existing protected API and invalidates cached pages', () => {
+    localStorage.setItem('ssfm_session_reference', 'trainer-notes-update');
+    service.listNotes('', 1, 20).subscribe();
+    httpTestingController.expectOne(request =>
+      request.url === `${environment.apiUrl}/personal-trainer/notes`
+      && request.params.get('page') === '1'
+    ).flush({ success: true, notes: [{ _id: 'note-1', title: 'Before' }] });
+
+    service.updateNote('note-1', { title: 'After', content: 'First line\n\n- A bullet' }).subscribe();
+    const update = httpTestingController.expectOne({
+      method: 'PUT',
+      url: `${environment.apiUrl}/personal-trainer/notes/note-1`
+    });
+    expect(update.request.body).toEqual({
+      title: 'After',
+      content: 'First line\n\n- A bullet'
+    });
+    update.flush({ success: true, note: { _id: 'note-1', title: 'After' } });
+
+    service.listNotes('', 1, 20).subscribe();
+    httpTestingController.expectOne(request =>
+      request.url === `${environment.apiUrl}/personal-trainer/notes`
+      && request.params.get('page') === '1'
+    ).flush({ success: true, notes: [{ _id: 'note-1', title: 'After' }] });
+  });
+
   it('isolates cached member plan history by trainer session', () => {
     localStorage.setItem('ssfm_session_reference', 'trainer-history-one');
     let firstHistory: any;

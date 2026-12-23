@@ -12,18 +12,44 @@ import { AttendanceService } from './services/attendance';
 import type { ExpiringMember } from './pages/membership-expiry/membership-expiry';
 import { LazyOwnerFeature, preloadLazyOwnerFeature } from './lazy-owner-feature';
 import {
+  cancelOwnerPreloads,
+  cancelTrainerPreloads,
   drainOwnerPreloads,
-  preloadOwnerFeature,
-  scheduleIdlePreloads
+  preloadOwnerFeature
 } from './services/feature-preloader';
 import { SessionActivityService } from './services/session-activity';
 import { environment } from '../environments/environment';
+import { formatMemberGreeting } from './utils/member-greeting';
 
 export const isAttendanceKioskUrl = (url: string): boolean =>
   /^\/attendance-kiosk(?:\/|[?#]|$)/.test(url);
 
 export const isPublicFeedbackUrl = (url: string): boolean =>
   /^\/(?:feedback|public\/feedback|public\/trainer-feedback)(?:\/|[?#]|$)/.test(url);
+
+export const isPublicAuthUrl = (url: string): boolean =>
+  /^\/(?:login|register|forgot-password|reset-password)(?:\/|[?#]|$)/.test(url);
+
+const isSessionExemptUrl = (url: string): boolean =>
+  isPublicAuthUrl(url) ||
+  isPublicFeedbackUrl(url) ||
+  isAttendanceKioskUrl(url);
+
+const OWNER_PRELOAD_FEATURES = [
+  'Members',
+  'Membership Plans',
+  'Attendance',
+  'Payments & Fees',
+  'Trainers',
+  'Staff',
+  'Expense Tracker',
+  'Enquiry Management',
+  'Notes',
+  'Feedback Receive',
+  'Reports & Analytics',
+  'Settings',
+  'Membership Expiry'
+];
 
 @Component({
   selector: 'app-root',
@@ -58,7 +84,7 @@ export class App implements OnInit, OnDestroy {
 
   stats: any[] = [];
   recentMembers: any[] = [];
-  birthdayMembers: Array<{ _id: string; fullName: string; phone: string; age: number | null }> = [];
+  birthdayMembers: Array<{ _id: string; fullName: string; phone: string; gender?: string | null; age: number | null }> = [];
   birthdayCount = 0;
   birthdaysLoading = false;
   birthdaysError = '';
@@ -113,6 +139,7 @@ export class App implements OnInit, OnDestroy {
   private readonly sessionReferenceHandler = (event: StorageEvent) => {
     if (event.key !== 'ssfm_session_reference') return;
     if (event.newValue === this.lastVerifiedSessionId) return;
+    this.stopFeaturePreloads();
     this.isAuthenticated = false;
     this.lastVerifiedSessionId = '';
     this.sessionActivity.stop();
@@ -136,6 +163,7 @@ export class App implements OnInit, OnDestroy {
       items: [
         { name: 'Expense Tracker', icon: '₹' },
         { name: 'Enquiry Management', icon: '◎' },
+        { name: 'Notes', icon: '▤' },
         { name: 'Feedback Receive', icon: '★' },
         { name: 'Trainers', icon: '♟' },
         { name: 'Staff', icon: '♙' },
@@ -200,6 +228,7 @@ export class App implements OnInit, OnDestroy {
         items: [
           { name: 'Expense Tracker', icon: '₹' },
           { name: 'Enquiry Management', icon: '◎' },
+          { name: 'Notes', icon: '▤' },
           { name: 'Trainers', icon: '♟' },
           { name: 'Staff', icon: '♙' },
           { name: 'Reports & Analytics', icon: '▥' }
@@ -287,16 +316,11 @@ export class App implements OnInit, OnDestroy {
   // SESSION VERIFICATION
   verifySession(): void {
     const pathname = window.location.pathname;
-    const currentUrl = isAttendanceKioskUrl(pathname) ? pathname : this.router.url;
-    if (
-      currentUrl.startsWith('/login') ||
-      currentUrl.startsWith('/register') ||
-      currentUrl.startsWith('/forgot-password') ||
-      currentUrl.startsWith('/reset-password') ||
-      isPublicFeedbackUrl(currentUrl) ||
-      isPublicFeedbackUrl(pathname) ||
-      isAttendanceKioskUrl(currentUrl)
-    ) {
+    const currentUrl = this.router.url;
+    const isCurrentRouteExempt = () =>
+      isSessionExemptUrl(window.location.pathname) ||
+      isSessionExemptUrl(this.router.url);
+    if (isSessionExemptUrl(pathname) || isSessionExemptUrl(currentUrl)) {
       this.sessionChecking = false;
       this.sessionVerificationError = '';
       this.sessionActivity.stop();
@@ -326,7 +350,7 @@ export class App implements OnInit, OnDestroy {
       )
       .subscribe({
         next: (response) => {
-          if (this.isAttendanceKioskRoute()) return;
+          if (isCurrentRouteExempt()) return;
           if (
             response?.success === true &&
             response?.owner &&
@@ -359,14 +383,14 @@ export class App implements OnInit, OnDestroy {
               }
             } else {
               this.loadDashboardData();
-              this.scheduleOwnerIdlePreloads();
+              this.preloadOwnerModules();
             }
           } else {
             this.handleInvalidSession('revoked');
           }
         },
         error: (error) => {
-          if (this.isAttendanceKioskRoute()) return;
+          if (isCurrentRouteExempt()) return;
           console.error('Session verification failed:', {
             status: error.status,
             code: error.error?.code
@@ -401,6 +425,7 @@ export class App implements OnInit, OnDestroy {
       '/payments': 'Payments & Fees',
       '/expenses': 'Expense Tracker',
       '/enquiries': 'Enquiry Management',
+      '/notes': 'Notes',
       '/trainers': 'Trainers',
       '/staff': 'Staff',
       '/reports': 'Reports & Analytics',
@@ -410,6 +435,7 @@ export class App implements OnInit, OnDestroy {
   }
 
   backToLogin(): void {
+    this.stopFeaturePreloads();
     this.sessionActivity.stop();
     this.authService.logout().subscribe({
       next: () => this.finishLogout(),
@@ -431,20 +457,12 @@ export class App implements OnInit, OnDestroy {
   // AUTH ROUTE CHECK
   get isAuthRoute(): boolean {
     const pathname = window.location.pathname;
-    const currentUrl = isAttendanceKioskUrl(pathname) ? pathname : this.router.url;
-    return (
-      currentUrl.startsWith('/register') ||
-      currentUrl.startsWith('/login') ||
-      currentUrl.startsWith('/forgot-password') ||
-      currentUrl.startsWith('/reset-password') ||
-      isPublicFeedbackUrl(currentUrl) ||
-      isPublicFeedbackUrl(pathname) ||
-      isAttendanceKioskUrl(currentUrl)
-    );
+    return isSessionExemptUrl(pathname) || isSessionExemptUrl(this.router.url);
   }
 
   // LOGOUT
   logout(reason = ''): void {
+    this.stopFeaturePreloads();
     this.sessionActivity.stop();
     this.authService.logout().subscribe({
       next: () => this.finishLogout(reason),
@@ -453,6 +471,7 @@ export class App implements OnInit, OnDestroy {
   }
 
   private finishLogout(reason = ''): void {
+    this.stopFeaturePreloads();
     this.isAuthenticated = false;
     this.sessionChecking = false;
     this.lastVerifiedSessionId = '';
@@ -483,6 +502,7 @@ export class App implements OnInit, OnDestroy {
   }
 
   private handleInvalidSession(reason: string): void {
+    this.stopFeaturePreloads();
     this.sessionActivity.stop();
     this.authService.clearLocalSession();
     this.isAuthenticated = false;
@@ -511,16 +531,15 @@ export class App implements OnInit, OnDestroy {
     drainOwnerPreloads();
   }
 
-  private scheduleOwnerIdlePreloads(): void {
-    scheduleIdlePreloads([
-      () => this.preloadOwnerFeature('Members', 'idle'),
-      () => this.preloadOwnerFeature('Attendance', 'idle'),
-      () => this.preloadOwnerFeature('Payments & Fees', 'idle'),
-      () => this.preloadOwnerFeature('Expense Tracker', 'idle'),
-      () => this.preloadOwnerFeature('Enquiry Management', 'idle'),
-      () => this.preloadOwnerFeature('Reports & Analytics', 'idle'),
-      () => this.preloadOwnerFeature('Settings', 'idle')
-    ]);
+  private stopFeaturePreloads(): void {
+    cancelOwnerPreloads();
+    cancelTrainerPreloads();
+  }
+
+  private preloadOwnerModules(): void {
+    for (const featureName of OWNER_PRELOAD_FEATURES) {
+      this.preloadOwnerFeature(featureName, 'idle');
+    }
   }
 
   // SIDEBAR MENU
@@ -542,6 +561,7 @@ export class App implements OnInit, OnDestroy {
       'Payments & Fees': '/payments',
       'Expense Tracker': '/expenses',
       'Enquiry Management': '/enquiries',
+      Notes: '/notes',
       Trainers: '/trainers',
       Staff: '/staff',
       'Reports & Analytics': '/reports',
@@ -801,6 +821,7 @@ export class App implements OnInit, OnDestroy {
             _id: String(member._id),
             fullName: String(member.fullName || 'Member'),
             phone: String(member.phone || '—'),
+            gender: member.gender || null,
             age: Number.isInteger(member.age) && member.age >= 0 ? member.age : null
           }));
           this.birthdayCount = Number(response.count) || this.birthdayMembers.length;
@@ -814,7 +835,7 @@ export class App implements OnInit, OnDestroy {
       });
   }
 
-  sendBirthdayWhatsApp(member: { fullName: string; phone: string }): void {
+  sendBirthdayWhatsApp(member: { fullName: string; phone: string; gender?: string | null }): void {
     this.birthdayActionError = '';
     const digits = String(member.phone || '').replace(/\D/g, '');
     let internationalNumber = '';
@@ -829,7 +850,7 @@ export class App implements OnInit, OnDestroy {
       return;
     }
 
-    const message = `🎉 Happy Birthday, ${member.fullName}! 🎂
+    const message = `${formatMemberGreeting(member.fullName, member.gender, '🎉 Happy Birthday,', '! 🎂')}
 
 Wishing you a fantastic birthday filled with happiness, good health, and success!
 

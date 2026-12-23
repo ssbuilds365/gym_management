@@ -144,7 +144,7 @@ describe('PersonalTrainerDashboard overview', () => {
       month: 1,
       year: 2020,
       timeZone: 'Asia/Kolkata',
-      person: { name: 'Test Member', publicId: 'PT-001', contactNumber: '9876543210' },
+      person: { name: 'Test Member', gender: 'Female', publicId: 'PT-001', contactNumber: '9876543210' },
       summary: {
         presentDays: 1,
         absentDays: 1,
@@ -159,6 +159,14 @@ describe('PersonalTrainerDashboard overview', () => {
     });
     attendanceReportResponse.complete();
     fixture.detectChanges();
+
+    const openWhatsApp = vi.spyOn(window, 'open').mockReturnValue(null);
+    component.sendAttendanceReportWhatsApp();
+    const attendanceMessage = decodeURIComponent(
+      String(openWhatsApp.mock.calls[0][0]).split('?text=')[1]
+    );
+    expect(attendanceMessage).toContain('Hello Test Member Mam,');
+    openWhatsApp.mockRestore();
 
     const root = fixture.nativeElement as HTMLElement;
     expect(root.querySelector('.attendance-day.present')).not.toBeNull();
@@ -223,5 +231,15 @@ describe('PersonalTrainerDashboard overview', () => {
     expect(root.textContent).toContain('No attendance records found for this month.');
     expect(root.querySelectorAll('.attendance-day.present, .attendance-day.absent')).toHaveLength(0);
     expect(root.querySelectorAll('.attendance-day.no-record')).toHaveLength(29);
+  });
+
+  it('uses the member gender when generating a Personal Trainer birthday message', () => {
+    const url = new URL(component.birthdayWhatsApp({
+      fullName: 'Reena',
+      gender: 'Female',
+      phone: '9876543210'
+    }));
+
+    expect(url.searchParams.get('text')).toContain('Happy Birthday Reena Mam!');
   });
 });

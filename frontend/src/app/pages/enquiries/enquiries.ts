@@ -14,6 +14,7 @@ import { finalize, forkJoin } from 'rxjs';
 import { EnquiryRecord, EnquiryService, EnquiryStatus } from '../../services/enquiry';
 import { MembershipPlanService } from '../../services/membership-plan';
 import { ManagementService } from '../../services/management';
+import { formatMemberGreeting } from '../../utils/member-greeting';
 
 @Component({
   selector: 'app-enquiries',
@@ -511,10 +512,7 @@ export class Enquiries implements OnInit, OnChanges {
   whatsappUrl(enquiry: EnquiryRecord): string {
     const phone = this.normalizedPhone(enquiry.phone);
     if (!phone) return '';
-    const salutation = /^female$/i.test(enquiry.gender || '')
-      ? ' Ma\'am'
-      : /^male$/i.test(enquiry.gender || '') ? ' Sir' : '';
-    const message = `Hello ${enquiry.fullName}${salutation},\n\nThank you for enquiring about our gym membership!\n\nWe received your enquiry and would be happy to assist you with our membership plans and fitness services.\n\nCould you please let us know a convenient time when we can call you to discuss the details?\n\nWe look forward to helping you.\n\nRegards,\nTeam SS Builds`;
+    const message = `${formatMemberGreeting(enquiry.fullName, enquiry.gender)}\n\nThank you for enquiring about our gym membership!\n\nWe received your enquiry and would be happy to assist you with our membership plans and fitness services.\n\nCould you please let us know a convenient time when we can call you to discuss the details?\n\nWe look forward to helping you.\n\nRegards,\nTeam SS Builds`;
     return `https://wa.me/${phone}?text=${encodeURIComponent(message)}`;
   }
 

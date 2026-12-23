@@ -1,6 +1,6 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { ActivatedRoute, provideRouter, Router } from '@angular/router';
-import { of, throwError } from 'rxjs';
+import { NEVER, of, throwError } from 'rxjs';
 import { AuthService } from '../../../services/auth';
 import { ResetPassword } from './reset-password';
 
@@ -39,6 +39,9 @@ describe('ResetPassword', () => {
   });
 
   it('validates the token and submits a matching new password', () => {
+    expect(fixture.nativeElement.textContent).toContain('New Password');
+    expect(fixture.nativeElement.textContent).toContain('Confirm New Password');
+    expect(validateResetToken).toHaveBeenCalledTimes(1);
     component.form.setValue({
       newPassword: 'NewPassword2!',
       confirmPassword: 'NewPassword2!'
@@ -129,5 +132,37 @@ describe('ResetPassword', () => {
     component.submit();
 
     expect(component.validToken).toBe(false);
+  });
+
+  it('ends stalled token validation instead of leaving the page loading forever', () => {
+    vi.useFakeTimers();
+    try {
+      fixture.destroy();
+      validateResetToken.mockReturnValue(NEVER);
+      fixture = TestBed.createComponent(ResetPassword);
+      component = fixture.componentInstance;
+      fixture.detectChanges();
+
+      expect(component.validating).toBe(true);
+      vi.advanceTimersByTime(15000);
+
+      expect(component.validating).toBe(false);
+      expect(component.validToken).toBe(false);
+      expect(component.errorMessage).toContain('Unable to verify');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('rejects passwords that do not meet the reset strength policy', () => {
+    component.form.setValue({
+      newPassword: 'password123',
+      confirmPassword: 'password123'
+    });
+
+    component.submit();
+
+    expect(component.form.controls.newPassword.invalid).toBe(true);
+    expect(resetPassword).not.toHaveBeenCalled();
   });
 });

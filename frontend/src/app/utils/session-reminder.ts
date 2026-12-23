@@ -1,4 +1,5 @@
 import { createWhatsAppUrl } from './whatsapp';
+import { formatMemberGreeting } from './member-greeting';
 
 interface DateParts {
   year: string;
@@ -38,10 +39,6 @@ export const buildSessionReminderWhatsAppUrl = (
     minute: '2-digit',
     hour12: true
   }).format(startAt);
-  const normalizedGender = String(session.client?.gender || '').trim().toLowerCase();
-  const genderTitle = normalizedGender === 'male'
-    ? 'Sir'
-    : normalizedGender === 'female' ? 'Mam' : '';
   const sessionDate = getDateParts(startAt, timeZone);
   const today = getDateParts(now, timeZone);
   const dateReference = sessionDate.year === today.year
@@ -56,7 +53,7 @@ export const buildSessionReminderWhatsAppUrl = (
       year: 'numeric'
     }).format(startAt)}`;
   const message = [
-    `Hi ${clientName}${genderTitle ? ` ${genderTitle}` : ''} 👋`,
+    formatMemberGreeting(clientName, session.client?.gender, 'Hi', ' 👋'),
     '',
     'This is a friendly reminder from your personal trainer.',
     '',

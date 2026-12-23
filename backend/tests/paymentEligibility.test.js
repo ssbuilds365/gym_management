@@ -38,6 +38,7 @@ test('gym membership eligibility is calculated from tenant-scoped successful pay
       _id: 'member-id',
       fullName: 'Alex Member',
       phone: '5551234567',
+      gender: 'Female',
       totalFee: 10000,
       alreadyPaid: 4000,
       pendingAmount: 6000,
@@ -55,12 +56,15 @@ test('gym membership eligibility is calculated from tenant-scoped successful pay
   assert.equal(response.statusCode, 200);
   assert.equal(response.body.category, 'gym-membership');
   assert.equal(response.body.members[0].pendingAmount, 6000);
+  assert.equal(response.body.members[0].gender, 'Female');
   assert.equal(pipeline[0].$match.tenantId, tenantId);
   assert.equal(pipeline[0].$match.businessId, businessId);
   const paymentLookup = pipeline.find(stage => stage.$lookup?.from === 'payments').$lookup;
   assert.ok(JSON.stringify(paymentLookup.pipeline).includes('"Success"'));
   const eligibleStage = pipeline.find(stage => stage.$match?.pendingAmount);
   assert.deepEqual(eligibleStage.$match.pendingAmount, { $gt: 0 });
+  assert.equal(pipeline.find(stage => stage.$project?.member)?.$project.member.gender, '$member.gender');
+  assert.equal(pipeline.find(stage => stage.$group?.gender)?.$group.gender.$first, '$member.gender');
 });
 
 test('PT eligibility only queries outstanding packages in the authenticated business', async t => {
@@ -73,6 +77,7 @@ test('PT eligibility only queries outstanding packages in the authenticated busi
       _id: 'member-id',
       fullName: 'Alex Member',
       phone: '5551234567',
+      gender: 'Male',
       totalFee: 5000,
       alreadyPaid: 2000,
       pendingAmount: 3000,
@@ -90,9 +95,12 @@ test('PT eligibility only queries outstanding packages in the authenticated busi
   assert.equal(response.statusCode, 200);
   assert.equal(response.body.category, 'personal-training');
   assert.equal(response.body.members[0].pendingAmount, 3000);
+  assert.equal(response.body.members[0].gender, 'Male');
   assert.equal(pipeline[0].$match.tenantId, tenantId);
   assert.equal(pipeline[0].$match.businessId, businessId);
   assert.deepEqual(pipeline[0].$match.$expr, {
     $gt: ['$totalFeeMinor', '$collectedAmountMinor']
   });
+  assert.equal(pipeline.find(stage => stage.$project?.member)?.$project.member.gender, '$member.gender');
+  assert.equal(pipeline.find(stage => stage.$group?.gender)?.$group.gender.$first, '$member.gender');
 });

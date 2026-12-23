@@ -48,9 +48,9 @@ exports.getEligiblePaymentMembers = async (req, res) => {
           { $match: { tenantId, businessId, status: { $ne: 'Cancelled' }, $expr: { $gt: ['$totalFeeMinor', '$collectedAmountMinor'] } } },
           { $lookup: { from: 'members', let: { memberId: '$memberId' }, pipeline: [{ $match: { $expr: { $and: [{ $eq: ['$_id', '$$memberId'] }, { $eq: ['$tenantId', tenantId] }, { $eq: ['$businessId', businessId] }, { $eq: ['$deletedAt', null] }] } } }], as: 'member' } },
           { $unwind: '$member' },
-          { $project: { member: { _id: '$member._id', fullName: '$member.fullName', phone: '$member.phone' }, ptPackage: { _id: '$_id', packageName: '$packageName', packageType: '$packageType', totalFee: { $divide: ['$totalFeeMinor', 100] }, alreadyPaid: { $divide: ['$collectedAmountMinor', 100] }, pendingAmount: { $divide: [{ $subtract: ['$totalFeeMinor', '$collectedAmountMinor'] }, 100] } } } },
+          { $project: { member: { _id: '$member._id', fullName: '$member.fullName', phone: '$member.phone', gender: '$member.gender' }, ptPackage: { _id: '$_id', packageName: '$packageName', packageType: '$packageType', totalFee: { $divide: ['$totalFeeMinor', 100] }, alreadyPaid: { $divide: ['$collectedAmountMinor', 100] }, pendingAmount: { $divide: [{ $subtract: ['$totalFeeMinor', '$collectedAmountMinor'] }, 100] } } } },
           { $sort: { 'member.fullName': 1, 'ptPackage.packageName': 1 } },
-          { $group: { _id: '$member._id', fullName: { $first: '$member.fullName' }, phone: { $first: '$member.phone' }, ptPackages: { $push: '$ptPackage' } } },
+          { $group: { _id: '$member._id', fullName: { $first: '$member.fullName' }, phone: { $first: '$member.phone' }, gender: { $first: '$member.gender' }, ptPackages: { $push: '$ptPackage' } } },
           { $addFields: { totalFee: { $sum: '$ptPackages.totalFee' }, alreadyPaid: { $sum: '$ptPackages.alreadyPaid' }, pendingAmount: { $sum: '$ptPackages.pendingAmount' } } },
           { $sort: { fullName: 1, _id: 1 } }
         ]);
@@ -147,7 +147,7 @@ exports.getEligiblePaymentMembers = async (req, res) => {
           },
           {
             $project: {
-              member: { _id: '$member._id', fullName: '$member.fullName', phone: '$member.phone' },
+              member: { _id: '$member._id', fullName: '$member.fullName', phone: '$member.phone', gender: '$member.gender' },
               membership: {
                 _id: '$_id',
                 planId: {
@@ -171,6 +171,7 @@ exports.getEligiblePaymentMembers = async (req, res) => {
               _id: '$member._id',
               fullName: { $first: '$member.fullName' },
               phone: { $first: '$member.phone' },
+              gender: { $first: '$member.gender' },
               memberships: { $push: '$membership' }
             }
           },
@@ -207,7 +208,7 @@ exports.getEligiblePaymentMembers = async (req, res) => {
           { $unwind: '$package' },
           { $match: { 'package.status': { $ne: 'Cancelled' } } },
           { $project: {
-            member: { _id: '$member._id', fullName: '$member.fullName', phone: '$member.phone' },
+            member: { _id: '$member._id', fullName: '$member.fullName', phone: '$member.phone', gender: '$member.gender' },
             ptPackage: {
               _id: '$_id',
               dueId: '$_id',
@@ -225,6 +226,7 @@ exports.getEligiblePaymentMembers = async (req, res) => {
             _id: '$member._id',
             fullName: { $first: '$member.fullName' },
             phone: { $first: '$member.phone' },
+            gender: { $first: '$member.gender' },
             ptPackages: { $push: '$ptPackage' }
           } },
           { $addFields: {

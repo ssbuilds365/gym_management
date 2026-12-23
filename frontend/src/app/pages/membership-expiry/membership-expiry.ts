@@ -14,11 +14,13 @@ import { FormsModule } from '@angular/forms';
 import { finalize, Subscription } from 'rxjs';
 import { DashboardService } from '../../services/dashboard';
 import { MembershipPlanService } from '../../services/membership-plan';
+import { formatMemberGreeting } from '../../utils/member-greeting';
 
 export interface ExpiringMember {
   memberId: string;
   membershipId: string;
   fullName: string;
+  gender?: string | null;
   phone: string;
   planName: string;
   planId: string;
@@ -312,7 +314,7 @@ export class MembershipExpiry implements OnChanges, OnInit, OnDestroy {
     if (!/^\+?[\d\s().-]{7,20}$/.test(rawPhone)) return null;
     const phone = rawPhone.replace(/\D/g, '');
     if (phone.length < 7 || phone.length > 15) return null;
-    const message = `Hello ${member.fullName}, your gym membership is expiring on ${this.formatDate(member.endDateLocal)}. Please contact us to renew your membership and continue your fitness journey. Thank you!`;
+    const message = `${formatMemberGreeting(member.fullName, member.gender)} your gym membership is expiring on ${this.formatDate(member.endDateLocal)}. Please contact us to renew your membership and continue your fitness journey. Thank you!`;
     return `https://wa.me/${phone}?text=${encodeURIComponent(message)}`;
   }
 

@@ -1,6 +1,6 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
-import { of, throwError } from 'rxjs';
+import { NEVER, of, throwError } from 'rxjs';
 import { AuthService } from '../../../services/auth';
 import { ForgotPassword } from './forgot-password';
 
@@ -12,6 +12,7 @@ describe('ForgotPassword', () => {
   beforeEach(async () => {
     forgotPassword = vi.fn().mockReturnValue(of({
       requestAccepted: true,
+      requestId: 'reset-request-123',
       message: 'Request received. If an account matches this email, a reset link will be sent.'
     }));
     await TestBed.configureTestingModule({
@@ -32,6 +33,7 @@ describe('ForgotPassword', () => {
 
     expect(forgotPassword).toHaveBeenCalledWith('owner@example.test');
     expect(component.infoMessage).toContain('If an account matches');
+    expect(component.requestId).toBe('reset-request-123');
     expect(component.errorMessage).toBe('');
   });
 
@@ -61,5 +63,22 @@ describe('ForgotPassword', () => {
 
     expect(component.infoMessage).toBe('');
     expect(component.errorMessage).toBe('Reset email could not be confirmed.');
+  });
+
+  it('ends a stalled request instead of leaving the form loading forever', () => {
+    vi.useFakeTimers();
+    try {
+      forgotPassword.mockReturnValue(NEVER);
+      component.form.controls.email.setValue('owner@example.test');
+      component.submit();
+
+      expect(component.loading).toBe(true);
+      vi.advanceTimersByTime(20000);
+
+      expect(component.loading).toBe(false);
+      expect(component.errorMessage).toContain('could not process the reset request');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

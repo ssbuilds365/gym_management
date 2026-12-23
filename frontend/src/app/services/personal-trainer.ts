@@ -362,24 +362,27 @@ export class PersonalTrainerService {
     return this.http.get(`${this.apiUrl}/feedback/settings`);
   }
 
-  regenerateFeedbackToken(): Observable<any> {
-    return this.http.post(`${this.apiUrl}/feedback/regenerate`, {});
+  updateFeedbackSettings(active: boolean): Observable<any> {
+    return this.http.patch(`${this.apiUrl}/feedback/settings`, { active });
   }
 
-  createMemberFeedbackLink(memberId: string): Observable<any> {
-    return this.http.post(
-      `${this.apiUrl}/feedback/members/${encodeURIComponent(memberId)}/link`,
-      {}
-    );
-  }
-
-  listFeedback(search = '', page = 1, limit = 20): Observable<any> {
+  listFeedback(
+    search = '',
+    page = 1,
+    limit = 20,
+    rating = 'all',
+    sort = 'newest'
+  ): Observable<any> {
     const prefix = `${this.authService.getSessionReference()}:feedback:`;
-    const key = `${prefix}${JSON.stringify([search, page, limit])}`;
+    const key = `${prefix}${JSON.stringify([search, page, limit, rating, sort])}`;
     return this.getCachedModuleList(key, 5000, () => {
       let params = new HttpParams();
       if (search) params = params.set('search', search);
-      params = params.set('page', page).set('limit', limit);
+      params = params
+        .set('page', page)
+        .set('limit', limit)
+        .set('rating', rating)
+        .set('sort', sort);
       return this.http.get(`${this.apiUrl}/feedback`, { params });
     });
   }

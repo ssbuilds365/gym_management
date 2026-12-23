@@ -55,7 +55,7 @@ const createPasswordResetEmail = ({ resetUrl, ownerName = 'there' }) => {
   const safeUrl = escapeHtml(resetUrl);
   return {
     subject: 'Reset Your SS Fitness Manager Password',
-    text: `Hello ${ownerName},\n\nUse this link to reset your SS Fitness Manager password within 15 minutes:\n${resetUrl}\n\nIf you did not request this reset, you can ignore this email. Your password will not change.`,
+    text: `Hello ${ownerName},\n\nWe received a request to reset your SS Fitness Manager account password.\n\nClick the link below to securely reset your password:\n${resetUrl}\n\nThis link is valid for 30 minutes and can only be used once.\n\nIf you did not request a password reset, you can safely ignore this email.\n\nSS Fitness Manager\nSS Builds365`,
     html: `<!doctype html>
 <html lang="en">
   <body style="margin:0;padding:24px;background:#f4f5f8;font-family:Arial,sans-serif;color:#202124">
@@ -72,11 +72,11 @@ const createPasswordResetEmail = ({ resetUrl, ownerName = 'there' }) => {
             <p style="margin:26px 0;text-align:center">
               <a href="${safeUrl}" style="display:inline-block;padding:14px 24px;border-radius:8px;background:#e5242a;color:#fff;text-decoration:none;font-weight:700">Reset Password</a>
             </p>
-            <p style="font-size:13px;line-height:1.6;color:#555">This secure link expires in <strong>15 minutes</strong> and can only be used once.</p>
+            <p style="font-size:13px;line-height:1.6;color:#555">This secure link is valid for <strong>30 minutes</strong> and can only be used once.</p>
             <p style="font-size:13px;line-height:1.6;color:#555">If you did not request this reset, ignore this email. Your password will not change.</p>
             <p style="font-size:12px;line-height:1.5;color:#777;word-break:break-all">If the button does not work, copy this link into your browser:<br><a href="${safeUrl}" style="color:#b51f25">${safeUrl}</a></p>
           </td></tr>
-          <tr><td style="padding:16px 28px;background:#f8f8fa;color:#888;font-size:11px;text-align:center">SS Fitness Manager · Account Security</td></tr>
+          <tr><td style="padding:16px 28px;background:#f8f8fa;color:#888;font-size:11px;text-align:center">SS Fitness Manager · SS Builds365</td></tr>
         </table>
       </td></tr>
     </table>

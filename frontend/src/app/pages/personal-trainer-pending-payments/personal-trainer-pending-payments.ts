@@ -1,9 +1,11 @@
 import { CommonModule } from '@angular/common';
 import { ChangeDetectionStrategy, ChangeDetectorRef, Component, OnDestroy, OnInit } from '@angular/core';
 import { FormsModule } from '@angular/forms';
+import { Router } from '@angular/router';
 import { finalize, Subscription } from 'rxjs';
 import { PersonalTrainerService } from '../../services/personal-trainer';
 import { createWhatsAppUrl, normalizeIndianMobile } from '../../utils/whatsapp';
+import { formatMemberGreeting } from '../../utils/member-greeting';
 
 @Component({
   selector: 'app-personal-trainer-pending-payments',
@@ -27,6 +29,7 @@ export class PersonalTrainerPendingPayments implements OnInit, OnDestroy {
   year = '';
   status = '';
   overdue = false;
+  filtersOpen = true;
   page = 1;
   limit = 25;
   totalPages = 1;
@@ -52,6 +55,7 @@ export class PersonalTrainerPendingPayments implements OnInit, OnDestroy {
 
   constructor(
     private readonly service: PersonalTrainerService,
+    private readonly router: Router,
     private readonly changeDetector: ChangeDetectorRef
   ) {}
 
@@ -102,6 +106,9 @@ export class PersonalTrainerPendingPayments implements OnInit, OnDestroy {
           agreedFeeDisplay: this.currency(due.agreedFeeMinor),
           confirmedPaidDisplay: this.currency(due.confirmedPaidMinor),
           remainingDisplay: this.currency(due.remainingMinor),
+          paymentProgress: this.paymentProgress(due),
+          statusLabel: this.statusLabel(due.status),
+          statusClass: this.statusClass(due.status),
           whatsappUrl: this.whatsapp(due)
         }));
         this.totalPages = response.pagination?.totalPages || 1;
@@ -191,6 +198,14 @@ export class PersonalTrainerPendingPayments implements OnInit, OnDestroy {
     this.load(false, this.summary === null);
   }
 
+  toggleFilters(): void {
+    this.filtersOpen = !this.filtersOpen;
+  }
+
+  backToDashboard(): void {
+    void this.router.navigate(['/trainer/dashboard']);
+  }
+
   confirmPayment(): void {
     if (!this.selectedDue || this.savingPayment) return;
     this.error = '';
@@ -232,12 +247,38 @@ export class PersonalTrainerPendingPayments implements OnInit, OnDestroy {
     if (!normalizeIndianMobile(phone)) return '';
     const monthName = new Intl.DateTimeFormat('en-IN', { month: 'long', timeZone: 'UTC' })
       .format(new Date(Date.UTC(due.billingYear, due.billingMonth - 1, 1)));
-    const message = `Hello ${due.memberId?.fullName || 'Client'},\n\nThis is a friendly reminder that your Personal Training fee for ${monthName} ${due.billingYear} is still pending.\n\nPending Amount: ${this.currency(due.remainingMinor)}.\n\nPlease let me know when you would be able to complete the payment.\n\nThank you.\n\nSS Fitness Manager`;
+    const message = `${formatMemberGreeting(due.memberId?.fullName || 'Client', due.memberId?.gender)}\n\nThis is a friendly reminder that your Personal Training fee for ${monthName} ${due.billingYear} is still pending.\n\nPending Amount: ${this.currency(due.remainingMinor)}.\n\nPlease let me know when you would be able to complete the payment.\n\nThank you.\n\nSS Fitness Manager`;
     return createWhatsAppUrl(phone, message);
   }
 
   currency(minor: number): string {
     return this.currencyFormatter.format((Number(minor) || 0) / 100);
+  }
+
+  currencyRupees(amount: number): string {
+    const value = Number(amount);
+    return this.currencyFormatter.format(Number.isFinite(value) ? value : 0);
+  }
+
+  paymentProgress(due: any): number {
+    const agreed = Number(due?.agreedFeeMinor);
+    const paid = Number(due?.confirmedPaidMinor);
+    if (!Number.isFinite(agreed) || agreed <= 0 || !Number.isFinite(paid) || paid < 0) return 0;
+    return Math.max(0, Math.min(100, Math.round((paid / agreed) * 100)));
+  }
+
+  statusLabel(status: string): string {
+    switch (String(status || '').toUpperCase()) {
+      case 'UNPAID': return 'Unpaid';
+      case 'PARTIALLY PAID': return 'Partially Paid';
+      case 'OVERDUE': return 'Overdue';
+      case 'PAID': return 'Paid';
+      default: return status || 'Pending';
+    }
+  }
+
+  statusClass(status: string): string {
+    return String(status || 'pending').toLowerCase().replace(/\s+/g, '-');
   }
 
   trackDue(_index: number, due: any): string {

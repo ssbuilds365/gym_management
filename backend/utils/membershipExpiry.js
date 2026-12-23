@@ -214,7 +214,7 @@ const createMembershipExpiryPipeline = ({
               }
             }
           },
-          { $project: { fullName: 1, phone: 1 } }
+          { $project: { fullName: 1, phone: 1, gender: 1 } }
         ],
         as: 'member'
       }
@@ -312,6 +312,7 @@ const createMembershipExpiryPipeline = ({
               membershipId: '$_id',
               fullName: '$member.fullName',
               phone: '$member.phone',
+              gender: '$member.gender',
               planName: { $ifNull: ['$plan.planName', 'Membership Plan'] },
               planId: 1,
               startDate: 1,

@@ -12,6 +12,7 @@ describe('Payments', () => {
   let paymentService: {
     getEligibleMembers: ReturnType<typeof vi.fn>;
     getPayments: ReturnType<typeof vi.fn>;
+    getMemberPayments: ReturnType<typeof vi.fn>;
     createPayment: ReturnType<typeof vi.fn>;
     recordPersonalTrainingPayment: ReturnType<typeof vi.fn>;
   };
@@ -50,6 +51,7 @@ describe('Payments', () => {
         },
         pagination: { currentPage: 1, totalPayments: 0, totalPages: 0 }
       })),
+      getMemberPayments: vi.fn().mockReturnValue(of({ success: true, payments: [] })),
       createPayment: vi.fn().mockReturnValue(of({ success: true })),
       recordPersonalTrainingPayment: vi.fn().mockReturnValue(of({ success: true }))
     };
@@ -314,5 +316,100 @@ describe('Payments', () => {
 
     expect(firstRequestId).toBeTruthy();
     expect(paymentService.recordPersonalTrainingPayment.mock.calls[1][1].requestId).toBe(firstRequestId);
+  });
+
+  it('shows grouped Owner balances and preserves member, collect and WhatsApp actions', () => {
+    const member = {
+      _id: 'member-balance-123456789',
+      fullName: 'Alex Balance',
+      phone: '9876543210',
+      gender: 'Female',
+      totalFee: 5000,
+      alreadyPaid: 1500,
+      pendingAmount: 3500,
+      memberships: [
+        {
+          _id: 'membership-1',
+          planId: { planName: 'Annual Fitness' },
+          planPrice: 2500,
+          alreadyPaid: 1000,
+          pendingAmount: 1500
+        },
+        {
+          _id: 'membership-2',
+          planId: { planName: 'Strength Add-on' },
+          planPrice: 1500,
+          alreadyPaid: 500,
+          pendingAmount: 1000
+        },
+        {
+          _id: 'membership-3',
+          planId: { planName: 'Locker Access' },
+          planPrice: 1000,
+          alreadyPaid: 0,
+          pendingAmount: 1000
+        }
+      ]
+    };
+    paymentService.getEligibleMembers.mockReturnValueOnce(of({
+      success: true,
+      category: 'gym-membership',
+      members: [member]
+    }));
+    const memberSelected = vi.spyOn(component.memberSelected, 'emit');
+
+    component.togglePendingBalances();
+    fixture.detectChanges();
+
+    expect(component.pendingBalanceTotal).toBe(3500);
+    expect(component.filteredBalanceMembers).toHaveLength(1);
+    expect(component.partialBalanceCount).toBe(2);
+    expect(component.unpaidBalanceCount).toBe(1);
+    expect(fixture.nativeElement.textContent).toContain('₹3,500.00');
+    expect(fixture.nativeElement.textContent).toContain('Annual Fitness');
+    expect(fixture.nativeElement.textContent).toContain('Unpaid');
+    expect(fixture.nativeElement.textContent).toContain('30% paid');
+    expect(fixture.nativeElement.querySelector('.balance-whatsapp-button')?.href)
+      .toContain('https://wa.me/919876543210?text=');
+    expect(decodeURIComponent(
+      fixture.nativeElement.querySelector('.balance-whatsapp-button')?.href.split('?text=')[1] || ''
+    )).toContain('Hello Alex Balance Mam,');
+
+    component.balanceStatus = 'UNPAID';
+    expect(component.filteredBalanceMembers).toHaveLength(1);
+    expect(component.pendingBalanceTotal).toBe(1000);
+    component.balanceSearch = 'no matching member';
+    expect(component.filteredBalanceMembers).toHaveLength(0);
+    component.clearBalanceFilters();
+    expect(component.pendingBalanceTotal).toBe(3500);
+
+    component.viewMemberFromBalance(member);
+    expect(memberSelected).toHaveBeenCalledWith(member);
+
+    paymentService.getMemberPayments.mockReturnValueOnce(of({
+      success: true,
+      payments: [{
+        _id: 'payment-history-1',
+        amount: 1250,
+        paymentDate: '2026-12-21T00:00:00.000Z',
+        paymentMethod: 'UPI',
+        receiptNumber: 'RCPT-001',
+        status: 'Success'
+      }]
+    }));
+    const historyButton = fixture.nativeElement.querySelector('.balance-history-button') as HTMLButtonElement;
+    historyButton.click();
+    fixture.detectChanges();
+    expect(paymentService.getMemberPayments).toHaveBeenCalledWith(member._id);
+    expect(fixture.nativeElement.textContent).toContain('₹1,250.00');
+    expect(fixture.nativeElement.textContent).toContain('RCPT-001');
+    component.closeBalancePaymentHistory();
+
+    component.collectFromBalance(member);
+    fixture.detectChanges();
+    expect(component.showPaymentForm).toBe(true);
+    expect(component.selectedMemberId).toBe(member._id);
+    expect(component.memberships).toHaveLength(3);
+    expect(paymentService.getEligibleMembers).toHaveBeenCalledOnce();
   });
 });

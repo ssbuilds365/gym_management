@@ -44,7 +44,7 @@ const createRequest = (body = {}, query = {}, params = {}) => ({
   params
 });
 
-const member = { _id: memberId, fullName: 'Member One', phone: '555-0100', memberId: 'M-1' };
+const member = { _id: memberId, fullName: 'Member One', phone: '555-0100', memberId: 'M-1', gender: 'Female' };
 const schedule = overrides => ({
   _id: scheduleId,
   tenantId,
@@ -399,6 +399,7 @@ test('due reminder polling returns all scheduled clients in the 30-minute window
     'Member One'
   ]);
   assert.deepEqual(second.body.reminders.map(item => item._id), first.body.reminders.map(item => item._id));
+  assert.equal(first.body.reminders.find(item => item.client.fullName === 'Member One').client.gender, 'Female');
   assert.equal(sessionQueries[0].tenantId, tenantId);
   assert.equal(sessionQueries[0].ownerId, ownerId);
   assert.equal(sessionQueries[0].status, 'Scheduled');

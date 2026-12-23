@@ -133,6 +133,19 @@ legend {
   outline-offset: 3px;
 }
 
+.optional-stars button {
+  font-size: 30px;
+}
+
+.form-trap {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
 .submit {
   width: 100%;
   border: 0;

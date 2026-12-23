@@ -41,6 +41,7 @@ test('today birthdays use local business date, tenant scope, and include inactiv
       _id: 'member-id',
       fullName: 'Alex Member',
       phone: '5551234567',
+      gender: 'Female',
       dateOfBirth: birthday
     }];
   });
@@ -58,6 +59,7 @@ test('today birthdays use local business date, tenant scope, and include inactiv
     _id: 'member-id',
     fullName: 'Alex Member',
     phone: '5551234567',
+    gender: 'Female',
     age: 26
   }]);
 
@@ -73,6 +75,7 @@ test('today birthdays use local business date, tenant scope, and include inactiv
   assert.deepEqual(pipeline.at(-1).$project, {
     fullName: 1,
     phone: 1,
+    gender: 1,
     dateOfBirth: 1
   });
 });

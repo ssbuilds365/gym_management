@@ -62,6 +62,7 @@
         <app-lazy-owner-feature
           [featureName]="featureNameForPath(item.path)"
           [active]="activePath === item.path"
+          [showLoadError]="false"
           [inputs]="featureInputsFor(item.path)"
           [retryKey]="retryCounts[item.path] || 0"
           (events)="handleLazyFeatureEvent($event)"

@@ -1,18 +1,13 @@
 import {
-  canPreloadOnIdle,
+  cancelTrainerPreloads,
+  drainOwnerPreloads,
   drainTrainerPreloads,
+  ownerPreloadProgress$,
+  preloadOwnerFeature,
   preloadTrainerFeature
 } from './feature-preloader';
 
 describe('feature preloader', () => {
-  it('skips idle downloads on mobile or constrained networks', () => {
-    expect(canPreloadOnIdle({ mobile: true })).toBe(false);
-    expect(canPreloadOnIdle({ mobile: false, saveData: true })).toBe(false);
-    expect(canPreloadOnIdle({ mobile: false, effectiveType: '2g' })).toBe(false);
-    expect(canPreloadOnIdle({ mobile: false, downlink: 0.5 })).toBe(false);
-    expect(canPreloadOnIdle({ mobile: false, effectiveType: '4g', downlink: 10 })).toBe(true);
-  });
-
   it('runs queued tasks one at a time and prioritizes user intent', async () => {
     const calls: string[] = [];
     let finishFirst!: () => void;
@@ -44,5 +39,65 @@ describe('feature preloader', () => {
     drainTrainerPreloads();
 
     await vi.waitFor(() => expect(load).toHaveBeenCalledTimes(1));
+  });
+
+  it('records failed imports and retries them when requested again', async () => {
+    const load = vi.fn()
+      .mockRejectedValueOnce(new Error('temporary import failure'))
+      .mockResolvedValueOnce(undefined);
+    const progress: Array<{ failed: string[]; completed: number; completedFeatures: string[] }> = [];
+    const subscription = ownerPreloadProgress$.subscribe(state =>
+      progress.push({
+        failed: state.failed,
+        completed: state.completed,
+        completedFeatures: state.completedFeatures
+      })
+    );
+    const warning = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+
+    preloadOwnerFeature('spec-retry', load);
+    drainOwnerPreloads();
+    await vi.waitFor(() => expect(progress.at(-1)?.failed).toContain('owner:spec-retry'));
+
+    preloadOwnerFeature('spec-retry', load);
+    drainOwnerPreloads();
+    await vi.waitFor(() => {
+      expect(progress.at(-1)?.failed).toEqual([]);
+      expect(progress.at(-1)?.completedFeatures).toContain('owner:spec-retry');
+    });
+
+    expect(load).toHaveBeenCalledTimes(2);
+    expect(warning).toHaveBeenCalledTimes(1);
+    subscription.unsubscribe();
+    warning.mockRestore();
+  });
+
+  it('cancels queued imports on logout without mixing role queues', async () => {
+    const calls: string[] = [];
+    let finishFirst!: () => void;
+    const firstTask = new Promise<void>(resolve => finishFirst = resolve);
+    const firstLoad = vi.fn(() => {
+      calls.push('first');
+      return firstTask;
+    });
+    const queuedLoad = vi.fn(() => {
+      calls.push('queued');
+      return Promise.resolve();
+    });
+    const ownerLoad = vi.fn(async () => calls.push('owner'));
+
+    preloadTrainerFeature('spec-cancel-first', firstLoad, 'idle');
+    preloadTrainerFeature('spec-cancel-queued', queuedLoad, 'idle');
+    drainTrainerPreloads();
+    preloadOwnerFeature('spec-owner-scope', ownerLoad, 'idle');
+    drainOwnerPreloads();
+    await vi.waitFor(() => expect(ownerLoad).toHaveBeenCalledOnce());
+
+    cancelTrainerPreloads();
+    finishFirst();
+    await vi.waitFor(() => expect(calls).toContain('first'));
+
+    expect(queuedLoad).not.toHaveBeenCalled();
+    expect(calls).toContain('owner');
   });
 });

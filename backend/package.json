@@ -12,7 +12,8 @@
     "migrate:kiosk-idempotency-index": "node scripts/migrateKioskIdempotencyIndex.js",
     "migrate:biometric-duplicate-index": "node scripts/migrateBiometricDuplicateIndex.js",
     "migrate:trainer-staff-ids": "node scripts/migrateTrainerStaffIds.js",
-    "migrate:trainer-session-duplicate-index": "node scripts/migrateTrainerSessionDuplicateIndex.js"
+    "migrate:trainer-session-duplicate-index": "node scripts/migrateTrainerSessionDuplicateIndex.js",
+    "migrate:feedback-settings-scopes": "node scripts/migrateFeedbackSettingsScopes.js"
   },
   "keywords": [],
   "author": "",

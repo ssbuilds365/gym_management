@@ -4,11 +4,15 @@
   <div class="page-heading">
     <div>
       <span class="eyebrow">FINANCIAL MANAGEMENT</span>
-      <h2>Payments & Fees</h2>
+      <h2>{{ businessType === 'Personal Trainer' ? 'Payments & Fees' : 'Pending Payments' }}</h2>
       <p>Manage member payments, collections and transaction history.</p>
     </div>
 
     <div class="heading-actions">
+      <button *ngIf="businessType !== 'Personal Trainer'" class="secondary-btn pending-toggle"
+        type="button" (click)="togglePendingBalances()" [attr.aria-expanded]="pendingBalancesOpen">
+        {{ pendingBalancesOpen ? 'Hide Balances' : 'Pending Balances' }}
+      </button>
       <button class="secondary-btn" (click)="loadPayments()" [disabled]="loading">
         ↻ Refresh
       </button>
@@ -66,12 +70,152 @@
     <div class="payment-stat-card">
       <div class="stat-icon outstanding-icon">!</div>
       <div>
-        <span>Outstanding Fees</span>
-        <h3>{{ paymentSummaryLoaded && hasOutstandingSummary ? '₹' + (totalOutstanding | number:'1.2-2') : '—' }}</h3>
-        <small>Unpaid non-cancelled membership balances</small>
+        <span>{{ businessType === 'Personal Trainer' ? 'PT Outstanding Fees' : 'Total Pending Amount' }}</span>
+        <h3>{{ paymentSummaryLoaded && hasOutstandingSummary ? formatRupees(totalOutstanding) : '—' }}</h3>
+        <small>{{ businessType === 'Personal Trainer' ? 'Open training-ledger balances' : 'Unpaid non-cancelled membership balances' }}</small>
       </div>
     </div>
 
+  </div>
+
+  <section class="outstanding-panel" *ngIf="pendingBalancesOpen && businessType !== 'Personal Trainer'"
+    aria-label="Pending member balances">
+    <header class="outstanding-heading">
+      <div>
+        <span class="eyebrow">OUTSTANDING LEDGER</span>
+        <h3>Pending Payments</h3>
+        <p>Balances are grouped by member and calculated from the existing payment ledger.</p>
+      </div>
+      <label class="balance-category-control">
+        <span>Payment category</span>
+        <select [(ngModel)]="balanceCategory" (ngModelChange)="onBalanceCategoryChange()">
+          <option value="gym-membership">Gym membership</option>
+          <option value="personal-training">Personal training</option>
+        </select>
+      </label>
+    </header>
+
+    <div class="balance-summary" *ngIf="!membersLoading && !balancesError">
+      <article><span>Filtered Pending Amount</span><strong>{{ formatRupees(pendingBalanceTotal) }}</strong></article>
+      <article><span>Pending Clients</span><strong>{{ filteredBalanceMembers.length }}</strong></article>
+      <article><span>Partially Paid Plans</span><strong>{{ partialBalanceCount }}</strong></article>
+      <article><span>Unpaid Plans</span><strong>{{ unpaidBalanceCount }}</strong></article>
+    </div>
+
+    <div class="balance-controls">
+      <label>
+        <span>Search client</span>
+        <input type="search" [(ngModel)]="balanceSearch" placeholder="Name, phone or member ID">
+      </label>
+      <label>
+        <span>Payment status</span>
+        <select [(ngModel)]="balanceStatus">
+          <option value="">All statuses</option>
+          <option value="UNPAID">Unpaid</option>
+          <option value="PARTIALLY PAID">Partially Paid</option>
+        </select>
+      </label>
+      <button type="button" class="clear-filters" (click)="clearBalanceFilters()">Clear Filters</button>
+    </div>
+
+    <div class="balance-loading" *ngIf="membersLoading" role="status" aria-live="polite">
+      <span class="spinner" aria-hidden="true"></span> Loading outstanding balances…
+    </div>
+    <p class="balance-error" *ngIf="balancesError && !membersLoading" role="alert">
+      {{ balancesError }}
+      <button type="button" (click)="loadEligibleMembers(balanceCategory, true)">Retry</button>
+    </p>
+
+    <div class="balance-list" *ngIf="!membersLoading && !balancesError && !showPaymentForm">
+      <article class="balance-card" *ngFor="let member of filteredBalanceMembers">
+        <div class="balance-card-heading">
+          <div class="balance-client">
+            <span class="balance-avatar" aria-hidden="true">
+              {{ member.fullName.charAt(0).toUpperCase() || 'M' }}
+            </span>
+            <div>
+              <h4>{{ member.fullName || 'Member' }}</h4>
+              <span class="balance-member-id">Member ID: {{ member._id }}</span>
+              <a *ngIf="member.phone" class="balance-phone" [href]="'tel:' + member.phone">{{ member.phone }}</a>
+              <span *ngIf="!member.phone" class="balance-phone">Phone unavailable</span>
+            </div>
+          </div>
+          <span class="balance-pending-pill">Pending {{ formatRupees(member.pendingAmount) }}</span>
+        </div>
+
+        <div class="balance-financials">
+          <div><span>Total agreed fee</span><strong>{{ formatRupees(member.totalFee) }}</strong></div>
+          <div><span>Amount paid</span><strong>{{ formatRupees(member.alreadyPaid) }}</strong></div>
+          <div class="balance-due"><span>Pending amount</span><strong>{{ formatRupees(member.pendingAmount) }}</strong></div>
+        </div>
+
+        <div class="balance-progress" *ngIf="hasBalanceProgress(member.totalFee, member.alreadyPaid)">
+          <div><span>Payment progress</span><strong>{{ balanceProgress(member.totalFee, member.alreadyPaid) }}% paid</strong></div>
+          <span class="balance-progress-track" role="progressbar"
+            [attr.aria-valuenow]="balanceProgress(member.totalFee, member.alreadyPaid)"
+            aria-valuemin="0" aria-valuemax="100">
+            <span [style.width.%]="balanceProgress(member.totalFee, member.alreadyPaid)"></span>
+          </span>
+        </div>
+
+        <div class="balance-plans" *ngIf="(balanceCategory === 'gym-membership' ? member.memberships : member.ptPackages)?.length">
+          <div class="balance-plan" *ngFor="let plan of (balanceCategory === 'gym-membership' ? member.memberships : member.ptPackages)">
+            <div>
+              <strong>{{ balancePlanName(plan) }}</strong>
+              <small>{{ balancePlanType(plan) }}
+                <ng-container *ngIf="plan.billingMonth && plan.billingYear"> · {{ plan.billingMonth }}/{{ plan.billingYear }}</ng-container>
+              </small>
+            </div>
+            <span class="plan-status" [class.partial]="balancePaymentStatus(plan) === 'PARTIALLY PAID'">
+              {{ balancePaymentStatus(plan) === 'PARTIALLY PAID' ? 'Partially Paid' : 'Unpaid' }}
+            </span>
+          </div>
+        </div>
+
+        <div class="balance-actions">
+          <button type="button" class="balance-view-button" (click)="viewMemberFromBalance(member)">View Member</button>
+          <button type="button" class="balance-collect-button" (click)="collectFromBalance(member)">Collect Payment</button>
+          <a *ngIf="whatsappBalanceReminder(member)" class="balance-whatsapp-button"
+            [href]="whatsappBalanceReminder(member)" target="_blank" rel="noopener">WhatsApp Reminder</a>
+          <button type="button" class="balance-history-button" (click)="openBalancePaymentHistory(member)">Payment History</button>
+        </div>
+      </article>
+    </div>
+
+    <div class="balance-empty" *ngIf="!membersLoading && !balancesError && !filteredBalanceMembers.length">
+      <strong>No outstanding balances found</strong>
+      <span>Try changing the search or status filter.</span>
+    </div>
+  </section>
+
+  <div class="balance-history-modal" *ngIf="balanceHistoryMember" (click)="closeBalancePaymentHistory()">
+    <section class="balance-history-dialog" (click)="$event.stopPropagation()"
+      aria-label="Member payment history">
+      <header>
+        <div>
+          <span class="eyebrow">PAYMENT RECORDS</span>
+          <h3>{{ balanceHistoryMember.fullName }} · History</h3>
+          <p>Transactions recorded for this member.</p>
+        </div>
+        <button type="button" class="balance-history-close" (click)="closeBalancePaymentHistory()"
+          aria-label="Close payment history">×</button>
+      </header>
+      <p class="balance-history-state" *ngIf="balanceHistoryLoading" role="status">Loading payment history…</p>
+      <p class="balance-history-error" *ngIf="balanceHistoryError" role="alert">{{ balanceHistoryError }}</p>
+      <div class="balance-history-records" *ngIf="!balanceHistoryLoading && !balanceHistoryError && balancePaymentHistory.length">
+        <article *ngFor="let payment of balancePaymentHistory">
+          <div>
+            <strong>{{ formatRupees(payment.amount) }}</strong>
+            <span>{{ payment.paymentDate | date:'mediumDate' }} · {{ payment.paymentMethod || 'Payment' }}</span>
+            <small>{{ payment.receiptNumber || payment.transactionId || 'No receipt reference' }}</small>
+          </div>
+          <span class="history-status">{{ payment.status || 'Recorded' }}</span>
+        </article>
+      </div>
+      <div class="balance-history-empty" *ngIf="!balanceHistoryLoading && !balanceHistoryError && !balancePaymentHistory.length">
+        No payment records are available for this member.
+      </div>
+    </section>
   </div>
 
   <!-- Collect Payment Form -->

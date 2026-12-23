@@ -91,4 +91,7 @@ test('expiry aggregation is tenant-scoped, deduplicates members and pages filter
   assert.equal(facets.records[2].$skip, 20);
   assert.equal(facets.records[3].$limit, 10);
   assert.equal(facets.records[0].$match.$or[0]['member.fullName'].source, 'A\\.\\*');
+  const memberLookup = pipeline.find(stage => stage.$lookup?.from === 'members').$lookup;
+  assert.equal(memberLookup.pipeline[1].$project.gender, 1);
+  assert.equal(facets.records.at(-1).$project.gender, '$member.gender');
 });

@@ -1,50 +1,179 @@
 <section class="pt-expiring">
-  <header><div><span>PERSONAL TRAINING</span><h2>Personal Training Plans Expiring Soon</h2><p>Monitor client training plans and manage renewals. Dates use Asia/Kolkata.</p></div></header>
-  <div class="expiring-summary" *ngIf="summary">
-    <article><span>Expiring in Next 5 Days</span><strong>{{ summary.expiringInNext5Days }}</strong></article>
-    <article><span>Expiring Today</span><strong>{{ summary.expiringToday }}</strong></article>
-    <article><span>Already Expired</span><strong>{{ summary.alreadyExpired }}</strong></article>
+  <header class="expiring-hero">
+    <div class="hero-copy">
+      <span class="hero-eyebrow">PERSONAL TRAINING</span>
+      <h1>Expiring Training Plans</h1>
+      <p>Keep client plans on track and renew them at the right time. Dates use {{ timeZone }}.</p>
+    </div>
+    <div class="hero-actions">
+      <button type="button" class="hero-button back-button" (click)="backToDashboard()">
+        <span aria-hidden="true">←</span> Dashboard
+      </button>
+      <button type="button" class="hero-button filter-button" (click)="toggleFilters()"
+        [attr.aria-expanded]="filtersOpen" aria-controls="expiring-filters">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M7 12h10m-7 6h4" /></svg>
+        {{ filtersOpen ? 'Hide Filters' : 'Filters' }}
+      </button>
+    </div>
+  </header>
+
+  <section class="expiring-summary" *ngIf="summary" aria-label="Training plan summary">
+    <article class="summary-card total-card">
+      <span class="summary-icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24"><path d="M4 7h16M6 4v6m12-6v6M5 11h14v9H5z" /></svg>
+      </span>
+      <div><span>Total Training Plans</span><strong>{{ summary.totalTrainingPlans ?? '—' }}</strong></div>
+      <small>Tracked plans</small>
+    </article>
+    <article class="summary-card soon-card">
+      <span class="summary-icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></svg>
+      </span>
+      <div><span>Expiring Soon</span><strong>{{ summary.expiringInNext5Days }}</strong></div>
+      <small>Within 5 days</small>
+    </article>
+    <article class="summary-card expired-card">
+      <span class="summary-icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24"><path d="M12 3 2.8 20h18.4L12 3Z" /><path d="M12 9v5m0 3h.01" /></svg>
+      </span>
+      <div><span>Already Expired</span><strong>{{ summary.alreadyExpired }}</strong></div>
+      <small>Needs attention</small>
+    </article>
+  </section>
+
+  <p class="error" *ngIf="error" role="alert">
+    <span>{{ error }}</span>
+    <button type="button" (click)="load()">Retry</button>
+  </p>
+  <div class="loading-state" *ngIf="loading" role="status" aria-live="polite">
+    <span class="spinner" aria-hidden="true"></span> Loading training plans…
   </div>
-  <p class="error" *ngIf="error" role="alert">{{ error }} <button type="button" (click)="load()">Retry</button></p>
-  <div class="loading-state" *ngIf="loading" role="status" aria-live="polite">Loading personal training plans…</div>
-  <div class="expiring-controls">
-    <input type="search" [(ngModel)]="search" (ngModelChange)="onSearchChange()" placeholder="Search client, phone or plan">
-    <select [(ngModel)]="status" (ngModelChange)="onFilterChange()" aria-label="Status">
-      <option value="">All statuses</option>
-      <option value="Active">Active</option>
-      <option value="Expired">Expired</option>
-    </select>
-    <input type="date" [(ngModel)]="expiry" (ngModelChange)="onFilterChange()" aria-label="Expiry date">
-    <button type="button" class="clear-expiring-filters" (click)="clearFilters()">Clear Filters</button>
+
+  <section class="filter-panel" id="expiring-filters" *ngIf="filtersOpen" aria-label="Training plan filters">
+    <div class="filter-heading">
+      <div><span class="section-kicker">REFINE LIST</span><h2>Search and filters</h2></div>
+      <button type="button" class="clear-expiring-filters" (click)="clearFilters()">Clear Filters</button>
+    </div>
+    <div class="expiring-controls">
+      <label class="search-control">
+        <span>Search client or plan</span>
+        <span class="input-wrap">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.8" /><path d="m16 16 4.5 4.5" /></svg>
+          <input type="search" [(ngModel)]="search" (ngModelChange)="onSearchChange()"
+            placeholder="Name, phone or plan">
+        </span>
+      </label>
+      <label>
+        <span>Plan status</span>
+        <select [(ngModel)]="status" (ngModelChange)="onFilterChange()" aria-label="Plan status">
+          <option value="">All statuses</option>
+          <option value="Active">Active</option>
+          <option value="Expired">Expired</option>
+        </select>
+      </label>
+      <label>
+        <span>Expiry date</span>
+        <input type="date" [(ngModel)]="expiry" (ngModelChange)="onFilterChange()" aria-label="Expiry date">
+      </label>
+    </div>
+  </section>
+
+  <div class="loading-skeleton" *ngIf="loading && !plans.length" aria-hidden="true">
+    <div></div><div></div>
   </div>
-  <div class="table">
-    <table>
-      <thead><tr><th>Client</th><th>Client ID</th><th>Phone</th><th>Plan</th><th>Expiry</th><th>Remaining</th><th>Agreed Fee</th><th>Paid Amount</th><th>Pending Amount</th><th>Payment Status</th><th>Actions</th></tr></thead>
-      <tbody>
-        <tr *ngFor="let plan of plans; trackBy: trackByPlan">
-          <td data-label="Client">{{ plan.member?.fullName }}</td>
-          <td data-label="Client ID">{{ plan.member?.memberId || plan.member?._id }}</td>
-          <td data-label="Phone">{{ plan.member?.phone || '—' }}</td>
-          <td data-label="Plan">{{ plan.packageName }}</td>
-          <td data-label="Expiry">{{ plan.expiryDate ? (plan.expiryDate | date:'mediumDate':timeZone) : '—' }}</td>
-          <td data-label="Remaining"><span class="expiry-label" [ngClass]="plan.expiryClass">{{ plan.expiryLabel }}</span><small>{{ plan.expiryCategory }}</small></td>
-          <td data-label="Agreed Fee">{{ plan.agreedFee | currency:'INR':'symbol':'1.0-2' }}</td>
-          <td data-label="Paid Amount">{{ plan.paidAmount | currency:'INR':'symbol':'1.0-2' }}</td>
-          <td data-label="Pending Amount">{{ plan.pendingAmount | currency:'INR':'symbol':'1.0-2' }}</td>
-          <td data-label="Payment Status"><span class="expiring-status" [class.partial]="plan.paymentStatus === 'Partially Paid'">{{ plan.paymentStatus }}</span></td>
-          <td data-label="Actions" class="expiring-actions">
-            <button type="button" (click)="viewMember(plan.member?._id)">View Member</button>
-            <button type="button" (click)="renewPlan(plan.member?._id)">Renew Plan</button>
-            <a *ngIf="plan.whatsappUrl" [href]="plan.whatsappUrl" target="_blank" rel="noopener">WhatsApp</a>
-          </td>
-        </tr>
-        <tr *ngIf="!loading && !error && !plans.length"><td colspan="11" class="empty">No personal training plans found.</td></tr>
-      </tbody>
-    </table>
+
+  <div class="plan-list" *ngIf="!loading && !error && plans.length">
+    <article class="plan-card" *ngFor="let plan of plans; trackBy: trackByPlan"
+      [ngClass]="'card-' + plan.expiryClass">
+      <div class="plan-card-heading">
+        <div class="status-stack">
+          <span class="expiry-badge" [ngClass]="plan.expiryClass">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <circle *ngIf="plan.expiryClass !== 'expired'" cx="12" cy="12" r="9" />
+              <path *ngIf="plan.expiryClass === 'expired'" d="M12 3 2.8 20h18.4L12 3Z" />
+              <path *ngIf="plan.expiryClass === 'expired'" d="M12 9v5m0 3h.01" />
+              <path *ngIf="plan.expiryClass !== 'expired'" d="M12 7v5l3 2" />
+            </svg>
+            {{ plan.expiryCategory }}
+          </span>
+          <strong class="expiry-countdown" [ngClass]="plan.expiryClass">{{ plan.expiryLabel }}</strong>
+        </div>
+        <span class="payment-badge"
+          [class.paid]="plan.paymentStatus === 'Paid'"
+          [class.partial]="plan.paymentStatus === 'Partially Paid'"
+          [class.unpaid]="plan.paymentStatus === 'Unpaid'">
+          {{ plan.paymentStatus }}
+        </span>
+      </div>
+
+      <div class="client-section">
+        <span class="client-avatar" aria-hidden="true">
+          {{ plan.member?.fullName?.charAt(0)?.toUpperCase() || 'C' }}
+        </span>
+        <div class="client-copy">
+          <h2>{{ plan.member?.fullName || 'Client' }}</h2>
+          <span class="client-id">Client ID: {{ plan.member?.memberId || plan.member?._id || '—' }}</span>
+          <span class="client-phone">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3h3l1.5 4-2 1.5a15 15 0 0 0 6 6l1.5-2 4 1.5v3a2 2 0 0 1-2.2 2A17 17 0 0 1 5 5.2 2 2 0 0 1 7 3Z" /></svg>
+            {{ plan.member?.phone || 'Phone unavailable' }}
+          </span>
+        </div>
+      </div>
+
+      <div class="plan-details">
+        <div class="detail-block">
+          <span class="detail-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24"><path d="M4 5h16v14H4zM8 9h8m-8 4h8m-8 3h5" /></svg>
+          </span>
+          <div><small>Training Plan</small><strong>{{ plan.packageName || 'Personal Training' }}</strong></div>
+        </div>
+        <div class="detail-block">
+          <span class="detail-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="2" /><path d="M7 3v4m10-4v4M3 10h18" /></svg>
+          </span>
+          <div><small>Expiry Date</small><strong>{{ plan.expiryDate ? (plan.expiryDate | date:'mediumDate':timeZone) : '—' }}</strong></div>
+        </div>
+      </div>
+
+      <div class="financial-grid" aria-label="Plan payment summary">
+        <div class="financial-cell">
+          <span>Agreed Fee</span><strong>{{ plan.agreedFee | currency:'INR':'symbol':'1.0-2' }}</strong>
+        </div>
+        <div class="financial-cell">
+          <span>Paid Amount</span><strong>{{ plan.paidAmount | currency:'INR':'symbol':'1.0-2' }}</strong>
+        </div>
+        <div class="financial-cell pending-cell" [class.outstanding]="plan.pendingAmount > 0">
+          <span>Pending Amount</span><strong>{{ plan.pendingAmount | currency:'INR':'symbol':'1.0-2' }}</strong>
+        </div>
+      </div>
+
+      <div class="plan-actions">
+        <button type="button" class="action-button view-button" (click)="viewMember(plan.member?._id)">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2m8-10a4 4 0 1 0 0-8 4 4 0 0 0 0 8Z" /></svg>
+          View Member
+        </button>
+        <button type="button" class="action-button renew-button" (click)="renewPlan(plan.member?._id)">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5m-4.1-2A7.5 7.5 0 0 1 18 7l2 5M4 12l2 5a7.5 7.5 0 0 0 13.1-3" /></svg>
+          Renew Plan
+        </button>
+        <a *ngIf="plan.whatsappUrl" class="action-button whatsapp-button"
+          [href]="plan.whatsappUrl" target="_blank" rel="noopener">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.5 11.5a8.5 8.5 0 0 1-12.6 7.4L3 20l1.2-4.7A8.5 8.5 0 1 1 20.5 11.5Z" /><path d="M8.5 8.2c.2-.5.5-.5.8-.5h.5l.8 1.8-.7.8c.5 1 1.3 1.8 2.3 2.3l.8-.7 1.8.8v.5c0 .3 0 .6-.5.8-1 .4-2.4-.2-4-1.6-1.5-1.4-2.2-2.9-1.8-4Z" /></svg>
+          WhatsApp
+        </a>
+      </div>
+    </article>
   </div>
-  <div class="pagination" *ngIf="totalPages > 1">
+
+  <div class="empty-state" *ngIf="!loading && !error && !plans.length">
+    <span aria-hidden="true">✓</span>
+    <h2>No training plans found</h2>
+    <p>Try adjusting your search or filters to see matching plans.</p>
+  </div>
+
+  <nav class="pagination" *ngIf="totalPages > 1" aria-label="Training plans pages">
     <button type="button" (click)="changePage(page - 1)" [disabled]="page === 1">Previous</button>
     <span>Page {{ page }} of {{ totalPages }}</span>
     <button type="button" (click)="changePage(page + 1)" [disabled]="page === totalPages">Next</button>
-  </div>
+  </nav>
 </section>

@@ -25,7 +25,16 @@ export class PublicFeedback implements OnInit, OnDestroy {
   canRetryLoad = false;
   error = '';
   formError = '';
-  form = { clientName: '', phone: '', rating: 0, message: '' };
+  form = {
+    clientName: '',
+    phone: '',
+    rating: 0,
+    serviceRating: 0,
+    trainerRating: 0,
+    message: '',
+    suggestions: '',
+    website: ''
+  };
   private loadRequest?: Subscription;
   private submitRequest?: Subscription;
   private readonly requestTimeoutMs = 30000;
@@ -102,7 +111,12 @@ export class PublicFeedback implements OnInit, OnDestroy {
     this.form.clientName = this.clientName || this.form.clientName.trim();
     if (this.clientName) this.form.phone = '';
     this.submitRequest?.unsubscribe();
-    this.submitRequest = this.service.submitPublicFeedback(this.token, this.form).pipe(
+    const payload = {
+      ...this.form,
+      serviceRating: this.form.serviceRating || undefined,
+      trainerRating: this.form.trainerRating || undefined
+    };
+    this.submitRequest = this.service.submitPublicFeedback(this.token, payload).pipe(
       timeout({ first: this.requestTimeoutMs })
     ).subscribe({
       next: response => {
@@ -126,7 +140,7 @@ export class PublicFeedback implements OnInit, OnDestroy {
   }
 
   private isUnavailableLinkError(error: unknown): boolean {
-    return ['FEEDBACK_LINK_INVALID', 'FEEDBACK_LINK_EXPIRED', 'FEEDBACK_LINK_USED']
+    return ['FEEDBACK_LINK_INVALID', 'FEEDBACK_LINK_EXPIRED', 'FEEDBACK_LINK_USED', 'FEEDBACK_LINK_DISABLED']
       .includes(this.getErrorDetails(error).code || '');
   }
 
@@ -139,6 +153,8 @@ export class PublicFeedback implements OnInit, OnDestroy {
         return 'This feedback link has expired. Please contact your trainer.';
       case 'FEEDBACK_LINK_USED':
         return 'This feedback link has already been used.';
+      case 'FEEDBACK_LINK_DISABLED':
+        return 'Feedback collection is currently disabled for this account.';
       default:
         if ((details.status === 400 || details.status === 429) && details.message) {
           return details.message;

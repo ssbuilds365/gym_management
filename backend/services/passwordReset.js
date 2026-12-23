@@ -6,12 +6,26 @@ const OwnerSession = require('../models/OwnerSession');
 const OwnerSecurityAudit = require('../models/OwnerSecurityAudit');
 const PasswordResetToken = require('../models/PasswordResetToken');
 const { validateNewPassword } = require('./passwordChange');
+
+const validateResetPassword = password => {
+  const lengthError = validateNewPassword(password);
+  if (lengthError) return lengthError;
+  if (
+    !/[a-z]/.test(password) ||
+    !/[A-Z]/.test(password) ||
+    !/\d/.test(password) ||
+    !/[^A-Za-z0-9]/.test(password)
+  ) {
+    return 'Use uppercase and lowercase letters, a number, and a symbol in your new password.';
+  }
+  return '';
+};
 const {
   isSmtpConfigured,
   sendPasswordResetEmail
 } = require('./passwordResetEmail');
 
-const PASSWORD_RESET_TTL_MS = 15 * 60 * 1000;
+const PASSWORD_RESET_TTL_MS = 30 * 60 * 1000;
 const GENERIC_FORGOT_PASSWORD_MESSAGE =
   'Request received. If an account matches this email and delivery is available, a reset link will be sent. If you do not receive one, try again later or contact support.';
 
@@ -20,11 +34,35 @@ const hashResetToken = token =>
 
 const createResetToken = () => crypto.randomBytes(32).toString('hex');
 
-const createResetUrl = (frontendUrl, token, nodeEnv = 'development') => {
-  const url = new URL('/reset-password', frontendUrl);
-  if (nodeEnv === 'production' && url.protocol !== 'https:') {
-    throw new Error('RESET_URL_MUST_USE_HTTPS');
+const validateResetFrontendUrl = (frontendUrl, nodeEnv) => {
+  let url;
+  try {
+    url = new URL(frontendUrl);
+  } catch {
+    const error = new Error('RESET_URL_INVALID');
+    error.code = 'RESET_URL_INVALID';
+    throw error;
   }
+  if (nodeEnv === 'production' && url.protocol !== 'https:') {
+    const error = new Error('RESET_URL_MUST_USE_HTTPS');
+    error.code = 'RESET_URL_MUST_USE_HTTPS';
+    throw error;
+  }
+  const hostname = url.hostname.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '');
+  if (nodeEnv === 'production' && (
+    hostname === 'localhost' ||
+    hostname.endsWith('.localhost') ||
+    ['127.0.0.1', '::1', '0.0.0.0'].includes(hostname)
+  )) {
+    const error = new Error('RESET_URL_INVALID');
+    error.code = 'RESET_URL_INVALID';
+    throw error;
+  }
+  return url;
+};
+
+const createResetUrl = (frontendUrl, token, nodeEnv = 'development') => {
+  const url = new URL('/reset-password', validateResetFrontendUrl(frontendUrl, nodeEnv));
   url.searchParams.set('token', token);
   return url.toString();
 };
@@ -45,19 +83,7 @@ const requestPasswordReset = async ({
     error.code = 'SMTP_NOT_CONFIGURED';
     throw error;
   }
-  try {
-    const resetBaseUrl = new URL(frontendUrl);
-    if (nodeEnv === 'production' && resetBaseUrl.protocol !== 'https:') {
-      const error = new Error('RESET_URL_MUST_USE_HTTPS');
-      error.code = 'RESET_URL_MUST_USE_HTTPS';
-      throw error;
-    }
-  } catch (error) {
-    if (error.code) throw error;
-    const configurationError = new Error('RESET_URL_INVALID');
-    configurationError.code = 'RESET_URL_INVALID';
-    throw configurationError;
-  }
+  validateResetFrontendUrl(frontendUrl, nodeEnv);
 
   const owners = await ownerModel.find({
     email,
@@ -85,7 +111,13 @@ const requestPasswordReset = async ({
 
   const token = createResetToken();
   const resetUrl = createResetUrl(frontendUrl, token, nodeEnv);
-  console.info('[FORGOT_PASSWORD] Reset token generated', { requestId });
+  const resetUrlDetails = new URL(resetUrl);
+  console.info('[FORGOT_PASSWORD] Reset link prepared', {
+    requestId,
+    origin: resetUrlDetails.origin,
+    path: resetUrlDetails.pathname,
+    tokenParameterPresent: resetUrlDetails.searchParams.has('token')
+  });
   const resetRecord = await resetTokenModel.create({
     ownerId: owner._id,
     tenantId: owner.tenantId,
@@ -157,7 +189,7 @@ const resetOwnerPassword = async ({
   }).select('+password');
   if (!owner) return { error: 'RESET_TOKEN_INVALID' };
 
-  const passwordError = validateNewPassword(newPassword);
+  const passwordError = validateResetPassword(newPassword);
   if (passwordError) return { error: 'NEW_PASSWORD_INVALID', message: passwordError };
   if (await bcrypt.compare(newPassword, owner.password)) {
     return {
@@ -240,6 +272,7 @@ const resetOwnerPassword = async ({
 module.exports = {
   PASSWORD_RESET_TTL_MS,
   GENERIC_FORGOT_PASSWORD_MESSAGE,
+  validateResetPassword,
   hashResetToken,
   createResetToken,
   createResetUrl,

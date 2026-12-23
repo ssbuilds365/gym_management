@@ -298,6 +298,7 @@ exports.getTodaysBirthdays = async (req, res) => {
         $project: {
           fullName: 1,
           phone: 1,
+          gender: 1,
           dateOfBirth: 1
         }
       }
@@ -312,6 +313,7 @@ exports.getTodaysBirthdays = async (req, res) => {
         _id: member._id,
         fullName: member.fullName,
         phone: member.phone,
+        gender: member.gender,
         age: today.year - new Date(member.dateOfBirth).getUTCFullYear()
       }))
     });

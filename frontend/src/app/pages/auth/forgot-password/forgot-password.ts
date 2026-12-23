@@ -2,7 +2,7 @@ import { CommonModule } from '@angular/common';
 import { ChangeDetectorRef, Component } from '@angular/core';
 import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
 import { RouterModule } from '@angular/router';
-import { finalize } from 'rxjs';
+import { finalize, timeout } from 'rxjs';
 import { AuthService } from '../../../services/auth';
 
 @Component({
@@ -17,6 +17,7 @@ export class ForgotPassword {
   loading = false;
   infoMessage = '';
   errorMessage = '';
+  requestId = '';
 
   constructor(
     formBuilder: FormBuilder,
@@ -32,6 +33,7 @@ export class ForgotPassword {
     if (this.loading) return;
     this.infoMessage = '';
     this.errorMessage = '';
+    this.requestId = '';
     this.form.controls.email.setValue(this.form.controls.email.value.trim());
     if (this.form.invalid) {
       this.form.markAllAsTouched();
@@ -40,7 +42,7 @@ export class ForgotPassword {
 
     this.loading = true;
     this.auth.forgotPassword(this.form.controls.email.value.trim())
-      .pipe(finalize(() => {
+      .pipe(timeout({ first: 20000 }), finalize(() => {
         this.loading = false;
         this.changeDetector.markForCheck();
       }))
@@ -51,10 +53,12 @@ export class ForgotPassword {
               'We could not process the reset request. Please try again later.';
             return;
           }
+          this.requestId = typeof response.requestId === 'string' ? response.requestId : '';
           this.infoMessage = response.message ||
             'Request received. If an account matches this email, a reset link will be sent.';
         },
         error: error => {
+          this.requestId = typeof error.error?.requestId === 'string' ? error.error.requestId : '';
           this.errorMessage = error.error?.message ||
             'We could not process the reset request. Please try again later.';
         }

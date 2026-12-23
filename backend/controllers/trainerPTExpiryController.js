@@ -27,7 +27,7 @@ exports.listExpiringPTClients = async (req, res) => {
     if (req.params.trainerId) filter.trainerId = req.params.trainerId;
 
     const packages = await TrainerPTPackage.find(filter)
-      .populate('memberId', 'fullName phone memberId')
+      .populate('memberId', 'fullName phone memberId gender')
       .populate('trainerId', 'name trainerId')
       .sort({ endDate: 1, createdAt: -1 })
       .lean();
@@ -55,7 +55,8 @@ exports.listExpiringPTClients = async (req, res) => {
           _id: ptPackage.memberId._id,
           fullName: ptPackage.memberId.fullName,
           phone: ptPackage.memberId.phone,
-          memberId: ptPackage.memberId.memberId
+          memberId: ptPackage.memberId.memberId,
+          gender: ptPackage.memberId.gender
         },
         trainer: ptPackage.trainerId
           ? { _id: ptPackage.trainerId._id, name: ptPackage.trainerId.name, trainerId: ptPackage.trainerId.trainerId }

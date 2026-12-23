@@ -14,6 +14,7 @@ const {
 } = require('../services/passwordChange');
 const {
   GENERIC_FORGOT_PASSWORD_MESSAGE,
+  validateResetPassword,
   requestPasswordReset,
   findValidPasswordReset,
   resetOwnerPassword
@@ -736,7 +737,8 @@ exports.forgotPassword = async (req, res) => {
     await requestPasswordReset({ email, requestId });
     return res.status(202).json({
       requestAccepted: true,
-      message: GENERIC_FORGOT_PASSWORD_MESSAGE
+      message: GENERIC_FORGOT_PASSWORD_MESSAGE,
+      requestId
     });
   } catch (error) {
     const safeErrorCode = [
@@ -753,7 +755,8 @@ exports.forgotPassword = async (req, res) => {
     });
     return res.status(202).json({
       requestAccepted: true,
-      message: GENERIC_FORGOT_PASSWORD_MESSAGE
+      message: GENERIC_FORGOT_PASSWORD_MESSAGE,
+      requestId
     });
   }
 };
@@ -773,7 +776,7 @@ exports.validatePasswordResetToken = async (req, res) => {
 
 exports.resetPassword = async (req, res) => {
   const { token, newPassword, confirmPassword } = req.body || {};
-  const passwordError = validateNewPassword(newPassword);
+  const passwordError = validateResetPassword(newPassword);
   if (passwordError) {
     return res.status(400).json({
       success: false,

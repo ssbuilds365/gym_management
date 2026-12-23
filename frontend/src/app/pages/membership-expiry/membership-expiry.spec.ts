@@ -23,6 +23,7 @@ describe('MembershipExpiry', () => {
     memberId: 'member-1',
     membershipId: 'membership-1',
     fullName: 'Alex Member',
+    gender: 'Female',
     phone: '+91 98765 43210',
     planName: 'Monthly',
     planId: 'plan-1',
@@ -104,6 +105,7 @@ describe('MembershipExpiry', () => {
     expect(parsed.hostname).toBe('wa.me');
     expect(parsed.pathname).toBe('/919876543210');
     expect(new URLSearchParams(parsed.search).get('text')).toContain('Alex Member');
+    expect(new URLSearchParams(parsed.search).get('text')).toContain('Hello Alex Member Mam,');
     expect(new URLSearchParams(parsed.search).get('text')).toContain('02 Mar 2026');
 
     expect(component.whatsappUrl({ ...member, phone: 'not a phone' })).toBeNull();
