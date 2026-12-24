@@ -3719,6 +3719,13 @@ exports.deleteNote = async (req, res) => {
 };
 
 const hashPublicToken = token => crypto.createHash('sha256').update(String(token)).digest('hex');
+const logFeedbackError = (action, error) => {
+  const details = { errorName: error?.name || 'Error' };
+  if (error?.code !== undefined) details.errorCode = error.code;
+  const statusCode = error?.statusCode || error?.status;
+  if (Number.isInteger(statusCode)) details.statusCode = statusCode;
+  console.error(action, details);
+};
 const makePTReceiptNumber = () => `SS-PT-${crypto.randomBytes(5).toString('hex').toUpperCase()}`;
 const isValidPublicFeedbackToken = token => /^[A-Za-z0-9_-]{32,128}$/.test(token);
 const sanitizeFeedbackValue = value =>
@@ -3863,7 +3870,7 @@ exports.getFeedbackSettings = async (req, res) => {
       active: settings.active !== false
     });
   } catch (error) {
-    console.error('Get feedback settings error:', error);
+    logFeedbackError('Get feedback settings error', error);
     return res.status(500).json({ success: false, message: 'Unable to load feedback settings' });
   }
 };
@@ -3893,7 +3900,7 @@ exports.updateFeedbackSettings = async (req, res) => {
       active: settings.active !== false
     });
   } catch (error) {
-    console.error('Update feedback settings error:', error);
+    logFeedbackError('Update feedback settings error', error);
     return res.status(500).json({ success: false, message: 'Unable to update feedback settings' });
   }
 };
@@ -3920,11 +3927,7 @@ exports.listFeedback = async (req, res) => {
     }
     if (search) {
       const safe = search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      filter.$or = [
-        { clientName: { $regex: safe, $options: 'i' } },
-        { message: { $regex: safe, $options: 'i' } },
-        { suggestions: { $regex: safe, $options: 'i' } }
-      ];
+      filter.clientName = { $regex: safe, $options: 'i' };
     }
     const sortOrder = String(req.query.sort || 'newest');
     const sortOptions = {
@@ -3986,7 +3989,7 @@ exports.listFeedback = async (req, res) => {
       }
     });
   } catch (error) {
-    console.error('List feedback error:', error);
+    logFeedbackError('List feedback error', error);
     return res.status(500).json({ success: false, message: 'Unable to load feedback' });
   }
 };
@@ -4028,11 +4031,11 @@ exports.deleteFeedback = async (req, res) => {
     });
     return res.json({
       success: true,
-      message: 'Feedback moved to the Recycle Bin.',
+      message: 'Feedback deleted successfully.',
       trashItemId: trashItem?._id
     });
   } catch (error) {
-    console.error('Delete feedback error:', error);
+    logFeedbackError('Delete feedback error', error);
     return res.status(error.status || 500).json({
       success: false,
       message: error.status ? error.message : 'Unable to move feedback to the Recycle Bin'
@@ -4087,7 +4090,7 @@ exports.getPublicFeedbackForm = async (req, res) => {
       clientName: ''
     });
   } catch (error) {
-    console.error('Get public PT feedback form error:', error);
+    logFeedbackError('Get public PT feedback form error', error);
     return res.status(500).json({ success: false, message: 'Unable to load feedback form' });
   }
 };
@@ -4235,7 +4238,7 @@ exports.submitPublicFeedback = async (req, res) => {
         message: 'This feedback link has already been used.'
       });
     }
-    console.error('Submit public feedback error:', error);
+    logFeedbackError('Submit public feedback error', error);
     return res.status(500).json({ success: false, message: 'Unable to submit feedback' });
   } finally {
     if (session) await session.endSession();

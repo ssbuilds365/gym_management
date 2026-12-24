@@ -486,6 +486,7 @@
         </div>
 
         <form (ngSubmit)="saveMember()" #memberFormRef="ngForm">
+            <p class="error" *ngIf="errorMessage" role="alert">{{ errorMessage }}</p>
 
             <div class="form-grid">
 
@@ -616,7 +617,7 @@
 
                 <!-- Membership Assignment Section -->
                 <div class="membership-section full-width">
-                    <ng-container *ngIf="businessType === 'Personal Trainer'">
+                    <ng-container *ngIf="businessType === 'Personal Trainer' && !isEditMode">
                         <div class="membership-heading">
                             <span class="eyebrow">PERSONAL TRAINING – AGREED FEE</span>
                             <h3>Set Individual Training Fee</h3>
@@ -661,6 +662,43 @@
                                 <input type="number" name="billingYear" [(ngModel)]="memberForm.billingYear" min="2020" max="2100" required>
                             </div>
                         </div>
+                    </ng-container>
+
+                    <ng-container *ngIf="businessType === 'Personal Trainer' && isEditMode">
+                        <div class="membership-heading">
+                            <span class="eyebrow">PERSONAL TRAINING PLAN</span>
+                            <h3>Existing Training Plan</h3>
+                            <p>Updating member details does not change plan terms. Use the existing plan renewal workflow to change training terms.</p>
+                        </div>
+                        <div class="form-grid" *ngIf="selectedMemberPlan; else noTrainerPlan">
+                            <div class="form-group">
+                                <label>Training Plan Name</label>
+                                <strong>{{ selectedMemberPlan.planName || 'Personal Training' }}</strong>
+                            </div>
+                            <div class="form-group">
+                                <label>Plan Duration</label>
+                                <strong>{{ selectedMemberPlan.planId?.duration || '—' }}</strong>
+                            </div>
+                            <div class="form-group">
+                                <label>Agreed Training Fee</label>
+                                <strong>{{ selectedMemberPlan.planPrice == null ? '—' : ('₹' + (selectedMemberPlan.planPrice | number:'1.2-2')) }}</strong>
+                            </div>
+                            <div class="form-group">
+                                <label>Plan Start Date</label>
+                                <strong>{{ selectedMemberPlan.startDate | date:'mediumDate' }}</strong>
+                            </div>
+                            <div class="form-group">
+                                <label>Plan Expiry Date</label>
+                                <strong>{{ selectedMemberPlan.endDate | date:'mediumDate' }}</strong>
+                            </div>
+                            <div class="form-group">
+                                <label>Plan Status</label>
+                                <strong>{{ selectedMemberPlan.status || '—' }}</strong>
+                            </div>
+                        </div>
+                        <ng-template #noTrainerPlan>
+                            <p>No training plan is currently attached to this member.</p>
+                        </ng-template>
                     </ng-container>
 
                     <ng-container *ngIf="businessType !== 'Personal Trainer'">

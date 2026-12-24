@@ -32,7 +32,6 @@ export class PersonalTrainerFeedback implements OnInit, OnDestroy {
   active = true;
   feedback: any[] = [];
   summary = emptySummary();
-  ratingValues = [5, 4, 3, 2, 1];
   selectedFeedback: any | null = null;
   search = '';
   rating = 'all';
@@ -259,11 +258,16 @@ export class PersonalTrainerFeedback implements OnInit, OnDestroy {
   }
 
   deleteFeedback(item: any): void {
-    if (!window.confirm('Permanently delete this feedback?')) return;
+    if (!window.confirm('Are you sure you want to delete this feedback?')) return;
     this.actionRequests.add(this.service.deleteFeedback(item._id).subscribe({
-      next: () => {
+      next: response => {
+        if (response?.success !== true) {
+          this.error = response?.message || 'Unable to delete feedback';
+          this.changeDetector.markForCheck();
+          return;
+        }
         if (this.selectedFeedback?._id === item._id) this.selectedFeedback = null;
-        this.success = 'Feedback deleted';
+        this.success = 'Feedback deleted successfully.';
         this.load();
       },
       error: error => {

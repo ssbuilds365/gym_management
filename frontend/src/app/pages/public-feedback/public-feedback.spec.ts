@@ -114,19 +114,13 @@ describe('PublicFeedback', () => {
     expect(submitPublicFeedback).not.toHaveBeenCalled();
 
     component.form.rating = 5;
-    component.form.serviceRating = 4;
-    component.form.trainerRating = 5;
     component.form.message = 'Helpful training';
-    component.form.suggestions = 'More evening sessions';
     component.submit();
 
     expect(submitPublicFeedback).toHaveBeenCalledWith(component.token, expect.objectContaining({
       clientName: 'Client One',
       rating: 5,
-      serviceRating: 4,
-      trainerRating: 5,
-      message: 'Helpful training',
-      suggestions: 'More evening sessions'
+      message: 'Helpful training'
     }));
     expect(component.submitted).toBe(true);
   });

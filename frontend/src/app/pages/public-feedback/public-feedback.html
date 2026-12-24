@@ -21,9 +21,6 @@
       <label *ngIf="!clientName" for="client-name">Your Name
         <input id="client-name" name="clientName" [(ngModel)]="form.clientName" maxlength="120" autocomplete="name" required>
       </label>
-      <label *ngIf="!clientName" for="client-phone">Mobile Number (optional)
-        <input id="client-phone" name="phone" [(ngModel)]="form.phone" maxlength="30" autocomplete="tel">
-      </label>
       <fieldset>
         <legend>Overall Rating <span aria-hidden="true">*</span></legend>
         <div class="stars" role="group" aria-label="Select a rating from 1 to 5 stars">
@@ -34,31 +31,8 @@
             [attr.aria-label]="star + ' stars'">★</button>
         </div>
       </fieldset>
-      <fieldset>
-        <legend>Service Quality (optional)</legend>
-        <div class="stars optional-stars" role="group" aria-label="Optional service quality rating">
-          <button type="button" *ngFor="let star of [1,2,3,4,5]"
-            (click)="form.serviceRating = form.serviceRating === star ? 0 : star"
-            [class.active]="star <= form.serviceRating"
-            [attr.aria-pressed]="form.serviceRating === star"
-            [attr.aria-label]="star + ' stars'">★</button>
-        </div>
-      </fieldset>
-      <fieldset>
-        <legend>Trainer Behaviour (optional)</legend>
-        <div class="stars optional-stars" role="group" aria-label="Optional trainer behaviour rating">
-          <button type="button" *ngFor="let star of [1,2,3,4,5]"
-            (click)="form.trainerRating = form.trainerRating === star ? 0 : star"
-            [class.active]="star <= form.trainerRating"
-            [attr.aria-pressed]="form.trainerRating === star"
-            [attr.aria-label]="star + ' stars'">★</button>
-        </div>
-      </fieldset>
       <label for="feedback-message">Your Feedback
         <textarea id="feedback-message" name="message" [(ngModel)]="form.message" maxlength="3000" rows="5" required></textarea>
-      </label>
-      <label for="feedback-suggestions">Suggestions (optional)
-        <textarea id="feedback-suggestions" name="suggestions" [(ngModel)]="form.suggestions" maxlength="2000" rows="3"></textarea>
       </label>
       <div class="form-trap" aria-hidden="true">
         <label for="feedback-website">Leave this field empty

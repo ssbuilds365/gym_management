@@ -437,7 +437,8 @@ exports.updateMember = async (req, res) => {
     const updates = {};
 
     allowedFields.forEach((field) => {
-      if (Object.prototype.hasOwnProperty.call(req.body, field)) {
+      if (Object.prototype.hasOwnProperty.call(req.body, field) &&
+          req.body[field] !== undefined) {
         updates[field] = req.body[field];
       }
     });
@@ -483,11 +484,15 @@ exports.updateMember = async (req, res) => {
     if (updates.email !== undefined) {
       updates.email = String(updates.email).trim().toLowerCase();
     }
+    for (const field of ['dateOfBirth', 'joiningDate']) {
+      if (updates[field] === '') updates[field] = null;
+    }
 
     const member = await Member.findOneAndUpdate(
       {
         _id: id,
         tenantId: req.tenantId,
+        businessId: req.owner.businessId,
         deletedAt: null
       },
       { $set: updates },

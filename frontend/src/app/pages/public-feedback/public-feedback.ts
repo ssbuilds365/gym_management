@@ -27,12 +27,8 @@ export class PublicFeedback implements OnInit, OnDestroy {
   formError = '';
   form = {
     clientName: '',
-    phone: '',
     rating: 0,
-    serviceRating: 0,
-    trainerRating: 0,
     message: '',
-    suggestions: '',
     website: ''
   };
   private loadRequest?: Subscription;
@@ -109,13 +105,8 @@ export class PublicFeedback implements OnInit, OnDestroy {
     this.submitting = true;
     this.formError = '';
     this.form.clientName = this.clientName || this.form.clientName.trim();
-    if (this.clientName) this.form.phone = '';
     this.submitRequest?.unsubscribe();
-    const payload = {
-      ...this.form,
-      serviceRating: this.form.serviceRating || undefined,
-      trainerRating: this.form.trainerRating || undefined
-    };
+    const payload = { ...this.form };
     this.submitRequest = this.service.submitPublicFeedback(this.token, payload).pipe(
       timeout({ first: this.requestTimeoutMs })
     ).subscribe({

@@ -93,4 +93,66 @@ describe('PersonalTrainerFeedback', () => {
 
     component.ngOnDestroy();
   });
+
+  it('cancels deletion safely and refreshes the list after confirmed deletion', () => {
+    const item = { _id: 'feedback-1', clientName: 'Client One' };
+    const feedbackService = {
+      getFeedbackSettings: vi.fn(() => of({
+        success: true,
+        feedbackUrl: 'https://fitness.example/public/feedback/token',
+        active: true
+      })),
+      listFeedback: vi.fn(() => of({
+        feedback: [],
+        summary: { total: 0, averageRating: 0, ratingCounts: { '5': 0 } },
+        pagination: { totalPages: 1 }
+      })),
+      deleteFeedback: vi.fn(() => of({ success: true }))
+    };
+    const component = new PersonalTrainerFeedback(
+      feedbackService as unknown as PersonalTrainerService,
+      { markForCheck: vi.fn() } as unknown as ChangeDetectorRef
+    );
+    const confirm = vi.spyOn(window, 'confirm')
+      .mockReturnValueOnce(false)
+      .mockReturnValueOnce(true);
+
+    component.ngOnInit();
+    component.deleteFeedback(item);
+    expect(feedbackService.deleteFeedback).not.toHaveBeenCalled();
+
+    component.deleteFeedback(item);
+
+    expect(confirm).toHaveBeenNthCalledWith(1, 'Are you sure you want to delete this feedback?');
+    expect(feedbackService.deleteFeedback).toHaveBeenCalledWith(item._id);
+    expect(component.success).toBe('Feedback deleted successfully.');
+    expect(feedbackService.listFeedback).toHaveBeenCalledTimes(2);
+    expect(component.feedback).toEqual([]);
+
+    component.ngOnDestroy();
+    confirm.mockRestore();
+  });
+
+  it('does not report success when the delete API returns an unsuccessful response', () => {
+    const feedbackService = {
+      getFeedbackSettings: vi.fn(() => of({ success: true, feedbackUrl: 'https://fitness.example/feedback/token' })),
+      listFeedback: vi.fn(() => of({ feedback: [] })),
+      deleteFeedback: vi.fn(() => of({ success: false, message: 'Feedback not found' }))
+    };
+    const component = new PersonalTrainerFeedback(
+      feedbackService as unknown as PersonalTrainerService,
+      { markForCheck: vi.fn() } as unknown as ChangeDetectorRef
+    );
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+
+    component.ngOnInit();
+    component.deleteFeedback({ _id: 'missing-feedback' });
+
+    expect(component.success).toBe('');
+    expect(component.error).toBe('Feedback not found');
+    expect(feedbackService.listFeedback).toHaveBeenCalledTimes(1);
+
+    component.ngOnDestroy();
+    vi.restoreAllMocks();
+  });
 });

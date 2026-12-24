@@ -31,15 +31,13 @@
   <section class="summary" aria-label="Feedback summary">
     <article><span>Total Feedback</span><strong>{{ summary.total }}</strong></article>
     <article><span>Average Rating</span><strong>{{ summary.averageRating | number:'1.1-1' }} / 5</strong></article>
-    <article *ngFor="let value of ratingValues">
-      <span>{{ value }}-Star Ratings</span><strong>{{ summary.ratingCounts[value] || 0 }}</strong>
-    </article>
+    <article><span>5-Star Feedback</span><strong>{{ summary.ratingCounts['5'] || 0 }}</strong></article>
   </section>
 
   <section class="feedback-list">
     <header><div><span>CLIENT RESPONSES</span><h3>Recent Feedback</h3></div></header>
     <div class="toolbar">
-      <input [(ngModel)]="search" (ngModelChange)="onSearchChange()" placeholder="Search name or feedback" aria-label="Search feedback">
+      <input [(ngModel)]="search" (ngModelChange)="onSearchChange()" placeholder="Search by client name" aria-label="Search by client name">
       <select [(ngModel)]="rating" (ngModelChange)="onFilterChange()" aria-label="Filter by rating">
         <option value="all">All ratings</option>
         <option value="5">5 stars</option>

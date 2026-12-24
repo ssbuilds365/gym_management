@@ -14,7 +14,7 @@ import {
   SimpleChanges
 } from '@angular/core';
 import { CommonModule } from '@angular/common';
-import { FormsModule } from '@angular/forms';
+import { FormsModule, NgForm } from '@angular/forms';
 import { MemberService } from '../../services/member';
 import { MembershipPlanService } from '../../services/membership-plan';
 import { PaymentService } from '../../services/payment';
@@ -135,6 +135,7 @@ export class Members implements OnInit, OnChanges, OnDestroy {
   showForm = false;
   isEditMode = false;
   selectedMemberId = '';
+  selectedMemberPlan: any = null;
   private createdMemberId = '';
   private memberCreatedWithoutId = false;
 
@@ -173,6 +174,7 @@ selectedQrMember: any = null;
 private qrSubscription?: Subscription;
 
 @ViewChild('faceVideo') faceVideo?: ElementRef<HTMLVideoElement>;
+@ViewChild('memberFormRef') memberFormRef?: NgForm;
 faceStatus = 'NotRegistered';
 faceRegisteredAt: string | null = null;
 faceEnrollmentLoading = false;
@@ -1243,6 +1245,9 @@ totalDueAmount = 0;
   openAddForm(): void {
     this.isEditMode = false;
     this.selectedMemberId = '';
+    this.selectedMemberPlan = null;
+    this.errorMessage = '';
+    this.successMessage = '';
     this.faceConsentGranted = false;
     this.faceReplacementAuthorized = false;
     this.faceStatus = 'NotRegistered';
@@ -1260,6 +1265,9 @@ totalDueAmount = 0;
   openEditForm(member: any): void {
     this.isEditMode = true;
     this.selectedMemberId = member._id;
+    this.selectedMemberPlan = member.membership || null;
+    this.errorMessage = '';
+    this.successMessage = '';
     this.faceConsentGranted = false;
     this.faceReplacementAuthorized = false;
     this.faceStatus = 'NotRegistered';
@@ -1659,6 +1667,8 @@ totalDueAmount = 0;
     this.stopFaceCamera();
     this.faceConsentGranted = false;
     this.showForm = false;
+    this.selectedMemberPlan = null;
+    this.errorMessage = '';
     this.createdMemberId = '';
     this.memberCreatedWithoutId = false;
     this.registrationMemberId = '';
@@ -1667,16 +1677,19 @@ totalDueAmount = 0;
 
   // Save member and optionally assign membership
   saveMember(): void {
+    if (this.saving) return;
     if (this.memberCreatedWithoutId) return;
+    if (this.memberFormRef?.invalid) {
+      this.errorMessage = 'Please correct the highlighted fields before saving.';
+      return;
+    }
     if (
-      !this.memberForm.fullName.trim() ||
-      !this.memberForm.phone.trim()
+      !String(this.memberForm.fullName || '').trim() ||
+      !String(this.memberForm.phone || '').trim()
     ) {
       this.errorMessage = 'Please enter member name and phone number';
       return;
     }
-
-    if (this.saving) return;
 
     if (this.memberForm.planId) {
       if (!this.memberForm.membershipStartDate) {
@@ -1684,7 +1697,7 @@ totalDueAmount = 0;
         return;
       }
     }
-    if (this.businessType === 'Personal Trainer') {
+    if (this.businessType === 'Personal Trainer' && !this.isEditMode) {
       const fee = Number(this.memberForm.agreedTrainingFee);
       if (!Number.isFinite(fee) || fee < 0) {
         this.errorMessage = 'Please enter a valid non-negative agreed training fee';
@@ -1751,6 +1764,9 @@ totalDueAmount = 0;
           : this.memberService.addMember(this.memberForm)
         ).pipe(
           switchMap(response => {
+              if (response?.success !== true) {
+                return of({ response, memberId: '', assigned: false });
+              }
             const memberId = isEditMode
               ? this.selectedMemberId
               : response.member?._id ||
@@ -1796,6 +1812,10 @@ totalDueAmount = 0;
       })
     ).subscribe({
       next: result => {
+        if (result.response?.success !== true) {
+          this.errorMessage = result.response?.message || 'Unable to save member';
+          return;
+        }
         if (this.memberCreatedWithoutId) {
           this.errorMessage =
             'The member was created, but the server did not return its ID. Do not resubmit; refresh the member list and assign a membership from that record.';
@@ -1811,9 +1831,11 @@ totalDueAmount = 0;
           this.dashboardService.requestRefresh();
         }
 
-        this.successMessage = result.assigned
-          ? 'Member and membership saved successfully. Record payment in Collect Payment.'
-          : result.response.message || 'Member saved successfully';
+        this.successMessage = isEditMode
+          ? result.response.message || 'Member updated successfully'
+          : result.assigned
+            ? 'Member and membership saved successfully. Record payment in Collect Payment.'
+            : result.response.message || 'Member saved successfully';
         this.createdMemberId = '';
         this.closeForm();
         if (!isEditMode) this.currentPage = 1;

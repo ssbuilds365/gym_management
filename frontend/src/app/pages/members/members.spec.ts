@@ -23,6 +23,10 @@ describe('Members', () => {
     getMemberImportHistory: ReturnType<typeof vi.fn>;
     getMemberImportBatch: ReturnType<typeof vi.fn>;
     downloadMemberImportReport: ReturnType<typeof vi.fn>;
+    getFaceStatus: ReturnType<typeof vi.fn>;
+    getPTFaceStatus: ReturnType<typeof vi.fn>;
+    getFaceStatuses: ReturnType<typeof vi.fn>;
+    getPTFaceStatuses: ReturnType<typeof vi.fn>;
     deleteMember: ReturnType<typeof vi.fn>;
   };
   let planService: {
@@ -33,6 +37,7 @@ describe('Members', () => {
   let paymentService: {
     getMemberPayments: ReturnType<typeof vi.fn>;
   };
+  let dashboardRequestRefresh: ReturnType<typeof vi.fn>;
 
   const member = {
     _id: 'member-123-b3d3bc',
@@ -56,6 +61,10 @@ describe('Members', () => {
       getMemberImportHistory: vi.fn(),
       getMemberImportBatch: vi.fn(),
       downloadMemberImportReport: vi.fn(),
+      getFaceStatus: vi.fn().mockReturnValue(of({ success: true, status: 'NotRegistered' })),
+      getPTFaceStatus: vi.fn().mockReturnValue(of({ success: true, status: 'NotRegistered' })),
+      getFaceStatuses: vi.fn().mockReturnValue(of({ success: true, statuses: {} })),
+      getPTFaceStatuses: vi.fn().mockReturnValue(of({ success: true, statuses: {} })),
       deleteMember: vi.fn().mockReturnValue(of({ message: 'Deleted' }))
     };
     planService = {
@@ -66,6 +75,7 @@ describe('Members', () => {
     paymentService = {
       getMemberPayments: vi.fn()
     };
+    dashboardRequestRefresh = vi.fn();
 
     await TestBed.configureTestingModule({
       imports: [Members],
@@ -73,13 +83,144 @@ describe('Members', () => {
         { provide: MemberService, useValue: memberService },
         { provide: MembershipPlanService, useValue: planService },
         { provide: PaymentService, useValue: paymentService },
-        { provide: DashboardService, useValue: { requestRefresh: vi.fn(), refreshRequested$: of() } }
+        { provide: DashboardService, useValue: { requestRefresh: dashboardRequestRefresh, refreshRequested$: of() } }
       ]
     }).compileComponents();
 
     fixture = TestBed.createComponent(Members);
     component = fixture.componentInstance;
     fixture.detectChanges();
+  });
+
+  it('updates an Owner member, closes the form, and reloads the current member page', () => {
+    const updatedMember = {
+      ...member,
+      fullName: 'Updated Member',
+      phone: '9876543210',
+      email: 'updated@example.com'
+    };
+    memberService.updateMember.mockReturnValue(of({
+      success: true,
+      message: 'Member updated successfully',
+      member: updatedMember
+    }));
+    memberService.getMembers.mockReturnValue(of({
+      members: [updatedMember],
+      pagination: { totalMembers: 1, totalPages: 4 }
+    }));
+
+    component.search = 'test';
+    component.status = 'Active';
+    component.currentPage = 2;
+    component.limit = 25;
+    component.openEditForm(member);
+    component.memberForm.fullName = updatedMember.fullName;
+    component.memberForm.phone = updatedMember.phone;
+    component.memberForm.email = updatedMember.email;
+    fixture.detectChanges();
+
+    component.saveMember();
+    fixture.detectChanges();
+
+    expect(memberService.updateMember).toHaveBeenCalledWith(member._id, expect.objectContaining({
+      fullName: 'Updated Member',
+      phone: '9876543210',
+      email: 'updated@example.com'
+    }));
+    expect(component.showForm).toBe(false);
+    expect(component.members).toEqual(expect.arrayContaining([
+      expect.objectContaining({ _id: member._id, fullName: 'Updated Member' })
+    ]));
+    expect(component.search).toBe('test');
+    expect(component.status).toBe('Active');
+    expect(component.currentPage).toBe(2);
+    expect(component.limit).toBe(25);
+    expect(dashboardRequestRefresh).toHaveBeenCalledOnce();
+  });
+
+  it('allows PT profile edits without requiring PT plan creation fields', () => {
+    const ptMember = {
+      ...member,
+      membership: {
+        planName: 'Monthly Training',
+        agreedTrainingFee: 5000,
+        planStartDate: '2025-01-01',
+        planExpiryDate: '2025-01-31',
+        paymentStatus: 'Paid'
+      }
+    };
+    memberService.updateMember.mockReturnValue(of({
+      success: true,
+      member: { ...ptMember, fullName: 'PT Updated Member' }
+    }));
+    memberService.getMembers.mockReturnValue(of({
+      members: [{ ...ptMember, fullName: 'PT Updated Member' }],
+      pagination: { totalMembers: 1, totalPages: 1 }
+    }));
+    fixture.componentRef.setInput('businessType', 'Personal Trainer');
+    fixture.detectChanges();
+
+    component.openEditForm(ptMember);
+    component.memberForm.fullName = 'PT Updated Member';
+    fixture.detectChanges();
+    component.saveMember();
+    fixture.detectChanges();
+
+    expect(memberService.updateMember).toHaveBeenCalledWith(ptMember._id, expect.objectContaining({
+      fullName: 'PT Updated Member'
+    }));
+    expect(planService.assignMembership).not.toHaveBeenCalled();
+    expect(component.showForm).toBe(false);
+  });
+
+  it('keeps entered data and the edit form open when the update request fails', () => {
+    memberService.updateMember.mockReturnValue(throwError(() => ({
+      error: { message: 'Update rejected' }
+    })));
+    component.openEditForm(member);
+    component.memberForm.fullName = 'Retained Edit';
+    fixture.detectChanges();
+
+    component.saveMember();
+    fixture.detectChanges();
+
+    expect(component.showForm).toBe(true);
+    expect(component.memberForm.fullName).toBe('Retained Edit');
+    expect(component.errorMessage).toBe('Update rejected');
+    expect(fixture.nativeElement.querySelector('[role="alert"]')?.textContent).toContain('Update rejected');
+  });
+
+  it('keeps the form open for an unsuccessful API response and blocks duplicate submissions', () => {
+    const response = new Subject<any>();
+    memberService.updateMember.mockReturnValue(response);
+    component.openEditForm(member);
+    fixture.detectChanges();
+
+    component.saveMember();
+    component.saveMember();
+    expect(memberService.updateMember).toHaveBeenCalledTimes(1);
+    expect(component.saving).toBe(true);
+
+    response.next({ success: false, message: 'Member could not be updated' });
+    response.complete();
+    fixture.detectChanges();
+
+    expect(component.showForm).toBe(true);
+    expect(component.saving).toBe(false);
+    expect(component.errorMessage).toBe('Member could not be updated');
+  });
+
+  it('does not submit an invalid edit form', () => {
+    component.openEditForm(member);
+    component.memberForm.fullName = '';
+    fixture.detectChanges();
+
+    component.saveMember();
+    fixture.detectChanges();
+
+    expect(memberService.updateMember).not.toHaveBeenCalled();
+    expect(component.showForm).toBe(true);
+    expect(component.errorMessage).toContain('member name and phone');
   });
 
   it('loads membership history once and reuses a recent result', () => {

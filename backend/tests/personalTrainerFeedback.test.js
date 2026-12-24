@@ -10,6 +10,7 @@ const {
   getFeedbackSettings,
   updateFeedbackSettings,
   listFeedback,
+  deleteFeedback,
   getPublicFeedbackForm,
   submitPublicFeedback
 } = require('../controllers/personalTrainerController');
@@ -342,6 +343,23 @@ test('public validation and honeypot rejection never write feedback', async t =>
   assert.equal(create.mock.calls.length, 0);
 });
 
+test('database save failures return an error instead of reporting feedback success', async t => {
+  mockReusableTarget(t);
+  t.mock.method(Feedback, 'create', async () => {
+    throw Object.assign(new Error('database unavailable'), { code: 'DB_UNAVAILABLE' });
+  });
+  const res = response();
+
+  await submitPublicFeedback({
+    params: { token },
+    body: { clientName: 'Client', rating: 5, message: 'Good session' }
+  }, res);
+
+  assert.equal(res.statusCode, 500);
+  assert.equal(res.body.success, false);
+  assert.notEqual(res.body.message, 'Thank you! Your feedback has been submitted successfully.');
+});
+
 test('feedback dashboards filter, sort, paginate, and summarize within account scope', async t => {
   mockBusinessLookup(t, 'Personal Trainer', 'PT Studio');
   const feedback = [{ _id: 'feedback-1', clientName: 'PT Client', rating: 5 }];
@@ -387,11 +405,7 @@ test('feedback dashboards filter, sort, paginate, and summarize within account s
     businessId,
     trainerId: ownerId,
     rating: 5,
-    $or: [
-      { clientName: { $regex: 'PT', $options: 'i' } },
-      { message: { $regex: 'PT', $options: 'i' } },
-      { suggestions: { $regex: 'PT', $options: 'i' } }
-    ]
+    clientName: { $regex: 'PT', $options: 'i' }
   });
   assert.deepEqual(aggregatePipeline[0].$match, { tenantId, businessId, trainerId: ownerId });
   assert.equal(res.body.summary.total, 2);
@@ -425,6 +439,56 @@ test('Gym feedback dashboards include all feedback for their own business', asyn
 
   assert.deepEqual(filter, { tenantId, businessId });
   assert.equal(res.body.summary.total, 0);
+});
+
+test('feedback deletion scopes PT and Owner requests to the authenticated account', async t => {
+  let businessType = 'Personal Trainer';
+  const filters = [];
+  t.mock.method(Business, 'findById', () => ({
+    select() {
+      return this;
+    },
+    lean: async () => ({ businessType, businessName: 'Fitness Studio' })
+  }));
+  t.mock.method(mongoose, 'startSession', async () => ({
+    withTransaction: callback => callback(),
+    endSession: async () => {}
+  }));
+  t.mock.method(Feedback, 'findOne', filter => {
+    filters.push(filter);
+    return { session: async () => null };
+  });
+
+  const ptFeedbackId = new mongoose.Types.ObjectId().toString();
+  const ptResponse = response();
+  await deleteFeedback({
+    params: { id: ptFeedbackId },
+    tenantId,
+    owner: { _id: ownerId, businessId }
+  }, ptResponse);
+
+  businessType = 'Gym';
+  const ownerFeedbackId = new mongoose.Types.ObjectId().toString();
+  const ownerResponse = response();
+  await deleteFeedback({
+    params: { id: ownerFeedbackId },
+    tenantId,
+    owner: { _id: ownerId, businessId }
+  }, ownerResponse);
+
+  assert.equal(ptResponse.statusCode, 404);
+  assert.equal(ownerResponse.statusCode, 404);
+  assert.deepEqual(filters[0], {
+    _id: ptFeedbackId,
+    tenantId,
+    businessId,
+    trainerId: ownerId
+  });
+  assert.deepEqual(filters[1], {
+    _id: ownerFeedbackId,
+    tenantId,
+    businessId
+  });
 });
 
 test('legacy member links remain readable without substituting private member details', async t => {

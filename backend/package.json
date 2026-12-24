@@ -6,6 +6,7 @@
   "scripts": {
     "test": "node --test",
     "start": "node server.js",
+    "prestart": "npm run migrate:feedback-settings-scopes",
     "dev": "node --watch server.js",
     "diagnose:forgot-password-smtp": "node scripts/verifyPasswordResetSmtp.js",
     "migrate:business-type": "node scripts/migrateDanceAcademyBusinessType.js",
