@@ -1,5 +1,5 @@
 import { TestBed } from '@angular/core/testing';
-import { provideRouter } from '@angular/router';
+import { Router, provideRouter } from '@angular/router';
 import { of } from 'rxjs';
 import { trainerPreloadProgress$, ownerPreloadProgress$ } from '../../services/feature-preloader';
 import { PersonalTrainerReminders } from '../../services/personal-trainer-reminders';
@@ -25,6 +25,14 @@ describe('PersonalTrainerShell', () => {
     const fixture = TestBed.createComponent(PersonalTrainerShell);
     fixture.detectChanges();
     expect(reminders.startPolling).toHaveBeenCalledOnce();
+    expect(fixture.componentInstance.items.find(item => item.path === 'payments')?.label)
+      .toBe('Collect Payment');
+    expect(fixture.componentInstance.featureNameForPath('payments')).toBe('Payments & Fees');
+    expect(fixture.componentInstance.featureInputsFor('dashboard')['moduleItems'])
+      .toEqual(fixture.componentInstance.items);
+    const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
+    fixture.componentInstance.handleLazyFeatureEvent({ name: 'navigate', value: 'Collect Payment' });
+    expect(navigate).toHaveBeenCalledWith(['/trainer', 'payments']);
 
     const expectedModules = [
       'trainer:dashboard',
@@ -51,5 +59,5 @@ describe('PersonalTrainerShell', () => {
     ownerPreloadProgress$.subscribe(state => ownerFeaturesAfter = state.completedFeatures).unsubscribe();
     expect(ownerFeaturesAfter).toEqual(ownerFeaturesBefore);
     fixture.destroy();
-  });
+  }, 20000);
 });

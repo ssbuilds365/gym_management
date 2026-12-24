@@ -95,6 +95,7 @@ test('PT expiry page returns scoped, paginated package data with partial payment
   assert.equal(res.body.expiringPlans.length, 1);
   assert.equal(res.body.expiringPlans[0].packageId, packageId);
   assert.equal(res.body.expiringPlans[0].member.fullName, 'Test Member');
+  assert.equal(res.body.expiringPlans[0].member.phone, '9876543210');
   assert.equal(res.body.expiringPlans[0].member.gender, 'Female');
   assert.equal(res.body.expiringPlans[0].remainingDays, 0);
   assert.equal(res.body.expiringPlans[0].agreedFee, 500);
@@ -114,6 +115,7 @@ test('PT expiry page returns scoped, paginated package data with partial payment
   const memberLookup = pagePipeline.find(stage => stage.$lookup?.from === Member.collection.name);
   assert.equal(memberLookup.$lookup.pipeline[0].$match.tenantId, tenantId);
   assert.equal(memberLookup.$lookup.pipeline[0].$match.businessId, businessId);
+  assert.equal(memberLookup.$lookup.pipeline[1].$project.phone, 1);
   assert.equal(memberLookup.$lookup.pipeline[1].$project.gender, 1);
 
   const summaryPipeline = pipelines.find(pipeline => !pipeline.some(stage => stage.$facet));

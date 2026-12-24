@@ -62,7 +62,7 @@ export class PersonalTrainerShell implements OnDestroy {
     { label: 'Dashboard', path: 'dashboard', icon: '⌂' },
     { label: 'Members', path: 'members', icon: '♙' },
     { label: 'Attendance', path: 'attendance', icon: '◷' },
-    { label: 'Payments & Fees', path: 'payments', icon: '₹' },
+    { label: 'Collect Payment', path: 'payments', icon: '₹' },
     { label: 'Pending Payments', path: 'pending-payments', icon: '!' },
     { label: 'Expense Tracker', path: 'expenses', icon: '₹' },
     { label: 'Enquiry Management', path: 'enquiries', icon: '◎' },
@@ -85,7 +85,7 @@ export class PersonalTrainerShell implements OnDestroy {
   featureLoadingPaths = new Set<string>();
   retryCounts: Record<string, number> = {};
   private readonly featureInputState: Record<string, Record<string, unknown>> = {
-    dashboard: { trainerName: 'Personal Trainer' },
+    dashboard: { trainerName: 'Personal Trainer', moduleItems: this.items },
     members: { active: false, businessType: 'Personal Trainer', focusMember: null, registrationRequest: null, conversionResult: null },
     attendance: { active: false },
     payments: { active: false, businessType: 'Personal Trainer' },
@@ -143,7 +143,10 @@ export class PersonalTrainerShell implements OnDestroy {
       this.businessName = business.businessName || environment.appName;
       this.businessLogoUrl = business.logoUrl || '';
       this.businessTimeZone = business.timeZone || 'Asia/Kolkata';
-      this.featureInputState['dashboard'] = { trainerName: this.ownerName };
+      this.featureInputState['dashboard'] = {
+        trainerName: this.ownerName,
+        moduleItems: this.items
+      };
     } catch {
       this.ownerName = 'Personal Trainer';
       this.businessName = environment.appName;

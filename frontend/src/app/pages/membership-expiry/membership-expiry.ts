@@ -397,7 +397,7 @@ export class MembershipExpiry implements OnChanges, OnInit, OnDestroy {
         next: response => {
           this.showRenewal = false;
           this.successMessage =
-            response.message || 'Membership renewed. Record any payment in Payments & Fees.';
+            response.message || 'Membership renewed. Record any payment in Collect Payment.';
           this.selectedMember = null;
           this.dashboard.requestRefresh();
         },

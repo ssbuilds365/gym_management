@@ -3,6 +3,11 @@ const Attendance = require('../models/Attendance');
 const MemberMembership = require('../models/MemberMembership');
 const Payment = require('../models/Payment');
 const Business = require('../models/Business');
+const MembershipPlan = require('../models/MembershipPlan');
+const Expense = require('../models/Expense');
+const Enquiry = require('../models/Enquiry');
+const PersonalNote = require('../models/PersonalNote');
+const Feedback = require('../models/Feedback');
 const TrainerPTPackage = require('../models/TrainerPTPackage');
 const TrainerStaff = require('../models/TrainerStaff');
 const { getDashboardPeriods, getLocalDateParts } = require('../utils/dashboardPeriods');
@@ -19,7 +24,7 @@ exports.getDashboardStats = async (req, res) => {
   try {
     const tenantId = req.tenantId;
     const business = await Business.findOne({ _id: tenantId })
-      .select('timeZone')
+      .select('timeZone businessName status')
       .lean();
     if (!business) {
       return res.status(404).json({
@@ -40,7 +45,13 @@ exports.getDashboardStats = async (req, res) => {
       paymentSummary,
       recentMembers,
       paymentCollections,
-      expiringPTPackages
+      expiringPTPackages,
+      activeMembershipPlans,
+      monthlyExpenseSummary,
+      activeEnquiries,
+      totalNotes,
+      totalFeedback,
+      activeStaffByRole
     ] =
       await Promise.all([
         Member.countDocuments({ tenantId, deletedAt: null }),
@@ -146,6 +157,15 @@ exports.getDashboardStats = async (req, res) => {
                   ]
                 }
               },
+              todayPayments: {
+                $sum: {
+                  $cond: [
+                    { $gte: ['$paymentDate', periods.todayStart] },
+                    1,
+                    0
+                  ]
+                }
+              },
               weekCollection: {
                 $sum: {
                   $cond: [
@@ -163,6 +183,15 @@ exports.getDashboardStats = async (req, res) => {
                     0
                   ]
                 }
+              },
+              monthPayments: {
+                $sum: {
+                  $cond: [
+                    { $gte: ['$paymentDate', periods.monthStart] },
+                    1,
+                    0
+                  ]
+                }
               }
             }
           },
@@ -177,7 +206,50 @@ exports.getDashboardStats = async (req, res) => {
           .populate('memberId', 'fullName phone memberId')
           .populate('trainerId', 'name trainerId')
           .sort({ endDate: 1, createdAt: -1 })
-          .lean()
+          .lean(),
+        MembershipPlan.countDocuments({
+          tenantId,
+          businessId: req.owner.businessId,
+          deletedAt: null,
+          status: 'Active'
+        }),
+        Expense.aggregate([
+          {
+            $match: {
+              tenantId,
+              businessId: req.owner.businessId,
+              deletedAt: null,
+              archivedAt: null,
+              expenseDate: { $gte: periods.monthStart, $lt: periods.tomorrowStart }
+            }
+          },
+          {
+            $group: {
+              _id: null,
+              totalMinor: { $sum: '$amountMinor' },
+              count: { $sum: 1 }
+            }
+          }
+        ]),
+        Enquiry.countDocuments({
+          tenantId,
+          businessId: req.owner.businessId,
+          deletedAt: null,
+          status: { $nin: ['CONVERTED', 'LOST'] }
+        }),
+        PersonalNote.countDocuments({
+          tenantId,
+          businessId: req.owner.businessId,
+          ownerId: req.owner._id
+        }),
+        Feedback.countDocuments({
+          tenantId,
+          businessId: req.owner.businessId
+        }),
+        TrainerStaff.aggregate([
+          { $match: { tenantId, status: 'Active' } },
+          { $group: { _id: '$role', count: { $sum: 1 } } }
+        ])
       ]);
 
     const [collectionResult, outstandingResult] = paymentSummary;
@@ -225,6 +297,10 @@ exports.getDashboardStats = async (req, res) => {
     });
     const currentPeriodCollection =
       paymentCollections.find((item) => item._id === monthlyRevenue.at(-1)?.key);
+    const activeStaffCounts = Object.fromEntries(
+      activeStaffByRole.map(({ _id, count }) => [_id, count])
+    );
+    const currentExpenses = monthlyExpenseSummary[0] || {};
 
     res.status(200).json({
       success: true,
@@ -242,6 +318,31 @@ exports.getDashboardStats = async (req, res) => {
         week: currentPeriodCollection?.weekCollection || 0,
         month: currentPeriodCollection?.monthCollection || 0,
         monthlyRevenue
+      },
+      moduleOverview: {
+        membershipPlans: { activeCount: activeMembershipPlans },
+        attendance: { todayCount: todayAttendance },
+        expenses: {
+          monthTotal: (currentExpenses.totalMinor || 0) / 100,
+          monthCount: currentExpenses.count || 0
+        },
+        enquiries: { activeCount: activeEnquiries },
+        notes: { totalCount: totalNotes },
+        feedback: { totalCount: totalFeedback },
+        trainers: { activeCount: activeStaffCounts.Trainer || 0 },
+        staff: { activeCount: activeStaffCounts.Staff || 0 },
+        reports: {
+          monthlyRevenue: currentPeriodCollection?.monthCollection || 0,
+          monthPaymentCount: currentPeriodCollection?.monthPayments || 0
+        },
+        settings: {
+          businessName: business.businessName,
+          status: business.status
+        },
+        collectPayment: {
+          todayCollection: currentPeriodCollection?.todayCollection || 0,
+          todayPaymentCount: currentPeriodCollection?.todayPayments || 0
+        }
       },
       expiringPTClients,
       expiringPTWindow: 'Next 5 Days',

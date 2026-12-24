@@ -1812,7 +1812,7 @@ totalDueAmount = 0;
         }
 
         this.successMessage = result.assigned
-          ? 'Member and membership saved successfully. Collect payment from Payments & Fees.'
+          ? 'Member and membership saved successfully. Record payment in Collect Payment.'
           : result.response.message || 'Member saved successfully';
         this.createdMemberId = '';
         this.closeForm();

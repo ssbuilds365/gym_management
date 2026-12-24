@@ -5,6 +5,7 @@ import { Router } from '@angular/router';
 import { catchError, map, of, Subject, switchMap, takeUntil, timeout, timer } from 'rxjs';
 import { PersonalTrainerService } from '../../services/personal-trainer';
 import { formatMemberGreeting } from '../../utils/member-greeting';
+import { createWhatsAppUrl, normalizeIndianMobile } from '../../utils/whatsapp';
 
 @Component({
   selector: 'app-personal-trainer-expiring-plans',
@@ -196,25 +197,39 @@ export class PersonalTrainerExpiringPlans implements OnInit, OnDestroy {
       }
     }
 
+    const whatsappReminder = this.whatsAppReminder(plan);
     return {
       ...plan,
       remainingDays: validRemainingDays,
       expiryLabel,
       expiryCategory,
       expiryClass,
-      whatsappUrl: this.whatsAppUrl(plan)
+      whatsappUrl: whatsappReminder.url,
+      whatsappError: whatsappReminder.error
     };
   }
 
-  private whatsAppUrl(plan: any): string {
-    const phone = String(plan.member?.phone || '').replace(/\D/g, '');
-    if (!phone || !plan.expiryDate) return '';
+  private whatsAppReminder(plan: any): { url: string; error: string } {
+    const member = [plan?.member, plan?.memberId]
+      .find(candidate => candidate && typeof candidate === 'object' && !Array.isArray(candidate));
+    const phone = String(member?.phone ?? '').trim();
+    if (!phone) {
+      return { url: '', error: 'WhatsApp unavailable: this member has no mobile number.' };
+    }
+    if (!normalizeIndianMobile(phone)) {
+      return { url: '', error: 'WhatsApp unavailable: this member has an invalid Indian mobile number.' };
+    }
+    if (!plan?.expiryDate) {
+      return { url: '', error: 'WhatsApp unavailable: the plan expiry date is missing.' };
+    }
     const expiryDate = new Date(plan.expiryDate);
-    if (!Number.isFinite(expiryDate.getTime())) return '';
+    if (!Number.isFinite(expiryDate.getTime())) {
+      return { url: '', error: 'WhatsApp unavailable: the plan expiry date is invalid.' };
+    }
     const dateLabel = new Intl.DateTimeFormat('en-IN', {
       timeZone: this.timeZone
     }).format(expiryDate);
-    const message = `${formatMemberGreeting(plan.member?.fullName || 'Client', plan.member?.gender)} this is a reminder that your ${plan.packageName || 'personal training'} plan expires on ${dateLabel}. Please renew it at your convenience.`;
-    return `https://wa.me/${phone}?text=${encodeURIComponent(message)}`;
+    const message = `${formatMemberGreeting(member?.fullName || 'Client', member?.gender)} this is a reminder that your ${plan.packageName || 'personal training'} plan expires on ${dateLabel}. Please renew it at your convenience.`;
+    return { url: createWhatsAppUrl(phone, message), error: '' };
   }
 }

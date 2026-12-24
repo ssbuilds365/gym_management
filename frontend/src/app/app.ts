@@ -30,6 +30,15 @@ export const isPublicFeedbackUrl = (url: string): boolean =>
 export const isPublicAuthUrl = (url: string): boolean =>
   /^\/(?:login|register|forgot-password|reset-password)(?:\/|[?#]|$)/.test(url);
 
+type OwnerModuleOverviewCard = {
+  name: string;
+  label: string;
+  icon: string;
+  value: string;
+  description: string;
+  detail?: string;
+};
+
 const isSessionExemptUrl = (url: string): boolean =>
   isPublicAuthUrl(url) ||
   isPublicFeedbackUrl(url) ||
@@ -83,6 +92,7 @@ export class App implements OnInit, OnDestroy {
   ownerName = 'Admin';
 
   stats: any[] = [];
+  ownerModuleCards: OwnerModuleOverviewCard[] = [];
   recentMembers: any[] = [];
   birthdayMembers: Array<{ _id: string; fullName: string; phone: string; gender?: string | null; age: number | null }> = [];
   birthdayCount = 0;
@@ -95,7 +105,7 @@ export class App implements OnInit, OnDestroy {
   memberRegistrationRequest: any = null;
   memberConversionSubmission: any = null;
   memberConversionResult: any = null;
-  readonly dashboardStatPlaceholders = [0, 1, 2, 3, 4];
+  readonly dashboardStatPlaceholders = [0, 1, 2, 3];
 
   dashboardLoading = false;
   dashboardError = '';
@@ -363,6 +373,7 @@ export class App implements OnInit, OnDestroy {
 
             if (this.dashboardSessionId && this.dashboardSessionId !== response.session.id) {
               this.stats = [];
+              this.ownerModuleCards = [];
               this.recentMembers = [];
               this.collections = null;
               this.birthdayMembers = [];
@@ -434,6 +445,14 @@ export class App implements OnInit, OnDestroy {
     return names[path] || 'Dashboard';
   }
 
+  displayMenuName(name: string): string {
+    return name === 'Payments & Fees' ? 'Collect Payment' : name;
+  }
+
+  get selectedMenuLabel(): string {
+    return this.displayMenuName(this.selectedMenu);
+  }
+
   backToLogin(): void {
     this.stopFeaturePreloads();
     this.sessionActivity.stop();
@@ -478,6 +497,7 @@ export class App implements OnInit, OnDestroy {
     this.dashboardSessionId = '';
     this.dashboardLoadedAt = 0;
     this.stats = [];
+    this.ownerModuleCards = [];
     this.recentMembers = [];
     this.birthdayMembers = [];
     this.birthdayCount = 0;
@@ -539,6 +559,82 @@ export class App implements OnInit, OnDestroy {
   private preloadOwnerModules(): void {
     for (const featureName of OWNER_PRELOAD_FEATURES) {
       this.preloadOwnerFeature(featureName, 'idle');
+    }
+  }
+
+  private updateOwnerModuleCards(moduleOverview: any): void {
+    const count = (value: unknown): string =>
+      typeof value === 'number' && Number.isFinite(value)
+        ? value.toLocaleString('en-IN')
+        : '—';
+    const currency = (value: unknown): string =>
+      typeof value === 'number' && Number.isFinite(value)
+        ? this.formatCurrency(value)
+        : '—';
+    const unavailable = 'Live metric unavailable';
+    const metrics: Record<string, Omit<OwnerModuleOverviewCard, 'name' | 'label' | 'icon'>> = {
+      'Membership Plans': {
+        value: count(moduleOverview?.membershipPlans?.activeCount),
+        description: 'Active membership plans'
+      },
+      Attendance: {
+        value: count(moduleOverview?.attendance?.todayCount),
+        description: 'Attendance records today'
+      },
+      'Expense Tracker': {
+        value: currency(moduleOverview?.expenses?.monthTotal),
+        description: 'Expenses this month',
+        detail: `${count(moduleOverview?.expenses?.monthCount)} expense records`
+      },
+      'Enquiry Management': {
+        value: count(moduleOverview?.enquiries?.activeCount),
+        description: 'Open enquiries'
+      },
+      Notes: {
+        value: count(moduleOverview?.notes?.totalCount),
+        description: 'Saved notes'
+      },
+      'Feedback Receive': {
+        value: count(moduleOverview?.feedback?.totalCount),
+        description: 'Feedback received'
+      },
+      Trainers: {
+        value: count(moduleOverview?.trainers?.activeCount),
+        description: 'Active trainers'
+      },
+      Staff: {
+        value: count(moduleOverview?.staff?.activeCount),
+        description: 'Active staff members'
+      },
+      'Reports & Analytics': {
+        value: currency(moduleOverview?.reports?.monthlyRevenue),
+        description: 'Revenue this month',
+        detail: `${count(moduleOverview?.reports?.monthPaymentCount)} successful payments`
+      },
+      Settings: {
+        value: typeof moduleOverview?.settings?.status === 'string'
+          ? moduleOverview.settings.status
+          : '—',
+        description: moduleOverview?.settings?.businessName || unavailable
+      }
+    };
+    const representedByDashboardKpis = new Set(['Dashboard', 'Members', 'Payments & Fees']);
+    this.ownerModuleCards = this.menuGroups
+      .flatMap(group => group.items)
+      .filter(item => !representedByDashboardKpis.has(item.name))
+      .map(item => ({
+        name: item.name,
+        label: this.displayMenuName(item.name),
+        icon: item.icon,
+        ...(metrics[item.name] || { value: '—', description: unavailable })
+      }));
+  }
+
+  navigateFromOwnerSummary(title: string): void {
+    if (title === 'Total Members' || title === 'Active Members') {
+      this.selectMenu('Members');
+    } else if (title === 'Total Collected' || title === 'Pending Fees') {
+      this.selectMenu('Payments & Fees');
     }
   }
 
@@ -774,6 +870,7 @@ export class App implements OnInit, OnDestroy {
               action: 'expiringPT'
             }
           ];
+          this.updateOwnerModuleCards(response.moduleOverview);
 
           this.recentMembers = (response.recentMembers || []).map(
             (member: any) => ({

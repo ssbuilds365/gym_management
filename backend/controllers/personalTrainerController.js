@@ -2,6 +2,7 @@ const mongoose = require('mongoose');
 const crypto = require('crypto');
 const Business = require('../models/Business');
 const Member = require('../models/Member');
+const Enquiry = require('../models/Enquiry');
 const Payment = require('../models/Payment');
 const Expense = require('../models/Expense');
 const TrainerPTPackage = require('../models/TrainerPTPackage');
@@ -47,7 +48,9 @@ const monthlyDueSyncs = new Map();
 const validId = id => mongoose.Types.ObjectId.isValid(String(id));
 
 const ensurePersonalTrainer = async (req, res) => {
-  const business = await Business.findById(req.tenantId).select('businessType timeZone businessName').lean();
+  const business = await Business.findById(req.tenantId)
+    .select('businessType timeZone businessName status')
+    .lean();
   if (!business) {
     res.status(404).json({ success: false, message: 'Business not found' });
     return null;
@@ -1238,22 +1241,50 @@ exports.getDashboardSummary = async (req, res) => {
     try {
       const business = await ensurePersonalTrainer(req, res);
       if (!business) return;
-      const [result] = await Member.aggregate([
-        { $match: { tenantId: req.tenantId, businessId: req.owner.businessId, deletedAt: null } },
-        {
-          $group: {
-            _id: null,
-            total: { $sum: 1 },
-            active: { $sum: { $cond: [{ $eq: ['$status', 'Active'] }, 1, 0] } }
+      const [memberResults, activeEnquiries, totalNotes, totalFeedback] = await Promise.all([
+        Member.aggregate([
+          { $match: { tenantId: req.tenantId, businessId: req.owner.businessId, deletedAt: null } },
+          {
+            $group: {
+              _id: null,
+              total: { $sum: 1 },
+              active: { $sum: { $cond: [{ $eq: ['$status', 'Active'] }, 1, 0] } }
+            }
           }
-        }
+        ]),
+        Enquiry.countDocuments({
+          tenantId: req.tenantId,
+          businessId: req.owner.businessId,
+          deletedAt: null,
+          status: { $nin: ['CONVERTED', 'LOST'] }
+        }),
+        PersonalNote.countDocuments({
+          tenantId: req.tenantId,
+          businessId: req.owner.businessId,
+          ownerId: req.owner._id
+        }),
+        Feedback.countDocuments({
+          tenantId: req.tenantId,
+          businessId: req.owner.businessId,
+          trainerId: req.owner._id
+        })
       ]);
+      const result = memberResults[0];
       return res.json({
         success: true,
         summary: {
           totalMembers: result?.total || 0,
           activeMembers: result?.active || 0,
           inactiveMembers: Math.max(0, (result?.total || 0) - (result?.active || 0))
+        },
+        moduleOverview: {
+          activeEnquiries,
+          totalNotes,
+          totalFeedback,
+          settings: {
+            businessName: business.businessName,
+            status: business.status
+          }
         }
       });
     } catch (error) {
@@ -1478,7 +1509,13 @@ exports.getDashboardSessions = async (req, res) => {
       const timeZone = isValidTimeZone(business.timeZone) ? business.timeZone : DEFAULT_TIME_ZONE;
       const today = dateString(getLocalDateParts(new Date(), timeZone));
       const sessions = await getTrainerSessionsForRange(req, business, today, today, { status: 'Scheduled' });
-      return res.json({ success: true, timeZone, upcomingSessions: (sessions || []).slice(0, 5) });
+      const todaySessions = sessions || [];
+      return res.json({
+        success: true,
+        timeZone,
+        todayCount: todaySessions.length,
+        upcomingSessions: todaySessions.slice(0, 5)
+      });
     } catch (error) {
       console.error('Personal trainer dashboard sessions error:', error);
       return res.status(500).json({ success: false, message: 'Unable to load upcoming sessions' });

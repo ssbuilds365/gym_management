@@ -217,6 +217,106 @@ describe('App', () => {
     expect(navigate).toHaveBeenCalledWith(['/notes']);
   });
 
+  it('displays Collect Payment and reuses the Owner payments route', async () => {
+    const fixture = TestBed.createComponent(App);
+    fixture.detectChanges();
+    await fixture.whenStable();
+
+    const app = fixture.componentInstance;
+    expect(app.displayMenuName('Payments & Fees')).toBe('Collect Payment');
+    app.selectedMenu = 'Payments & Fees';
+    expect(app.selectedMenuLabel).toBe('Collect Payment');
+
+    const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
+    app.selectMenu('Payments & Fees');
+    expect(navigate).toHaveBeenCalledWith(['/payments']);
+    fixture.destroy();
+  });
+
+  it('places the four Owner summary cards before existing collection cards and keeps the PT-expiry action', async () => {
+    const fixture = TestBed.createComponent(App);
+    fixture.detectChanges();
+    await fixture.whenStable();
+
+    const app = fixture.componentInstance;
+    app.isAuthenticated = true;
+    app.sessionChecking = false;
+    app.selectedMenu = 'Dashboard';
+    app.businessType = 'Gym';
+    app.dashboardLoading = false;
+    app.dashboardError = '';
+    app.stats = [
+      { title: 'Total Members', value: '10', description: 'All registered members', icon: '♙', color: 'blue' },
+      { title: 'Active Members', value: '8', description: 'Currently active', icon: '✓', color: 'green' },
+      { title: 'Total Collected', value: '₹100', description: 'Membership collection', icon: '₹', color: 'orange' },
+      { title: 'Pending Fees', value: '₹20', description: 'Remaining membership fees', icon: '◷', color: 'red' },
+      { title: 'Expiring Personal Training Clients', value: '1', description: 'Next 5 Days', icon: '⚠', color: 'red', action: 'expiringPT' }
+    ];
+    app.collections = { today: 10, week: 20, month: 30, monthlyRevenue: [] };
+    fixture.detectChanges();
+
+    const element = fixture.nativeElement as HTMLElement;
+    const summaryLabels = Array.from(element.querySelectorAll('.dashboard-content .stats-grid .stat-top > span'))
+      .map(label => label.textContent?.trim());
+    const collectionLabels = Array.from(element.querySelectorAll('.dashboard-content .collection-grid .stat-top > span'))
+      .map(label => label.textContent?.trim());
+    const summaryGrid = element.querySelector('.dashboard-content .stats-grid');
+    const collectionSection = element.querySelector('.dashboard-content .collection-section');
+
+    expect(summaryLabels).toEqual(['Total Members', 'Active Members', 'Total Collected', 'Pending Fees']);
+    expect(collectionLabels).toEqual(["Today's Collection", "This Week's Collection", "This Month's Collection"]);
+    expect(summaryGrid?.nextElementSibling).toBe(collectionSection);
+    expect(element.querySelectorAll('.dashboard-content .stats-grid .stat-card')).toHaveLength(4);
+    expect(element.querySelectorAll('.dashboard-content .collection-grid .stat-card')).toHaveLength(3);
+
+    element.querySelector<HTMLButtonElement>('.owner-extra-stat-grid .stat-card')?.click();
+    expect(app.expiringPTPanelOpen).toBe(true);
+    fixture.destroy();
+  });
+
+  it('creates live KPI cards for every Gym Owner sidebar module and reuses their routes', async () => {
+    const fixture = TestBed.createComponent(App);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    const dashboardService = TestBed.inject(DashboardService);
+    vi.spyOn(dashboardService, 'getDashboardStats').mockReturnValue(of({
+      success: true,
+      stats: { totalMembers: 8, activeMembers: 6, totalCollected: 100, totalPending: 20 },
+      collections: { today: 10, week: 20, month: 30, monthlyRevenue: [] },
+      moduleOverview: {
+        membershipPlans: { activeCount: 3 },
+        attendance: { todayCount: 5 },
+        expenses: { monthTotal: 125, monthCount: 2 },
+        enquiries: { activeCount: 4 },
+        notes: { totalCount: 7 },
+        feedback: { totalCount: 6 },
+        trainers: { activeCount: 2 },
+        staff: { activeCount: 3 },
+        reports: { monthlyRevenue: 30, monthPaymentCount: 2 },
+        settings: { businessName: 'Test Gym', status: 'Active' }
+      }
+    }));
+
+    const app = fixture.componentInstance;
+    app.configureNavigation('Gym');
+    app.loadDashboardData(true);
+    fixture.detectChanges();
+
+    const element = fixture.nativeElement as HTMLElement;
+    const cards = Array.from(element.querySelectorAll<HTMLButtonElement>('.module-overview .module-kpi-card'));
+    const cardNames = cards.map(card => card.querySelector('.module-kpi-heading strong')?.textContent?.trim());
+    const expectedNames = app.menuGroups.flatMap(group => group.items)
+      .map(item => item.name)
+      .filter(name => !['Dashboard', 'Members', 'Payments & Fees'].includes(name));
+    expect(cardNames).toEqual(expectedNames);
+    expect(cards.every(card => card.querySelector('.module-kpi-value')?.textContent?.trim() !== '—')).toBe(true);
+
+    const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
+    cards.find(card => card.textContent?.includes('Expense Tracker'))?.click();
+    expect(navigate).toHaveBeenCalledWith(['/expenses']);
+    fixture.destroy();
+  });
+
   it('does not render owner subscription status or view-subscription links', async () => {
     const fixture = TestBed.createComponent(App);
     fixture.detectChanges();

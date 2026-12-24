@@ -33,7 +33,7 @@ describe('PersonalTrainerDashboard overview', () => {
     attendanceReportRequest = vi.fn().mockReturnValue(attendanceReportResponse);
     dashboardSummaryRequest = vi.fn().mockReturnValue(summaryResponse);
     attendanceSummaryRequest = vi.fn().mockReturnValue(of({ success: true, todayAttendance: 0 }));
-    sessionsRequest = vi.fn().mockReturnValue(of({ success: true, upcomingSessions: [] }));
+    sessionsRequest = vi.fn().mockReturnValue(of({ success: true, todayCount: 2, upcomingSessions: [] }));
     expiringPlansRequest = vi.fn().mockReturnValue(of({ success: true, expiringPlans: [] }));
     birthdaysRequest = vi.fn().mockReturnValue(of({ success: true, members: [] }));
     pendingDuesRequest = vi.fn().mockReturnValue(pendingResponse);
@@ -99,6 +99,124 @@ describe('PersonalTrainerDashboard overview', () => {
     expect(updatedText).toContain('Active Members');
     expect(component.financialLoading).toBe(true);
     expect(updatedText).not.toContain('₹0.00');
+  });
+
+  it('shows Collect Payment below Add New Member and emits its navigation label', () => {
+    const buttons = Array.from(
+      (fixture.nativeElement as HTMLElement).querySelectorAll<HTMLButtonElement>('.pt-dashboard-actions button')
+    );
+    const navigate = vi.spyOn(component.navigate, 'emit');
+
+    expect(buttons.map(button => button.textContent?.trim())).toEqual([
+      '+ Add New Member',
+      '₹ Collect Payment'
+    ]);
+
+    buttons[0].click();
+    buttons[1].click();
+    expect(navigate).toHaveBeenNthCalledWith(1, 'Members');
+    expect(navigate).toHaveBeenNthCalledWith(2, 'Collect Payment');
+  });
+
+  it('keeps the four summary cards first and places the six financial cards at the start of Module Overview', () => {
+    const element = fixture.nativeElement as HTMLElement;
+    const summaryGrid = element.querySelector('.pt-dashboard > .summary-grid');
+    const moduleOverview = element.querySelector('.pt-dashboard > .module-overview');
+    const financialGrid = moduleOverview?.querySelector('.financial-grid');
+    const summaryLabels = Array.from(element.querySelectorAll('.summary-grid article > span'))
+      .map(label => label.textContent?.trim());
+    const financialLabels = Array.from(element.querySelectorAll('.financial-grid .financial-kpi-card > span:nth-of-type(2)'))
+      .map(label => label.textContent?.trim());
+
+    expect(summaryLabels).toEqual(['Total Members', 'Active Members', 'Total Collected', 'Pending Fees']);
+    expect(financialLabels).toEqual([
+      'Today Collection',
+      'Weekly Collection',
+      'Monthly Collection',
+      'Monthly Expenses',
+      'Monthly Profit',
+      'Pending Amount'
+    ]);
+    expect(summaryGrid?.nextElementSibling).toBe(moduleOverview);
+    expect(moduleOverview?.querySelector('.module-overview-heading h3')?.textContent?.trim()).toBe('Module Overview');
+    expect(moduleOverview?.firstElementChild?.nextElementSibling).toBe(financialGrid);
+    expect(element.querySelectorAll('.summary-grid article')).toHaveLength(4);
+    expect(element.querySelectorAll('.financial-grid article')).toHaveLength(6);
+  });
+
+  it('builds role-specific KPI cards from live dashboard data and routes them through existing module labels', () => {
+    component.moduleItems = [
+      { label: 'Dashboard', path: 'dashboard', icon: '⌂' },
+      { label: 'Members', path: 'members', icon: '♙' },
+      { label: 'Attendance', path: 'attendance', icon: '◷' },
+      { label: 'Collect Payment', path: 'payments', icon: '₹' },
+      { label: 'Pending Payments', path: 'pending-payments', icon: '!' },
+      { label: 'Expense Tracker', path: 'expenses', icon: '₹' },
+      { label: 'Enquiry Management', path: 'enquiries', icon: '◎' },
+      { label: 'Upcoming Sessions', path: 'sessions', icon: '◷' },
+      { label: 'Expiring Training Plans', path: 'expiring-plans', icon: '!' },
+      { label: 'Feedback Receive', path: 'feedback', icon: '★' },
+      { label: 'Notes', path: 'notes', icon: '▤' },
+      { label: 'Reports & Analytics', path: 'reports', icon: '▥' },
+      { label: 'Settings', path: 'settings', icon: '⚙' }
+    ];
+    summaryResponse.next({
+      success: true,
+      summary: { totalMembers: 8, activeMembers: 6 },
+      moduleOverview: {
+        activeEnquiries: 4,
+        totalNotes: 9,
+        totalFeedback: 3,
+        settings: { businessName: 'Trainer Studio', status: 'Active' }
+      }
+    });
+    summaryResponse.complete();
+    fixture.detectChanges();
+
+    const element = fixture.nativeElement as HTMLElement;
+    const cards = Array.from(element.querySelectorAll<HTMLElement>('.module-kpi-card'));
+    expect(cards.map(card => card.querySelector('.module-kpi-name')?.textContent?.trim())).toEqual([
+      'Attendance',
+      'Enquiry Management',
+      'Upcoming Sessions',
+      'Feedback Receive',
+      'Notes',
+      'Settings'
+    ]);
+    expect(cards.map(card => card.querySelector('strong')?.textContent?.trim())).toEqual([
+      '0',
+      '4',
+      '2',
+      '3',
+      '9',
+      'Active'
+    ]);
+
+    const navigate = vi.spyOn(component.navigate, 'emit');
+    Array.from(element.querySelectorAll<HTMLElement>('.summary-grid .summary-kpi-card')).forEach(card => card.click());
+    cards.forEach(card => card.click());
+    Array.from(element.querySelectorAll<HTMLElement>('.financial-grid .financial-kpi-card')).forEach(card => card.click());
+    Array.from(element.querySelectorAll<HTMLElement>('.pt-action-grid .premium-dashboard-card')).forEach(card => card.click());
+    expect(navigate.mock.calls.map(([label]) => label)).toEqual([
+      'Members',
+      'Members',
+      'Collect Payment',
+      'Pending Payments',
+      'Attendance',
+      'Enquiry Management',
+      'Upcoming Sessions',
+      'Feedback Receive',
+      'Notes',
+      'Settings',
+      'Collect Payment',
+      'Collect Payment',
+      'Collect Payment',
+      'Expense Tracker',
+      'Reports & Analytics',
+      'Pending Payments',
+      'Pending Payments',
+      'Expiring Training Plans'
+    ]);
   });
 
   it('cancels the obsolete period request and requests financials without blocking on dues', () => {

@@ -142,9 +142,75 @@ describe('PersonalTrainerExpiringPlans', () => {
       queryParams: { renewMember: 'member-actions' }
     });
     const whatsapp = (fixture.nativeElement as HTMLElement).querySelector<HTMLAnchorElement>('.whatsapp-button');
-    expect(whatsapp?.href).toContain('https://wa.me/9876543210?text=');
-    expect(decodeURIComponent(whatsapp?.href.split('?text=')[1] || ''))
+    expect(whatsapp?.href).toContain('https://wa.me/919876543210?text=');
+    expect(new URL(whatsapp!.href).searchParams.get('text'))
       .toContain('Hello Action Member Sir,');
+  });
+
+  it('normalizes local, country-coded and populated memberId phone fields per plan', () => {
+    responses[0].next({
+      success: true,
+      timeZone: 'Asia/Kolkata',
+      expiringPlans: [
+        {
+          packageId: 'local-number',
+          member: { _id: 'member-local', fullName: 'Local Member', phone: '09876543210' },
+          packageName: 'Local Plan',
+          expiryDate: '2026-12-30T00:00:00.000Z'
+        },
+        {
+          packageId: 'country-code',
+          memberId: {
+            _id: 'member-international',
+            fullName: 'International Member',
+            phone: '+91 (91234) 56789',
+            gender: 'Female'
+          },
+          packageName: 'International Plan',
+          expiryDate: '2026-12-31T00:00:00.000Z'
+        }
+      ],
+      pagination: { totalPages: 1 }
+    });
+    responses[0].complete();
+
+    expect(component.plans.map(plan => new URL(plan.whatsappUrl).pathname)).toEqual([
+      '/919876543210',
+      '/919123456789'
+    ]);
+    expect(new URL(component.plans[1].whatsappUrl).searchParams.get('text'))
+      .toContain('Hello International Member Mam,');
+    expect(new URL(component.plans[1].whatsappUrl).searchParams.get('text'))
+      .toContain('International Plan');
+  });
+
+  it('shows a clear mobile-number error and omits WhatsApp links for missing or invalid numbers', () => {
+    responses[0].next({
+      success: true,
+      timeZone: 'Asia/Kolkata',
+      expiringPlans: [
+        {
+          packageId: 'missing-number',
+          member: { _id: 'member-missing', fullName: 'Missing Number', phone: '' },
+          expiryDate: '2026-12-30T00:00:00.000Z'
+        },
+        {
+          packageId: 'invalid-number',
+          member: { _id: 'member-invalid', fullName: 'Invalid Number', phone: '12345' },
+          expiryDate: '2026-12-31T00:00:00.000Z'
+        }
+      ],
+      pagination: { totalPages: 1 }
+    });
+    responses[0].complete();
+    fixture.detectChanges();
+
+    expect(component.plans.map(plan => plan.whatsappUrl)).toEqual(['', '']);
+    expect(component.plans[0].whatsappError).toContain('no mobile number');
+    expect(component.plans[1].whatsappError).toContain('invalid Indian mobile number');
+    expect((fixture.nativeElement as HTMLElement).textContent)
+      .toContain('WhatsApp unavailable: this member has an invalid Indian mobile number.');
+    expect((fixture.nativeElement as HTMLElement).querySelectorAll('.whatsapp-button')).toHaveLength(0);
   });
 
   it('cancels stale filter requests and shows an API error with retry available', () => {

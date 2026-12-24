@@ -89,7 +89,7 @@
           (click)="selectMenu(item.name)">
 
           <span class="nav-icon">{{ item.icon }}</span>
-          <span>{{ item.name }}</span>
+          <span>{{ displayMenuName(item.name) }}</span>
         </button>
       </div>
     </nav>
@@ -114,7 +114,7 @@
       <div class="header-left">
         <button class="menu-toggle" (click)="toggleMobileMenu()">☰</button>
         <div>
-          <h1>{{ selectedMenu }}</h1>
+          <h1>{{ selectedMenuLabel }}</h1>
           <p>Welcome back, {{ ownerName }}! Here's what's happening today.</p>
         </div>
       </div>
@@ -154,9 +154,14 @@
           <p>Monitor your gym performance and manage daily operations.</p>
         </div>
 
-        <button class="primary-btn" (click)="selectMenu('Members')">
-          + Add New Member
-        </button>
+        <div class="welcome-actions">
+          <button class="primary-btn" (click)="selectMenu('Members')">
+            + Add New Member
+          </button>
+          <button class="primary-btn collect-payment-shortcut" type="button" (click)="selectMenu('Payments & Fees')">
+            <span aria-hidden="true">₹</span> Collect Payment
+          </button>
+        </div>
       </div>
 
       <div class="dashboard-message" *ngIf="dashboardLoading">
@@ -168,19 +173,25 @@
         <button class="secondary-btn" (click)="loadDashboardData(true)">Retry</button>
       </div>
 
+      <ng-template #dashboardStatCard let-stat>
+        <button class="stat-card" type="button" *ngIf="stat"
+          (click)="stat.action === 'expiringPT' ? expiringPTPanelOpen = true : navigateFromOwnerSummary(stat.title)">
+          <div class="stat-top">
+            <span>{{ stat.title }}</span>
+            <div class="stat-icon" [ngClass]="stat.color">{{ stat.icon }}</div>
+          </div>
+          <h3>{{ stat.value }}</h3>
+          <div class="stat-bottom">
+            <span>{{ stat.description }}</span>
+          </div>
+        </button>
+      </ng-template>
+
       <div class="stats-grid" *ngIf="!dashboardError">
         <ng-container *ngIf="!dashboardLoading; else dashboardStatSkeletons">
-          <button class="stat-card" type="button" *ngFor="let stat of stats"
-            (click)="stat.action === 'expiringPT' ? expiringPTPanelOpen = true : null">
-            <div class="stat-top">
-              <span>{{ stat.title }}</span>
-              <div class="stat-icon" [ngClass]="stat.color">{{ stat.icon }}</div>
-            </div>
-            <h3>{{ stat.value }}</h3>
-            <div class="stat-bottom">
-              <span>{{ stat.description }}</span>
-            </div>
-          </button>
+          <ng-container *ngFor="let stat of stats | slice:0:4">
+            <ng-container *ngTemplateOutlet="dashboardStatCard; context: { $implicit: stat }"></ng-container>
+          </ng-container>
         </ng-container>
         <ng-template #dashboardStatSkeletons>
           <div class="dashboard-skeleton-stats" role="status" aria-label="Loading dashboard statistics">
@@ -191,6 +202,73 @@
             </div>
           </div>
         </ng-template>
+      </div>
+
+      <section class="collection-section" *ngIf="!dashboardError" aria-label="Payment collections">
+        <div class="collection-heading">
+          <div>
+            <h2>Payment Collections</h2>
+            <p>Successful payments · {{ dashboardTimeZone }}</p>
+          </div>
+        </div>
+        <div class="collection-grid" *ngIf="collections; else collectionSkeletons">
+          <button type="button" class="stat-card collection-kpi" (click)="selectMenu('Payments & Fees')">
+            <div class="stat-top">
+              <span>Today's Collection</span>
+              <div class="stat-icon blue">₹</div>
+            </div>
+            <h3>{{ formatCurrency(collections.today) }}</h3>
+            <div class="stat-bottom"><span>Successful payments today</span></div>
+          </button>
+          <button type="button" class="stat-card collection-kpi" (click)="selectMenu('Payments & Fees')">
+            <div class="stat-top">
+              <span>This Week's Collection</span>
+              <div class="stat-icon green">▦</div>
+            </div>
+            <h3>{{ formatCurrency(collections.week) }}</h3>
+            <div class="stat-bottom"><span>Monday through today</span></div>
+          </button>
+          <button type="button" class="stat-card collection-kpi" (click)="selectMenu('Payments & Fees')">
+            <div class="stat-top">
+              <span>This Month's Collection</span>
+              <div class="stat-icon orange">▤</div>
+            </div>
+            <h3>{{ formatCurrency(collections.month) }}</h3>
+            <div class="stat-bottom"><span>Successful payments this month</span></div>
+          </button>
+        </div>
+        <ng-template #collectionSkeletons>
+          <div class="collection-grid">
+            <article class="stat-card collection-skeleton" *ngFor="let placeholder of [0, 1, 2]" aria-hidden="true">
+              <div class="skeleton-line"></div>
+              <div class="skeleton-value"></div>
+              <div class="skeleton-line"></div>
+            </article>
+          </div>
+        </ng-template>
+      </section>
+
+      <section class="module-overview" *ngIf="ownerModuleCards.length && !dashboardError" aria-labelledby="owner-module-overview-heading">
+        <div class="module-overview-heading">
+          <span class="eyebrow">BUSINESS MODULES</span>
+          <h2 id="owner-module-overview-heading">Module Overview</h2>
+        </div>
+        <div class="module-overview-grid">
+          <button type="button" class="module-kpi-card" *ngFor="let card of ownerModuleCards"
+            (click)="selectMenu(card.name)">
+            <div class="module-kpi-heading">
+              <span class="module-kpi-icon" aria-hidden="true">{{ card.icon }}</span>
+              <strong>{{ card.label }}</strong>
+            </div>
+            <span class="module-kpi-value">{{ card.value }}</span>
+            <span class="module-kpi-description">{{ card.description }}</span>
+            <span class="module-kpi-detail" *ngIf="card.detail">{{ card.detail }}</span>
+          </button>
+        </div>
+      </section>
+
+      <div class="owner-extra-stat-grid" *ngIf="!dashboardError && !dashboardLoading && stats.length > 4">
+        <ng-container *ngTemplateOutlet="dashboardStatCard; context: { $implicit: stats[4] }"></ng-container>
       </div>
 
       <section class="panel expiring-pt-panel" *ngIf="expiringPTPanelOpen">
@@ -365,50 +443,6 @@
             </button>
           </li>
         </ul>
-      </section>
-
-      <section class="collection-section" *ngIf="!dashboardError" aria-label="Payment collections">
-        <div class="collection-heading">
-          <div>
-            <h2>Payment Collections</h2>
-            <p>Successful payments · {{ dashboardTimeZone }}</p>
-          </div>
-        </div>
-        <div class="collection-grid" *ngIf="collections; else collectionSkeletons">
-          <article class="stat-card">
-            <div class="stat-top">
-              <span>Today's Collection</span>
-              <div class="stat-icon blue">₹</div>
-            </div>
-            <h3>{{ formatCurrency(collections.today) }}</h3>
-            <div class="stat-bottom"><span>Successful payments today</span></div>
-          </article>
-          <article class="stat-card">
-            <div class="stat-top">
-              <span>This Week's Collection</span>
-              <div class="stat-icon green">▦</div>
-            </div>
-            <h3>{{ formatCurrency(collections.week) }}</h3>
-            <div class="stat-bottom"><span>Monday through today</span></div>
-          </article>
-          <article class="stat-card">
-            <div class="stat-top">
-              <span>This Month's Collection</span>
-              <div class="stat-icon orange">▤</div>
-            </div>
-            <h3>{{ formatCurrency(collections.month) }}</h3>
-            <div class="stat-bottom"><span>Successful payments this month</span></div>
-          </article>
-        </div>
-        <ng-template #collectionSkeletons>
-          <div class="collection-grid">
-            <article class="stat-card collection-skeleton" *ngFor="let placeholder of [0, 1, 2]" aria-hidden="true">
-              <div class="skeleton-line"></div>
-              <div class="skeleton-value"></div>
-              <div class="skeleton-line"></div>
-            </article>
-          </div>
-        </ng-template>
       </section>
 
       <div class="analytics-grid" *ngIf="!dashboardError">

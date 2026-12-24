@@ -23,6 +23,14 @@ const getTrainerDateParts = (): { month: number; year: number } => {
 };
 const INITIAL_TRAINER_DATE = getTrainerDateParts();
 
+type TrainerDashboardModuleItem = { label: string; path: string; icon: string };
+type TrainerModuleKpi = TrainerDashboardModuleItem & {
+  value: string;
+  caption: string;
+  loading: boolean;
+  error?: string;
+};
+
 @Component({
   selector: 'app-personal-trainer-dashboard',
   standalone: true,
@@ -34,6 +42,7 @@ const INITIAL_TRAINER_DATE = getTrainerDateParts();
 export class PersonalTrainerDashboard implements OnInit, OnDestroy {
   @Output() navigate = new EventEmitter<string>();
   @Input() trainerName = 'Personal Trainer';
+  @Input() moduleItems: TrainerDashboardModuleItem[] = [];
   period = 'month';
   fromDate = '';
   toDate = '';
@@ -51,11 +60,13 @@ export class PersonalTrainerDashboard implements OnInit, OnDestroy {
   pendingLoading = true;
   pendingError = '';
   summary: any = null;
+  moduleOverview: any = null;
   attendanceSummary: any = null;
   attendanceSummaryLoading = true;
   attendanceSummaryError = '';
   financials: any = null;
   upcomingSessions: any[] = [];
+  todaySessionsCount: number | null = null;
   expiringPlans: any[] = [];
   expiringSummary: any = null;
   birthdays: any[] = [];
@@ -163,6 +174,7 @@ export class PersonalTrainerDashboard implements OnInit, OnDestroy {
         next: response => {
           if (response?.success && response.summary) {
             this.summary = response.summary;
+            this.moduleOverview = response.moduleOverview || null;
           } else {
             this.summaryError = response?.message || 'Unable to load member summary.';
           }
@@ -238,12 +250,22 @@ export class PersonalTrainerDashboard implements OnInit, OnDestroy {
       }))
       .subscribe({
         next: response => {
-          if (response?.success) this.upcomingSessions = response.upcomingSessions || [];
-          else this.sessionsError = response?.message || 'Unable to load upcoming sessions.';
+          if (response?.success) {
+            this.upcomingSessions = response.upcomingSessions || [];
+            this.todaySessionsCount = Number.isFinite(response.todayCount)
+              ? response.todayCount
+              : null;
+          } else {
+            this.todaySessionsCount = null;
+            this.sessionsError = response?.message || 'Unable to load upcoming sessions.';
+          }
         },
-        error: error => this.sessionsError = error?.name === 'TimeoutError'
-          ? 'Upcoming sessions timed out.'
-          : error.error?.message || 'Unable to load upcoming sessions.'
+        error: error => {
+          this.todaySessionsCount = null;
+          this.sessionsError = error?.name === 'TimeoutError'
+            ? 'Upcoming sessions timed out.'
+            : error.error?.message || 'Unable to load upcoming sessions.';
+        }
       });
     this.sessionsRequest = request;
   }
@@ -689,6 +711,92 @@ export class PersonalTrainerDashboard implements OnInit, OnDestroy {
       currency: 'INR',
       maximumFractionDigits: 2
     }).format(Number(value) || 0);
+  }
+
+  get moduleOverviewCards(): TrainerModuleKpi[] {
+    const formattedCount = (value: unknown): string =>
+      typeof value === 'number' && Number.isFinite(value)
+        ? value.toLocaleString('en-IN')
+        : '—';
+    const unavailable = 'Live metric unavailable';
+    const metrics: Record<string, Omit<TrainerModuleKpi, keyof TrainerDashboardModuleItem>> = {
+      attendance: {
+        value: this.attendanceSummaryLoading || this.attendanceSummaryError
+          ? '—'
+          : formattedCount(this.attendanceSummary),
+        caption: 'Clients checked in today',
+        loading: this.attendanceSummaryLoading,
+        error: this.attendanceSummaryError || undefined
+      },
+      enquiries: {
+        value: this.summaryLoading || this.summaryError
+          ? '—'
+          : formattedCount(this.moduleOverview?.activeEnquiries),
+        caption: 'Open enquiries',
+        loading: this.summaryLoading,
+        error: this.summaryError || undefined
+      },
+      sessions: {
+        value: this.sessionsLoading || this.sessionsError
+          ? '—'
+          : formattedCount(this.todaySessionsCount),
+        caption: 'Scheduled sessions today',
+        loading: this.sessionsLoading,
+        error: this.sessionsError || undefined
+      },
+      feedback: {
+        value: this.summaryLoading || this.summaryError
+          ? '—'
+          : formattedCount(this.moduleOverview?.totalFeedback),
+        caption: 'Feedback received',
+        loading: this.summaryLoading,
+        error: this.summaryError || undefined
+      },
+      notes: {
+        value: this.summaryLoading || this.summaryError
+          ? '—'
+          : formattedCount(this.moduleOverview?.totalNotes),
+        caption: 'Saved notes',
+        loading: this.summaryLoading,
+        error: this.summaryError || undefined
+      },
+      settings: {
+        value: this.summaryLoading || this.summaryError
+          ? '—'
+          : this.moduleOverview?.settings?.status || '—',
+        caption: this.summaryLoading || this.summaryError
+          ? unavailable
+          : this.moduleOverview?.settings?.businessName || unavailable,
+        loading: this.summaryLoading,
+        error: this.summaryError || undefined
+      }
+    };
+    const representedByExistingKpis = new Set([
+      'dashboard',
+      'members',
+      'payments',
+      'pending-payments',
+      'expenses',
+      'reports',
+      'expiring-plans'
+    ]);
+
+    return this.moduleItems
+      .filter(item => !representedByExistingKpis.has(item.path) && metrics[item.path])
+      .map(item => ({ ...item, ...metrics[item.path] }));
+  }
+
+  navigateForFinancial(title: string): void {
+    const moduleByMetric: Record<string, string> = {
+      'Today Collection': 'Collect Payment',
+      'Weekly Collection': 'Collect Payment',
+      'Monthly Collection': 'Collect Payment',
+      'Monthly Expenses': 'Expense Tracker',
+      'Monthly Profit': 'Reports & Analytics',
+      'Pending Amount': 'Pending Payments'
+    };
+    const label = moduleByMetric[title];
+    if (label) this.navigate.emit(label);
   }
 
   remainingLabel(days: number): string {
