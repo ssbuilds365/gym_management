@@ -529,7 +529,7 @@ test('legacy member links remain readable without substituting private member de
   assert.equal(String(savedFeedback.tokenId), String(linkId));
 });
 
-test('feedback indexes support account dashboards and preserve one-use legacy constraints', () => {
+test('feedback indexes preserve token constraints while scope uniqueness is migration-managed', () => {
   const tokenIndex = Feedback.schema.indexes().find(([keys, options]) =>
     keys.tokenId === 1 && options.unique
   );
@@ -540,6 +540,6 @@ test('feedback indexes support account dashboards and preserve one-use legacy co
   assert.deepEqual(tokenIndex[1].partialFilterExpression, {
     tokenId: { $type: 'objectId' }
   });
-  assert.ok(accountScopeIndex);
+  assert.equal(accountScopeIndex, undefined);
   assert.equal(FeedbackSettings.schema.path('businessId').options.unique, undefined);
 });

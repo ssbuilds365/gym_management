@@ -11,9 +11,7 @@ const feedbackSettingsSchema = new mongoose.Schema({
   createdBy: { type: mongoose.Schema.Types.ObjectId, ref: 'Owner', required: true }
 }, { timestamps: true });
 
-feedbackSettingsSchema.index(
-  { tenantId: 1, businessId: 1, scopeType: 1, scopeId: 1 },
-  { name: 'feedback_settings_account_scope_unique', unique: true }
-);
+// The scope migration owns this index so Mongoose won't recreate a compatible
+// existing index under a different name during application startup.
 
 module.exports = mongoose.model('FeedbackSettings', feedbackSettingsSchema);
