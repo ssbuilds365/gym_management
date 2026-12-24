@@ -9,7 +9,6 @@ const MembershipPlan = require('../models/MembershipPlan');
 const Expense = require('../models/Expense');
 const Enquiry = require('../models/Enquiry');
 const PersonalNote = require('../models/PersonalNote');
-const Feedback = require('../models/Feedback');
 const TrainerPTPackage = require('../models/TrainerPTPackage');
 const TrainerStaff = require('../models/TrainerStaff');
 const { getDashboardStats } = require('../controllers/dashboardController');
@@ -34,7 +33,6 @@ test('Owner dashboard overview returns live tenant-scoped module metrics', async
   let expensePipeline;
   let enquiryFilter;
   let noteFilter;
-  let feedbackFilter;
   let membershipAggregateCount = 0;
   let expenseRows = [{ totalMinor: 12500, count: 2 }];
 
@@ -90,10 +88,6 @@ test('Owner dashboard overview returns live tenant-scoped module metrics', async
     noteFilter = filter;
     return 7;
   });
-  t.mock.method(Feedback, 'countDocuments', async filter => {
-    feedbackFilter = filter;
-    return 6;
-  });
   t.mock.method(TrainerStaff, 'aggregate', async () => [
     { _id: 'Trainer', count: 2 },
     { _id: 'Staff', count: 3 }
@@ -112,7 +106,6 @@ test('Owner dashboard overview returns live tenant-scoped module metrics', async
     expenses: { monthTotal: 125, monthCount: 2 },
     enquiries: { activeCount: 4 },
     notes: { totalCount: 7 },
-    feedback: { totalCount: 6 },
     trainers: { activeCount: 2 },
     staff: { activeCount: 3 },
     reports: { monthlyRevenue: 0, monthPaymentCount: 0 },
@@ -139,7 +132,6 @@ test('Owner dashboard overview returns live tenant-scoped module metrics', async
     status: { $nin: ['CONVERTED', 'LOST'] }
   });
   assert.deepEqual(noteFilter, { tenantId, businessId, ownerId });
-  assert.deepEqual(feedbackFilter, { tenantId, businessId });
 
   expenseRows = [];
   const emptyResponse = createResponse();

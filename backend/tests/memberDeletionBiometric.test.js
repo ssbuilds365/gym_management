@@ -27,6 +27,13 @@ const TrainerPTPackage = require('../models/TrainerPTPackage');
 const TrainerPTPayment = require('../models/TrainerPTPayment');
 const { deleteMember } = require('../controllers/memberController');
 
+test('legacy feedback schemas do not create indexes during backend startup', () => {
+  assert.equal(Feedback.schema.options.autoCreate, false);
+  assert.equal(Feedback.schema.options.autoIndex, false);
+  assert.equal(TrainerFeedbackLink.schema.options.autoCreate, false);
+  assert.equal(TrainerFeedbackLink.schema.options.autoIndex, false);
+});
+
 const tenantId = '507f1f77bcf86cd799439012';
 const businessId = '507f1f77bcf86cd799439013';
 const memberId = '507f1f77bcf86cd799439011';

@@ -12,8 +12,6 @@ import { AttendanceService } from './services/attendance';
 import type { ExpiringMember } from './pages/membership-expiry/membership-expiry';
 import { LazyOwnerFeature, preloadLazyOwnerFeature } from './lazy-owner-feature';
 import {
-  cancelOwnerPreloads,
-  cancelTrainerPreloads,
   drainOwnerPreloads,
   preloadOwnerFeature
 } from './services/feature-preloader';
@@ -24,9 +22,6 @@ import { PrivateAmount } from './shared/private-amount';
 
 export const isAttendanceKioskUrl = (url: string): boolean =>
   /^\/attendance-kiosk(?:\/|[?#]|$)/.test(url);
-
-export const isPublicFeedbackUrl = (url: string): boolean =>
-  /^\/(?:feedback|public\/feedback|public\/trainer-feedback)(?:\/|[?#]|$)/.test(url);
 
 export const isPublicAuthUrl = (url: string): boolean =>
   /^\/(?:login|register|forgot-password|reset-password)(?:\/|[?#]|$)/.test(url);
@@ -43,7 +38,6 @@ type OwnerModuleOverviewCard = {
 
 const isSessionExemptUrl = (url: string): boolean =>
   isPublicAuthUrl(url) ||
-  isPublicFeedbackUrl(url) ||
   isAttendanceKioskUrl(url);
 
 const OWNER_PRELOAD_FEATURES = [
@@ -56,7 +50,6 @@ const OWNER_PRELOAD_FEATURES = [
   'Expense Tracker',
   'Enquiry Management',
   'Notes',
-  'Feedback Receive',
   'Reports & Analytics',
   'Settings',
   'Membership Expiry'
@@ -84,6 +77,9 @@ export class App implements OnInit, OnDestroy {
   mobileMenuOpen = false;
 
   isAuthenticated = false;
+  roleModulesReady = false;
+  roleModulesLoading = false;
+  roleModulesError = '';
   sessionChecking = true;
   sessionVerificationError = '';
   sessionWarning = false;
@@ -139,6 +135,7 @@ export class App implements OnInit, OnDestroy {
   private dashboardLoadedAt = 0;
   private dashboardSessionId = '';
   private lastVerifiedSessionId = '';
+  private modulePreloadRun = 0;
 
   private sessionVerificationStarted = false;
   private routerSubscription?: Subscription;
@@ -177,7 +174,6 @@ export class App implements OnInit, OnDestroy {
         { name: 'Expense Tracker', icon: '₹' },
         { name: 'Enquiry Management', icon: '◎' },
         { name: 'Notes', icon: '▤' },
-        { name: 'Feedback Receive', icon: '★' },
         { name: 'Trainers', icon: '♟' },
         { name: 'Staff', icon: '♙' },
         { name: 'Reports & Analytics', icon: '▥' }
@@ -211,7 +207,6 @@ export class App implements OnInit, OnDestroy {
             { name: 'Enquiry Management', icon: '◎' },
             { name: 'Upcoming Sessions', icon: '◷' },
             { name: 'Expiring Training Plans', icon: '!' },
-            { name: 'Feedback Receive', icon: '★' },
             { name: 'Notes', icon: '▤' },
             { name: 'Reports & Analytics', icon: '▥' }
           ]
@@ -549,19 +544,39 @@ export class App implements OnInit, OnDestroy {
       isAttendanceKioskUrl(this.router.url);
   }
 
-  preloadOwnerFeature(featureName: string, priority: 'intent' | 'idle' = 'intent'): void {
-    preloadOwnerFeature(featureName, () => preloadLazyOwnerFeature(featureName), priority);
-    drainOwnerPreloads();
-  }
-
   private stopFeaturePreloads(): void {
-    cancelOwnerPreloads();
-    cancelTrainerPreloads();
+    this.modulePreloadRun++;
+    this.roleModulesReady = false;
+    this.roleModulesLoading = false;
+    this.roleModulesError = '';
   }
 
   private preloadOwnerModules(): void {
+    const run = ++this.modulePreloadRun;
+    this.roleModulesReady = false;
+    this.roleModulesLoading = true;
+    this.roleModulesError = '';
     for (const featureName of OWNER_PRELOAD_FEATURES) {
-      this.preloadOwnerFeature(featureName, 'idle');
+      preloadOwnerFeature(featureName, () => preloadLazyOwnerFeature(featureName), 'idle');
+    }
+    this.changeDetector.markForCheck();
+    void drainOwnerPreloads().then(() => {
+      if (run !== this.modulePreloadRun || !this.isAuthenticated || this.businessType === 'Personal Trainer') return;
+      this.roleModulesReady = true;
+      this.roleModulesLoading = false;
+      this.changeDetector.markForCheck();
+    }, error => {
+      if (run !== this.modulePreloadRun || !this.isAuthenticated || this.businessType === 'Personal Trainer') return;
+      console.error('Unable to prepare Gym Owner modules.', error);
+      this.roleModulesLoading = false;
+      this.roleModulesError = 'Some modules could not be prepared. Check your connection and retry.';
+      this.changeDetector.markForCheck();
+    });
+  }
+
+  retryOwnerModulePreload(): void {
+    if (this.isAuthenticated && this.businessType !== 'Personal Trainer') {
+      this.preloadOwnerModules();
     }
   }
 
@@ -598,10 +613,6 @@ export class App implements OnInit, OnDestroy {
       Notes: {
         value: count(moduleOverview?.notes?.totalCount),
         description: 'Saved notes'
-      },
-      'Feedback Receive': {
-        value: count(moduleOverview?.feedback?.totalCount),
-        description: 'Feedback received'
       },
       Trainers: {
         value: count(moduleOverview?.trainers?.activeCount),
@@ -660,6 +671,7 @@ export class App implements OnInit, OnDestroy {
 
   // SIDEBAR MENU
   selectMenu(name: string): void {
+    if (name !== 'Dashboard' && !this.roleModulesReady) return;
     if (
       this.businessType === 'Personal Trainer' &&
       ['Membership Plans', 'Trainers', 'Staff'].includes(name)

@@ -7,7 +7,6 @@ const MembershipPlan = require('../models/MembershipPlan');
 const Expense = require('../models/Expense');
 const Enquiry = require('../models/Enquiry');
 const PersonalNote = require('../models/PersonalNote');
-const Feedback = require('../models/Feedback');
 const TrainerPTPackage = require('../models/TrainerPTPackage');
 const TrainerStaff = require('../models/TrainerStaff');
 const { getDashboardPeriods, getLocalDateParts } = require('../utils/dashboardPeriods');
@@ -50,7 +49,6 @@ exports.getDashboardStats = async (req, res) => {
       monthlyExpenseSummary,
       activeEnquiries,
       totalNotes,
-      totalFeedback,
       activeStaffByRole
     ] =
       await Promise.all([
@@ -242,10 +240,6 @@ exports.getDashboardStats = async (req, res) => {
           businessId: req.owner.businessId,
           ownerId: req.owner._id
         }),
-        Feedback.countDocuments({
-          tenantId,
-          businessId: req.owner.businessId
-        }),
         TrainerStaff.aggregate([
           { $match: { tenantId, status: 'Active' } },
           { $group: { _id: '$role', count: { $sum: 1 } } }
@@ -328,7 +322,6 @@ exports.getDashboardStats = async (req, res) => {
         },
         enquiries: { activeCount: activeEnquiries },
         notes: { totalCount: totalNotes },
-        feedback: { totalCount: totalFeedback },
         trainers: { activeCount: activeStaffCounts.Trainer || 0 },
         staff: { activeCount: activeStaffCounts.Staff || 0 },
         reports: {

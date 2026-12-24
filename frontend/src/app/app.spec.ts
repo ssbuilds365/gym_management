@@ -1,7 +1,8 @@
 import { TestBed } from '@angular/core/testing';
 import { Router, provideRouter } from '@angular/router';
 import { BehaviorSubject, of, Subject } from 'rxjs';
-import { App, isPublicAuthUrl, isPublicFeedbackUrl } from './app';
+import { App, isPublicAuthUrl } from './app';
+import { routes } from './app.routes';
 import { AuthService } from './services/auth';
 import { DashboardService } from './services/dashboard';
 import { SessionActivityService } from './services/session-activity';
@@ -9,10 +10,17 @@ import { MembershipPlanService } from './services/membership-plan';
 import { ownerPreloadProgress$, trainerPreloadProgress$ } from './services/feature-preloader';
 
 describe('App', () => {
-  it('bypasses session checks for Gym Owner and Personal Trainer public feedback links', () => {
-    expect(isPublicFeedbackUrl('/public/feedback/gym-token')).toBe(true);
-    expect(isPublicFeedbackUrl('/public/trainer-feedback/trainer-token')).toBe(true);
-    expect(isPublicFeedbackUrl('/feedback/legacy-token')).toBe(true);
+  it('does not expose feedback routes or Owner/PT navigation entries', () => {
+    const trainerRoutes = routes.find(route => route.path === 'trainer')?.children || [];
+    expect(routes.some(route => /feedback/i.test(route.path || ''))).toBe(false);
+    expect(trainerRoutes.some(route => /feedback/i.test(route.path || ''))).toBe(false);
+
+    const fixture = TestBed.createComponent(App);
+    expect(fixture.componentInstance.menuGroups.flatMap(group => group.items.map(item => item.name)))
+      .not.toContain('Feedback Receive');
+    fixture.componentInstance.configureNavigation('Personal Trainer');
+    expect(fixture.componentInstance.menuGroups.flatMap(group => group.items.map(item => item.name)))
+      .not.toContain('Feedback Receive');
   });
 
   it('recognizes public auth routes with query strings without matching protected path prefixes', () => {
@@ -90,21 +98,6 @@ describe('App', () => {
     expect(fixture.componentInstance).toBeTruthy();
   });
 
-  it('does not request authentication for a direct public trainer feedback URL', () => {
-    const originalUrl = `${window.location.pathname}${window.location.search}${window.location.hash}`;
-    window.history.replaceState({}, '', '/public/trainer-feedback/opaque-token');
-    const fixture = TestBed.createComponent(App);
-    const auth = TestBed.inject(AuthService);
-
-    fixture.detectChanges();
-
-    expect(fixture.componentInstance.isAuthRoute).toBe(true);
-    expect(auth.getProfile).not.toHaveBeenCalled();
-
-    fixture.destroy();
-    window.history.replaceState({}, '', originalUrl || '/');
-  });
-
   it('does not check or redirect the session on a direct reset link before router initialization', () => {
     const originalUrl = `${window.location.pathname}${window.location.search}${window.location.hash}`;
     window.history.replaceState({}, '', `/reset-password?token=${'a'.repeat(64)}`);
@@ -170,17 +163,30 @@ describe('App', () => {
         'owner:Expense Tracker',
         'owner:Enquiry Management',
         'owner:Notes',
-        'owner:Feedback Receive',
         'owner:Reports & Analytics',
         'owner:Settings',
         'owner:Membership Expiry'
       ]));
+      expect(fixture.componentInstance.roleModulesReady).toBe(true);
     }, { timeout: 15000 });
 
     let trainerProgress = { total: 0 };
     trainerPreloadProgress$.subscribe(state => trainerProgress = state).unsubscribe();
     expect(trainerProgress.total).toBe(0);
     fixture.destroy();
+  });
+
+  it('blocks Owner module navigation until role code is ready', () => {
+    const fixture = TestBed.createComponent(App);
+    const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
+
+    fixture.componentInstance.selectMenu('Members');
+    expect(navigate).not.toHaveBeenCalled();
+    expect(fixture.componentInstance.selectedMenu).toBe('Dashboard');
+
+    fixture.componentInstance.roleModulesReady = true;
+    fixture.componentInstance.selectMenu('Members');
+    expect(navigate).toHaveBeenCalledWith(['/members']);
   });
 
   it('keeps Settings in System navigation without a Recycle Bin entry', () => {
@@ -200,7 +206,6 @@ describe('App', () => {
       'Expense Tracker',
       'Enquiry Management',
       'Notes',
-      'Feedback Receive',
       'Trainers',
       'Staff',
       'Reports & Analytics'
@@ -210,6 +215,7 @@ describe('App', () => {
   it('routes Gym Owner Notes navigation to the shared Notes module', () => {
     const fixture = TestBed.createComponent(App);
     const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
+    fixture.componentInstance.roleModulesReady = true;
 
     fixture.componentInstance.selectMenu('Notes');
 
@@ -289,7 +295,6 @@ describe('App', () => {
         expenses: { monthTotal: 125, monthCount: 2 },
         enquiries: { activeCount: 4 },
         notes: { totalCount: 7 },
-        feedback: { totalCount: 6 },
         trainers: { activeCount: 2 },
         staff: { activeCount: 3 },
         reports: { monthlyRevenue: 30, monthPaymentCount: 2 },

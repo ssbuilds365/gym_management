@@ -41,7 +41,6 @@ const TRAINER_PRELOAD_PATHS = [
   'enquiries',
   'sessions',
   'expiring-plans',
-  'feedback',
   'notes',
   'reports',
   'settings'
@@ -68,7 +67,6 @@ export class PersonalTrainerShell implements OnDestroy {
     { label: 'Enquiry Management', path: 'enquiries', icon: '◎' },
     { label: 'Upcoming Sessions', path: 'sessions', icon: '◷' },
     { label: 'Expiring Training Plans', path: 'expiring-plans', icon: '!' },
-    { label: 'Feedback Receive', path: 'feedback', icon: '★' },
     { label: 'Notes', path: 'notes', icon: '▤' },
     { label: 'Reports & Analytics', path: 'reports', icon: '▥' },
     { label: 'Settings', path: 'settings', icon: '⚙' }
@@ -80,6 +78,9 @@ export class PersonalTrainerShell implements OnDestroy {
   businessTimeZone = 'Asia/Kolkata';
   mobileMenuOpen = false;
   routeLoading = true;
+  modulesReady = false;
+  modulesLoading = true;
+  modulesError = '';
   featureError = '';
   featureErrors: Record<string, string> = {};
   featureLoadingPaths = new Set<string>();
@@ -90,7 +91,6 @@ export class PersonalTrainerShell implements OnDestroy {
     attendance: { active: false },
     payments: { active: false, businessType: 'Personal Trainer' },
     enquiries: { active: false, memberConversionSubmission: null },
-    feedback: { businessType: 'Personal Trainer' },
     reports: { businessType: 'Personal Trainer' }
   };
   private readonly routeErrorSubscription: Subscription;
@@ -100,6 +100,7 @@ export class PersonalTrainerShell implements OnDestroy {
   private memberConversionSubmission: any = null;
   private memberConversionResult: any = null;
   private destroyed = false;
+  private modulePreloadRun = 0;
   readonly reminderSnapshot$: Observable<SessionReminderSnapshot>;
 
   constructor(
@@ -156,20 +157,36 @@ export class PersonalTrainerShell implements OnDestroy {
 
   ngOnDestroy(): void {
     this.destroyed = true;
+    this.modulePreloadRun++;
     this.routeErrorSubscription.unsubscribe();
     this.reminders.stopPolling();
   }
 
-  preloadFeature(path: string, priority: 'intent' | 'idle' = 'intent'): void {
-    if (this.destroyed) return;
-    preloadTrainerFeature(path, () => this.loadTrainerFeature(path), priority);
-    drainTrainerPreloads();
+  private preloadTrainerModules(): void {
+    const run = ++this.modulePreloadRun;
+    this.modulesReady = false;
+    this.modulesLoading = true;
+    this.modulesError = '';
+    for (const path of TRAINER_PRELOAD_PATHS) {
+      preloadTrainerFeature(path, () => this.loadTrainerFeature(path), 'idle');
+    }
+    this.changeDetector.markForCheck();
+    void drainTrainerPreloads().then(() => {
+      if (this.destroyed || run !== this.modulePreloadRun) return;
+      this.modulesReady = true;
+      this.modulesLoading = false;
+      this.changeDetector.markForCheck();
+    }, error => {
+      if (this.destroyed || run !== this.modulePreloadRun) return;
+      console.error('Unable to prepare Personal Trainer modules.', error);
+      this.modulesLoading = false;
+      this.modulesError = 'Some modules could not be prepared. Check your connection and retry.';
+      this.changeDetector.markForCheck();
+    });
   }
 
-  private preloadTrainerModules(): void {
-    for (const path of TRAINER_PRELOAD_PATHS) {
-      this.preloadFeature(path, 'idle');
-    }
+  retryModulePreload(): void {
+    if (!this.destroyed) this.preloadTrainerModules();
   }
 
   private loadTrainerFeature(path: string): Promise<unknown> {
@@ -201,6 +218,7 @@ export class PersonalTrainerShell implements OnDestroy {
   navigateFromSidebar(path: string, event: Event): void {
     event.preventDefault();
     this.mobileMenuOpen = false;
+    if (!this.modulesReady) return;
     if (this.activePath === path) return;
     void this.navigateTo(path);
   }
@@ -216,7 +234,6 @@ export class PersonalTrainerShell implements OnDestroy {
       sessions: 'Upcoming Sessions',
       'expiring-plans': 'Expiring Training Plans',
       'pending-payments': 'Pending Payments',
-      feedback: 'Feedback Receive',
       notes: 'Notes',
       reports: 'Reports & Analytics',
       settings: 'Settings'
@@ -294,6 +311,13 @@ export class PersonalTrainerShell implements OnDestroy {
 
   retryFeature(): void {
     const path = this.activePath;
+    if (!this.modulesReady) {
+      this.featureErrors = { ...this.featureErrors, [path]: '' };
+      this.featureError = '';
+      this.retryCounts = { ...this.retryCounts, [path]: (this.retryCounts[path] || 0) + 1 };
+      this.retryModulePreload();
+      return;
+    }
     if (this.featureError && this.failedFeatureUrl) {
       this.featureError = '';
       void this.router.navigateByUrl(`${this.failedFeatureUrl.split('?')[0]}?retry=${Date.now()}`);
@@ -301,7 +325,6 @@ export class PersonalTrainerShell implements OnDestroy {
     }
     this.featureErrors = { ...this.featureErrors, [path]: '' };
     this.retryCounts = { ...this.retryCounts, [path]: (this.retryCounts[path] || 0) + 1 };
-    this.preloadFeature(path, 'intent');
   }
 
   logout(): void {
@@ -330,6 +353,7 @@ export class PersonalTrainerShell implements OnDestroy {
 
   private navigateTo(path: string): Promise<boolean> {
     this.mobileMenuOpen = false;
+    if (!this.modulesReady) return Promise.resolve(false);
     return this.router.navigate(['/trainer', path]);
   }
 }

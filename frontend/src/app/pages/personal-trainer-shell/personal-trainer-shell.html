@@ -16,11 +16,11 @@
     </div>
     <nav aria-label="Personal Trainer navigation">
       <a *ngFor="let item of items; trackBy: trackNavItem"
-        [routerLink]="['/trainer', item.path]"
+        [routerLink]="modulesReady ? ['/trainer', item.path] : null"
         routerLinkActive="active"
         [routerLinkActiveOptions]="{ exact: true }"
-        (mouseenter)="preloadFeature(item.path)"
-        (focus)="preloadFeature(item.path)"
+        [attr.aria-disabled]="modulesReady ? null : 'true'"
+        [class.preload-blocked]="!modulesReady"
         (click)="navigateFromSidebar(item.path, $event)">
         <span>{{ item.icon }}</span>{{ item.label }}
       </a>
@@ -48,6 +48,13 @@
       <button type="button" class="trainer-logout" (click)="logout()">Log Out</button>
     </header>
     <section class="trainer-feature">
+      <div class="trainer-module-preload" *ngIf="modulesLoading" role="status">
+        Preparing your workspace modules…
+      </div>
+      <div class="trainer-load-error trainer-module-preload-error" *ngIf="modulesError" role="alert">
+        <span>{{ modulesError }}</span>
+        <button type="button" (click)="retryModulePreload()">Retry module preparation</button>
+      </div>
       <section class="trainer-module-skeleton"
         *ngIf="!featureErrors[activePath] && (routeLoading || featureLoadingPaths.has(activePath))"
         role="status" aria-live="polite">

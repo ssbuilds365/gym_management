@@ -11,7 +11,7 @@ const trainerFeedbackLinkSchema = new mongoose.Schema({
   usedAt: { type: Date, default: null },
   revokedAt: { type: Date, default: null },
   createdBy: { type: mongoose.Schema.Types.ObjectId, ref: 'Owner', required: true }
-}, { timestamps: true });
+}, { timestamps: true, autoCreate: false, autoIndex: false });
 
 trainerFeedbackLinkSchema.index({ tenantId: 1, businessId: 1, memberId: 1, createdAt: -1 });
 trainerFeedbackLinkSchema.index({ expiresAt: 1, active: 1 });

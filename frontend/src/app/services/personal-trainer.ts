@@ -358,48 +358,6 @@ export class PersonalTrainerService {
       .pipe(tap(() => this.invalidateModuleListCache(`${this.authService.getSessionReference()}:notes:`)));
   }
 
-  getFeedbackSettings(): Observable<any> {
-    return this.http.get(`${this.apiUrl}/feedback/settings`);
-  }
-
-  updateFeedbackSettings(active: boolean): Observable<any> {
-    return this.http.patch(`${this.apiUrl}/feedback/settings`, { active });
-  }
-
-  listFeedback(
-    search = '',
-    page = 1,
-    limit = 20,
-    rating = 'all',
-    sort = 'newest'
-  ): Observable<any> {
-    const prefix = `${this.authService.getSessionReference()}:feedback:`;
-    const key = `${prefix}${JSON.stringify([search, page, limit, rating, sort])}`;
-    return this.getCachedModuleList(key, 5000, () => {
-      let params = new HttpParams();
-      if (search) params = params.set('search', search);
-      params = params
-        .set('page', page)
-        .set('limit', limit)
-        .set('rating', rating)
-        .set('sort', sort);
-      return this.http.get(`${this.apiUrl}/feedback`, { params });
-    });
-  }
-
-  deleteFeedback(id: string): Observable<any> {
-    return this.http.delete(`${this.apiUrl}/feedback/${id}`)
-      .pipe(tap(() => this.invalidateModuleListCache(`${this.authService.getSessionReference()}:feedback:`)));
-  }
-
-  getPublicFeedback(token: string): Observable<any> {
-    return this.http.get(`${environment.apiUrl}/feedback/${encodeURIComponent(token)}`);
-  }
-
-  submitPublicFeedback(token: string, data: object): Observable<any> {
-    return this.http.post(`${environment.apiUrl}/feedback/${encodeURIComponent(token)}`, data);
-  }
-
   getMemberPlanHistory(memberId: string): Observable<any> {
     const key = `${this.authService.getSessionReference()}:${memberId}`;
     const cached = this.planHistoryCache.get(key);

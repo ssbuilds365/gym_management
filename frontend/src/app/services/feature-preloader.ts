@@ -27,6 +27,8 @@ const ownerFailed = new Set<string>();
 const trainerFailed = new Set<string>();
 let ownerLoading: string | null = null;
 let trainerLoading: string | null = null;
+let ownerDrainPromise: Promise<void> | null = null;
+let trainerDrainPromise: Promise<void> | null = null;
 
 const createProgress = (
   queue: PreloadEntry[],
@@ -53,7 +55,7 @@ const trainerProgress = new BehaviorSubject<FeaturePreloadProgress>({
 export const ownerPreloadProgress$ = ownerProgress.asObservable();
 export const trainerPreloadProgress$ = trainerProgress.asObservable();
 
-const queueOneAtATime = (
+const queueFeature = (
   queue: PreloadEntry[],
   loaded: Set<string>,
   pending: Set<string>,
@@ -83,36 +85,42 @@ const queueOneAtATime = (
   publish(loading);
 };
 
-let ownerQueueRunning = false;
-let trainerQueueRunning = false;
-
 const drainQueue = async (
   queue: PreloadEntry[],
   loaded: Set<string>,
   pending: Set<string>,
   failed: Set<string>,
-  setRunning: (value: boolean) => void,
   publish: (loading: string | null) => void
 ): Promise<void> => {
-  setRunning(true);
+  const errors: unknown[] = [];
+  const active = new Set<string>();
+
   while (queue.length) {
-    const entry = queue.shift();
-    if (!entry) continue;
-    publish(entry.key);
-    try {
-      await entry.task();
-      loaded.add(entry.key);
-      failed.delete(entry.key);
-    } catch (error) {
-      failed.add(entry.key);
-      console.warn('Feature preload failed; navigation can retry the feature.', error);
-    } finally {
-      pending.delete(entry.key);
-      publish(null);
-    }
+    const batch = queue.splice(0);
+    for (const entry of batch) active.add(entry.key);
+    publish(active.values().next().value || null);
+
+    await Promise.all(batch.map(async entry => {
+      try {
+        await entry.task();
+        loaded.add(entry.key);
+        failed.delete(entry.key);
+      } catch (error) {
+        failed.add(entry.key);
+        errors.push(error);
+        console.warn('Feature preload failed; retry the affected feature.', error);
+      } finally {
+        active.delete(entry.key);
+        pending.delete(entry.key);
+        publish(active.values().next().value || null);
+      }
+    }));
   }
-  setRunning(false);
+
   publish(null);
+  if (errors.length) {
+    throw new Error(`Failed to preload ${errors.length} feature module${errors.length === 1 ? '' : 's'}.`);
+  }
 };
 
 const publishOwnerProgress = (loading: string | null): void => {
@@ -130,19 +138,25 @@ export const preloadOwnerFeature = (
   task: PreloadTask,
   priority: PreloadPriority = 'intent'
 ): void => {
-  queueOneAtATime(
+  queueFeature(
     ownerTaskQueue, ownerLoaded, ownerPending, ownerFailed,
     `owner:${featureName}`, task, priority, publishOwnerProgress, ownerLoading
   );
 };
 
-export const drainOwnerPreloads = (): void => {
-  if (!ownerQueueRunning) {
-    void drainQueue(
-      ownerTaskQueue, ownerLoaded, ownerPending, ownerFailed,
-      value => { ownerQueueRunning = value; }, publishOwnerProgress
-    );
-  }
+export const drainOwnerPreloads = (): Promise<void> => {
+  if (ownerDrainPromise) return ownerDrainPromise;
+  if (!ownerTaskQueue.length) return Promise.resolve();
+
+  const drain = drainQueue(
+    ownerTaskQueue, ownerLoaded, ownerPending, ownerFailed, publishOwnerProgress
+  );
+  ownerDrainPromise = drain;
+  void drain.then(
+    () => { if (ownerDrainPromise === drain) ownerDrainPromise = null; },
+    () => { if (ownerDrainPromise === drain) ownerDrainPromise = null; }
+  );
+  return drain;
 };
 
 export const preloadTrainerFeature = (
@@ -150,33 +164,23 @@ export const preloadTrainerFeature = (
   task: PreloadTask,
   priority: PreloadPriority = 'intent'
 ): void => {
-  queueOneAtATime(
+  queueFeature(
     trainerTaskQueue, trainerLoaded, trainerPending, trainerFailed,
     `trainer:${featureName}`, task, priority, publishTrainerProgress, trainerLoading
   );
 };
 
-export const drainTrainerPreloads = (): void => {
-  if (!trainerQueueRunning) {
-    void drainQueue(
-      trainerTaskQueue, trainerLoaded, trainerPending, trainerFailed,
-      value => { trainerQueueRunning = value; }, publishTrainerProgress
-    );
-  }
+export const drainTrainerPreloads = (): Promise<void> => {
+  if (trainerDrainPromise) return trainerDrainPromise;
+  if (!trainerTaskQueue.length) return Promise.resolve();
+
+  const drain = drainQueue(
+    trainerTaskQueue, trainerLoaded, trainerPending, trainerFailed, publishTrainerProgress
+  );
+  trainerDrainPromise = drain;
+  void drain.then(
+    () => { if (trainerDrainPromise === drain) trainerDrainPromise = null; },
+    () => { if (trainerDrainPromise === drain) trainerDrainPromise = null; }
+  );
+  return drain;
 };
-
-const cancelQueuedPreloads = (
-  queue: PreloadEntry[],
-  pending: Set<string>,
-  publish: (loading: string | null) => void,
-  loading: string | null
-): void => {
-  for (const entry of queue.splice(0)) pending.delete(entry.key);
-  publish(loading);
-};
-
-export const cancelOwnerPreloads = (): void =>
-  cancelQueuedPreloads(ownerTaskQueue, ownerPending, publishOwnerProgress, ownerLoading);
-
-export const cancelTrainerPreloads = (): void =>
-  cancelQueuedPreloads(trainerTaskQueue, trainerPending, publishTrainerProgress, trainerLoading);

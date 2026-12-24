@@ -6,7 +6,6 @@ const Expense = require('../models/Expense');
 const TrainerPTPayment = require('../models/TrainerPTPayment');
 const Enquiry = require('../models/Enquiry');
 const PersonalNote = require('../models/PersonalNote');
-const Feedback = require('../models/Feedback');
 const {
   getDashboardSummary,
   getDashboardFinancials
@@ -32,7 +31,6 @@ test('PT dashboard overview returns live tenant-scoped module metrics', async t 
   let memberPipeline;
   let enquiryFilter;
   let noteFilter;
-  let feedbackFilter;
 
   t.mock.method(Business, 'findById', () => ({
     select() {
@@ -56,11 +54,6 @@ test('PT dashboard overview returns live tenant-scoped module metrics', async t 
     noteFilter = filter;
     return 9;
   });
-  t.mock.method(Feedback, 'countDocuments', async filter => {
-    feedbackFilter = filter;
-    return 3;
-  });
-
   const response = createResponse();
   await getDashboardSummary({
     tenantId,
@@ -76,7 +69,6 @@ test('PT dashboard overview returns live tenant-scoped module metrics', async t 
   assert.deepEqual(response.body.moduleOverview, {
     activeEnquiries: 4,
     totalNotes: 9,
-    totalFeedback: 3,
     settings: { businessName: 'Trainer Studio', status: 'Active' }
   });
   assert.deepEqual(memberPipeline[0].$match, {
@@ -91,7 +83,6 @@ test('PT dashboard overview returns live tenant-scoped module metrics', async t 
     status: { $nin: ['CONVERTED', 'LOST'] }
   });
   assert.deepEqual(noteFilter, { tenantId, businessId, ownerId: trainerId });
-  assert.deepEqual(feedbackFilter, { tenantId, businessId, trainerId });
 });
 
 test('PT dashboard financials return tenant-scoped current-period expenses and zero when empty', async t => {

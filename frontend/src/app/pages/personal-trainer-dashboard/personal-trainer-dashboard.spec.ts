@@ -248,7 +248,6 @@ describe('PersonalTrainerDashboard overview', () => {
       { label: 'Enquiry Management', path: 'enquiries', icon: '◎' },
       { label: 'Upcoming Sessions', path: 'sessions', icon: '◷' },
       { label: 'Expiring Training Plans', path: 'expiring-plans', icon: '!' },
-      { label: 'Feedback Receive', path: 'feedback', icon: '★' },
       { label: 'Notes', path: 'notes', icon: '▤' },
       { label: 'Reports & Analytics', path: 'reports', icon: '▥' },
       { label: 'Settings', path: 'settings', icon: '⚙' }
@@ -259,7 +258,6 @@ describe('PersonalTrainerDashboard overview', () => {
       moduleOverview: {
         activeEnquiries: 4,
         totalNotes: 9,
-        totalFeedback: 3,
         settings: { businessName: 'Trainer Studio', status: 'Active' }
       }
     });
@@ -273,7 +271,6 @@ describe('PersonalTrainerDashboard overview', () => {
       'Attendance',
       'Enquiry Management',
       'Upcoming Sessions',
-      'Feedback Receive',
       'Notes',
       'Settings'
     ]);
@@ -282,7 +279,6 @@ describe('PersonalTrainerDashboard overview', () => {
       '0',
       '4',
       '2',
-      '3',
       '9',
       'Active'
     ]);
@@ -301,7 +297,6 @@ describe('PersonalTrainerDashboard overview', () => {
       'Attendance',
       'Enquiry Management',
       'Upcoming Sessions',
-      'Feedback Receive',
       'Notes',
       'Settings',
       'Collect Payment',

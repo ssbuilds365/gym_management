@@ -14,7 +14,7 @@ const feedbackSchema = new mongoose.Schema({
   message: { type: String, required: true, trim: true, maxlength: 3000 },
   suggestions: { type: String, trim: true, maxlength: 2000, default: '' },
   sourceIpHash: { type: String, default: '', select: false }
-}, { timestamps: true });
+}, { timestamps: true, autoCreate: false, autoIndex: false });
 
 feedbackSchema.index({ tenantId: 1, businessId: 1, createdAt: -1 });
 feedbackSchema.index({ tenantId: 1, businessId: 1, clientName: 1 });

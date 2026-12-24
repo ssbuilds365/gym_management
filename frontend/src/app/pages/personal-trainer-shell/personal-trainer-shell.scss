@@ -157,6 +157,12 @@
       background: #ffffff12;
     }
 
+    &.preload-blocked {
+      cursor: wait;
+      opacity: 0.55;
+      pointer-events: none;
+    }
+
     &.active {
       color: #fff;
       background: #ef3340;
@@ -328,6 +334,19 @@
     color: #fff;
     background: #b42318;
   }
+}
+
+.trainer-module-preload {
+  margin-bottom: 12px;
+  padding: 12px 14px;
+  border: 1px solid #d5deeb;
+  border-radius: 10px;
+  color: #344054;
+  background: #fff;
+}
+
+.trainer-module-preload-error {
+  bottom: 86px;
 }
 
 @media (max-width: 850px) {

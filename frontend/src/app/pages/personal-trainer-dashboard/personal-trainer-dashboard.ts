@@ -750,14 +750,6 @@ export class PersonalTrainerDashboard implements OnInit, OnDestroy {
         loading: this.sessionsLoading,
         error: this.sessionsError || undefined
       },
-      feedback: {
-        value: this.summaryLoading || this.summaryError
-          ? '—'
-          : formattedCount(this.moduleOverview?.totalFeedback),
-        caption: 'Feedback received',
-        loading: this.summaryLoading,
-        error: this.summaryError || undefined
-      },
       notes: {
         value: this.summaryLoading || this.summaryError
           ? '—'

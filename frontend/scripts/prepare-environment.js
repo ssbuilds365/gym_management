@@ -4,7 +4,6 @@ const path = require('node:path');
 const publicEnvironmentVariables = {
   appName: 'NG_APP_NAME',
   appVersion: 'NG_APP_VERSION',
-  frontendUrl: 'NG_APP_FRONTEND_URL',
   backendUrl: 'NG_APP_BACKEND_URL',
   razorpayKeyId: 'NG_APP_RAZORPAY_KEY_ID'
 };

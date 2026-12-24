@@ -32,7 +32,7 @@ describe('PersonalTrainerShell', () => {
       .toEqual(fixture.componentInstance.items);
     const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
     fixture.componentInstance.handleLazyFeatureEvent({ name: 'navigate', value: 'Collect Payment' });
-    expect(navigate).toHaveBeenCalledWith(['/trainer', 'payments']);
+    expect(navigate).not.toHaveBeenCalled();
 
     const expectedModules = [
       'trainer:dashboard',
@@ -44,7 +44,6 @@ describe('PersonalTrainerShell', () => {
       'trainer:enquiries',
       'trainer:sessions',
       'trainer:expiring-plans',
-      'trainer:feedback',
       'trainer:notes',
       'trainer:reports',
       'trainer:settings'
@@ -53,7 +52,10 @@ describe('PersonalTrainerShell', () => {
       let loaded: string[] = [];
       trainerPreloadProgress$.subscribe(state => loaded = state.completedFeatures).unsubscribe();
       expect(loaded).toEqual(expect.arrayContaining(expectedModules));
+      expect(fixture.componentInstance.modulesReady).toBe(true);
     }, { timeout: 15000 });
+    fixture.componentInstance.handleLazyFeatureEvent({ name: 'navigate', value: 'Collect Payment' });
+    expect(navigate).toHaveBeenCalledWith(['/trainer', 'payments']);
 
     let ownerFeaturesAfter: string[] = [];
     ownerPreloadProgress$.subscribe(state => ownerFeaturesAfter = state.completedFeatures).unsubscribe();

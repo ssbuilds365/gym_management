@@ -49,9 +49,8 @@ Vercel build-time public variables override the production defaults:
 
 | Vercel variable | Purpose |
 | --- | --- |
-| `NG_APP_FRONTEND_URL` | Deployed frontend origin |
 | `NG_APP_BACKEND_URL` | Render backend origin |
-| `NG_APP_API_URL` | Render API base URL, including `/api` |
+| `NG_APP_API_URL` | API base URL, including `/api` |
 | `NG_APP_RAZORPAY_KEY_ID` | Public Razorpay key ID, if used |
 | `NG_APP_CLOUDINARY_CLOUD_NAME` | Cloudinary cloud name, if used |
 | `NG_APP_CLOUDINARY_UPLOAD_PRESET` | Unsigned upload preset, if used |

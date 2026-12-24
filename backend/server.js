@@ -67,7 +67,6 @@ app.use('/api/expenses', require('./routes/expenseRoutes'));
 app.use('/api/kiosk', require('./routes/kioskRoutes'));
 app.use('/api/biometric', require('./routes/biometricRoutes'));
 app.use('/api/personal-trainer', require('./routes/personalTrainerRoutes'));
-app.use('/api/feedback', require('./routes/feedbackRoutes'));
 
 // Root Route
 app.get('/', (req, res) => {

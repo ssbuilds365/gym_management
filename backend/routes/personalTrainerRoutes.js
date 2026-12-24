@@ -24,10 +24,6 @@ const {
   getDashboardFinancials,
   getDashboardSessions,
   getDashboardExpiringPlans,
-  getFeedbackSettings,
-  updateFeedbackSettings,
-  listFeedback,
-  deleteFeedback,
   pauseSessionSchedule,
   resumeSessionSchedule,
   deleteSessionSchedule,
@@ -73,10 +69,6 @@ router.get('/biometric/management', getPTBiometricManagement);
 router.post('/biometric/members/:memberId/face', registerPTFace);
 router.delete('/biometric/members/:memberId/face', removePTFace);
 router.post('/biometric/face/:action', ptFaceAttendance);
-router.get('/feedback/settings', getFeedbackSettings);
-router.patch('/feedback/settings', updateFeedbackSettings);
-router.get('/feedback', listFeedback);
-router.delete('/feedback/:id', deleteFeedback);
 router.get('/members/:memberId/history', getMemberPlanHistory);
 router.post('/members/:memberId/renew', renewMemberPlan);
 router.get('/payments/overview', getPTPaymentOverview);
