@@ -2,10 +2,16 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const Business = require('../models/Business');
 const Member = require('../models/Member');
+const Expense = require('../models/Expense');
+const TrainerPTPayment = require('../models/TrainerPTPayment');
 const Enquiry = require('../models/Enquiry');
 const PersonalNote = require('../models/PersonalNote');
 const Feedback = require('../models/Feedback');
-const { getDashboardSummary } = require('../controllers/personalTrainerController');
+const {
+  getDashboardSummary,
+  getDashboardFinancials
+} = require('../controllers/personalTrainerController');
+const { resolveReportPeriod } = require('../utils/reportPeriods');
 
 const createResponse = () => ({
   statusCode: 200,
@@ -86,4 +92,50 @@ test('PT dashboard overview returns live tenant-scoped module metrics', async t 
   });
   assert.deepEqual(noteFilter, { tenantId, businessId, ownerId: trainerId });
   assert.deepEqual(feedbackFilter, { tenantId, businessId, trainerId });
+});
+
+test('PT dashboard financials return tenant-scoped current-period expenses and zero when empty', async t => {
+  const tenantId = 'tenant-id';
+  const businessId = 'business-id';
+  let expensePipeline;
+  let expenseRows = [{ totalMinor: 1250000 }];
+
+  t.mock.method(Business, 'findById', () => ({
+    select() {
+      return this;
+    },
+    lean: async () => ({
+      businessType: 'Personal Trainer',
+      timeZone: 'Asia/Kolkata'
+    })
+  }));
+  t.mock.method(TrainerPTPayment, 'aggregate', async () => []);
+  t.mock.method(Expense, 'aggregate', async pipeline => {
+    expensePipeline = pipeline;
+    return expenseRows;
+  });
+
+  const request = {
+    tenantId,
+    owner: { businessId },
+    query: { period: 'month', includePending: 'false' }
+  };
+  const response = createResponse();
+  await getDashboardFinancials(request, response);
+
+  const expectedPeriod = resolveReportPeriod({ period: 'month', timezone: 'Asia/Kolkata' });
+  assert.equal(response.statusCode, 200);
+  assert.equal(response.body.financials.monthlyExpenses, 12500);
+  assert.deepEqual(expensePipeline[0].$match, {
+    tenantId,
+    businessId,
+    deletedAt: null,
+    archivedAt: null,
+    expenseDate: { $gte: expectedPeriod.from, $lt: expectedPeriod.toExclusive }
+  });
+
+  expenseRows = [];
+  const emptyResponse = createResponse();
+  await getDashboardFinancials(request, emptyResponse);
+  assert.equal(emptyResponse.body.financials.monthlyExpenses, 0);
 });

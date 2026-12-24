@@ -101,6 +101,99 @@ describe('PersonalTrainerDashboard overview', () => {
     expect(updatedText).not.toContain('₹0.00');
   });
 
+  it('masks Personal Trainer dashboard amounts by default without changing non-financial KPIs', () => {
+    component.summary = { totalMembers: 8, activeMembers: 6 };
+    component.summaryLoading = false;
+    component.summaryError = '';
+    component.financials = {
+      monthlyRevenue: 12345.5,
+      todayCollection: 1000,
+      weeklyCollection: 2500,
+      monthlyCollection: 3000,
+      monthlyExpenses: 250,
+      monthlyProfit: 2750
+    };
+    component.financialLoading = false;
+    component.financialError = '';
+    component.pendingSummary = {
+      totalOutstanding: 480,
+      unpaidCount: 2,
+      partialCount: 1,
+      overdueCount: 1,
+      memberCount: 3
+    };
+    component.pendingLoading = false;
+    component.pendingError = '';
+    fixture.detectChanges();
+
+    const element = fixture.nativeElement as HTMLElement;
+    const amountValues = Array.from(element.querySelectorAll<HTMLElement>('.privacy-amount-value'));
+    expect(amountValues).toHaveLength(10);
+    expect(amountValues.every(value => value.textContent?.trim().includes('•••'))).toBe(true);
+    expect(element.querySelector('.summary-grid')?.textContent).toContain('8');
+    expect(element.querySelector('.summary-grid')?.textContent).toContain('6');
+    expect(element.querySelector('.premium-status-grid')?.textContent).toContain('2');
+    expect(element.querySelector('.premium-status-grid')?.textContent).toContain('3');
+
+    const financialCalls = financialRequest.mock.calls.length;
+    const pendingCalls = pendingDuesRequest.mock.calls.length;
+    const navigate = vi.spyOn(component.navigate, 'emit');
+    const collectedAmountToggle = element.querySelector('.summary-grid .privacy-amount-toggle') as HTMLButtonElement;
+    collectedAmountToggle.click();
+    fixture.detectChanges();
+
+    expect(amountValues[0].textContent?.trim()).toBe('₹12,345.50');
+    expect(amountValues.slice(1).every(value => value.textContent?.trim().includes('•••'))).toBe(true);
+    expect(financialRequest).toHaveBeenCalledTimes(financialCalls);
+    expect(pendingDuesRequest).toHaveBeenCalledTimes(pendingCalls);
+    expect(navigate).not.toHaveBeenCalled();
+
+    collectedAmountToggle.click();
+    fixture.detectChanges();
+    expect(amountValues[0].textContent?.trim()).toContain('•••');
+  });
+
+  it('uses the existing financial response for the Total Expenses card and preserves its route and privacy toggle', () => {
+    component.financials = { monthlyExpenses: 12500 };
+    component.financialLoading = false;
+    component.financialError = '';
+    fixture.detectChanges();
+
+    const element = fixture.nativeElement as HTMLElement;
+    const expensesCard = Array.from(element.querySelectorAll<HTMLElement>('.module-kpi-card'))
+      .find(card => card.querySelector('.module-kpi-name')?.textContent?.trim() === 'Total Expenses');
+    const amount = expensesCard?.querySelector('.privacy-amount-value');
+    const toggle = expensesCard?.querySelector('.privacy-amount-toggle') as HTMLButtonElement;
+    const navigate = vi.spyOn(component.navigate, 'emit');
+    const financialCalls = financialRequest.mock.calls.length;
+
+    expect(amount?.textContent?.trim()).toBe('₹ ••••••');
+    toggle.click();
+    fixture.detectChanges();
+    expect(expensesCard?.querySelector('.privacy-amount-value')?.textContent?.trim()).toBe('₹12,500.00');
+    expect(navigate).not.toHaveBeenCalled();
+    expect(financialRequest).toHaveBeenCalledTimes(financialCalls);
+
+    expensesCard?.click();
+    expect(navigate).toHaveBeenCalledWith('Expense Tracker');
+  });
+
+  it('reveals a real zero expense total as ₹0.00', () => {
+    component.financials = { monthlyExpenses: 0 };
+    component.financialLoading = false;
+    component.financialError = '';
+    fixture.detectChanges();
+
+    const card = Array.from((fixture.nativeElement as HTMLElement).querySelectorAll<HTMLElement>('.module-kpi-card'))
+      .find(item => item.querySelector('.module-kpi-name')?.textContent?.trim() === 'Total Expenses');
+    const toggle = card?.querySelector('.privacy-amount-toggle') as HTMLButtonElement;
+    expect(card?.querySelector('.privacy-amount-value')?.textContent?.trim()).toBe('₹ ••••••');
+
+    toggle.click();
+    fixture.detectChanges();
+    expect(card?.querySelector('.privacy-amount-value')?.textContent?.trim()).toBe('₹0.00');
+  });
+
   it('shows Collect Payment below Add New Member and emits its navigation label', () => {
     const buttons = Array.from(
       (fixture.nativeElement as HTMLElement).querySelectorAll<HTMLButtonElement>('.pt-dashboard-actions button')
@@ -176,6 +269,7 @@ describe('PersonalTrainerDashboard overview', () => {
     const element = fixture.nativeElement as HTMLElement;
     const cards = Array.from(element.querySelectorAll<HTMLElement>('.module-kpi-card'));
     expect(cards.map(card => card.querySelector('.module-kpi-name')?.textContent?.trim())).toEqual([
+      'Total Expenses',
       'Attendance',
       'Enquiry Management',
       'Upcoming Sessions',
@@ -184,6 +278,7 @@ describe('PersonalTrainerDashboard overview', () => {
       'Settings'
     ]);
     expect(cards.map(card => card.querySelector('strong')?.textContent?.trim())).toEqual([
+      undefined,
       '0',
       '4',
       '2',
@@ -202,6 +297,7 @@ describe('PersonalTrainerDashboard overview', () => {
       'Members',
       'Collect Payment',
       'Pending Payments',
+      'Expense Tracker',
       'Attendance',
       'Enquiry Management',
       'Upcoming Sessions',

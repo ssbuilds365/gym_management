@@ -29,7 +29,7 @@
     </article>
     <article class="summary-kpi-card" role="link" tabindex="0" (click)="navigate.emit('Collect Payment')" (keydown.enter)="navigate.emit('Collect Payment')">
       <span>Total Collected</span>
-      <strong *ngIf="!financialLoading && !financialError && financials">{{ currency(financials.monthlyRevenue) }}</strong>
+      <strong *ngIf="!financialLoading && !financialError && financials"><app-private-amount [value]="currency(financials.monthlyRevenue)"></app-private-amount></strong>
       <div class="card-skeleton" *ngIf="financialLoading" role="status" aria-label="Loading total collected"></div>
       <div class="overview-error" *ngIf="financialError">
         <small class="error">{{ financialError }}</small>
@@ -38,7 +38,7 @@
     </article>
     <article class="summary-kpi-card" role="link" tabindex="0" (click)="navigate.emit('Pending Payments')" (keydown.enter)="navigate.emit('Pending Payments')">
       <span>Pending Fees</span>
-      <strong *ngIf="!pendingLoading && !pendingError && pendingSummary">{{ currency(pendingSummary.totalOutstanding) }}</strong>
+      <strong *ngIf="!pendingLoading && !pendingError && pendingSummary"><app-private-amount [value]="currency(pendingSummary.totalOutstanding)"></app-private-amount></strong>
       <div class="card-skeleton" *ngIf="pendingLoading" role="status" aria-label="Loading pending fees"></div>
       <div class="overview-error" *ngIf="pendingError">
         <small class="error">{{ pendingError }}</small>
@@ -56,14 +56,14 @@
       <span class="financial-kpi-icon" aria-hidden="true">{{ title === 'Monthly Profit' ? '↗' : title === 'Pending Amount' ? '!' : '₹' }}</span>
       <span>{{ title }}</span>
       <strong *ngIf="title === 'Pending Amount' && !pendingLoading && !pendingError && pendingSummary">
-        {{ currency(pendingSummary.totalOutstanding) }}
+        <app-private-amount [value]="currency(pendingSummary.totalOutstanding)"></app-private-amount>
       </strong>
       <strong *ngIf="title !== 'Pending Amount' && !financialLoading && !financialError && financials">
-        {{ title === 'Today Collection' ? currency(financials?.todayCollection) :
+        <app-private-amount [value]="title === 'Today Collection' ? currency(financials?.todayCollection) :
            title === 'Weekly Collection' ? currency(financials?.weeklyCollection) :
            title === 'Monthly Collection' ? currency(financials?.monthlyCollection) :
            title === 'Monthly Expenses' ? currency(financials?.monthlyExpenses) :
-           currency(financials?.monthlyProfit) }}
+           currency(financials?.monthlyProfit)"></app-private-amount>
       </strong>
       <div class="card-skeleton" *ngIf="title === 'Pending Amount' && pendingLoading"></div>
       <div class="card-skeleton" *ngIf="title !== 'Pending Amount' && financialLoading"></div>
@@ -74,6 +74,20 @@
     </article>
   </div>
   <div class="module-kpi-grid">
+    <article class="module-kpi-card" role="link" tabindex="0"
+      (click)="navigate.emit('Expense Tracker')" (keydown.enter)="navigate.emit('Expense Tracker')">
+      <span class="module-kpi-icon" aria-hidden="true">▤</span>
+      <span class="module-kpi-name">Total Expenses</span>
+      <div class="card-skeleton" *ngIf="financialLoading" role="status" aria-label="Loading total expenses"></div>
+      <strong *ngIf="!financialLoading && !financialError && currentMonthExpenseValue !== null">
+        <app-private-amount [value]="currency(currentMonthExpenseValue)"></app-private-amount>
+      </strong>
+      <small *ngIf="!financialLoading && !financialError && currentMonthExpenseValue !== null">
+        {{ period === 'month' ? 'Current month expenses' : 'Expenses for selected period' }}
+      </small>
+      <small class="error" *ngIf="financialError">{{ financialError }}</small>
+      <small *ngIf="!financialLoading && !financialError && currentMonthExpenseValue === null">Live metric unavailable</small>
+    </article>
     <article class="module-kpi-card" role="link" tabindex="0" *ngFor="let card of moduleOverviewCards" (click)="navigate.emit(card.label)" (keydown.enter)="navigate.emit(card.label)">
       <span class="module-kpi-icon" aria-hidden="true">{{ card.icon }}</span>
       <span class="module-kpi-name">{{ card.label }}</span>
@@ -92,7 +106,7 @@
       </div>
       <div class="premium-card-loading" *ngIf="pendingLoading">Loading outstanding dues…</div>
       <ng-container *ngIf="!pendingLoading && !pendingError">
-        <strong class="premium-card-amount">{{ currency(pendingSummary?.totalOutstanding) }}</strong>
+        <strong class="premium-card-amount"><app-private-amount [value]="currency(pendingSummary?.totalOutstanding)"></app-private-amount></strong>
         <div class="premium-status-grid">
           <div><span>Unpaid Dues</span><strong>{{ pendingSummary?.unpaidCount || 0 }}</strong></div>
           <div><span>Partially Paid</span><strong>{{ pendingSummary?.partialCount || 0 }}</strong></div>

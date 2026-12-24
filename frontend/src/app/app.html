@@ -174,17 +174,21 @@
       </div>
 
       <ng-template #dashboardStatCard let-stat>
-        <button class="stat-card" type="button" *ngIf="stat"
-          (click)="stat.action === 'expiringPT' ? expiringPTPanelOpen = true : navigateFromOwnerSummary(stat.title)">
+        <article class="stat-card" role="link" tabindex="0" *ngIf="stat"
+          (click)="stat.action === 'expiringPT' ? expiringPTPanelOpen = true : navigateFromOwnerSummary(stat.title)"
+          (keydown.enter)="stat.action === 'expiringPT' ? expiringPTPanelOpen = true : navigateFromOwnerSummary(stat.title)">
           <div class="stat-top">
             <span>{{ stat.title }}</span>
             <div class="stat-icon" [ngClass]="stat.color">{{ stat.icon }}</div>
           </div>
-          <h3>{{ stat.value }}</h3>
+          <h3 *ngIf="stat.title === 'Total Collected' || stat.title === 'Pending Fees'; else dashboardStatValue">
+            <app-private-amount [value]="stat.value"></app-private-amount>
+          </h3>
+          <ng-template #dashboardStatValue><h3>{{ stat.value }}</h3></ng-template>
           <div class="stat-bottom">
             <span>{{ stat.description }}</span>
           </div>
-        </button>
+        </article>
       </ng-template>
 
       <div class="stats-grid" *ngIf="!dashboardError">
@@ -212,30 +216,30 @@
           </div>
         </div>
         <div class="collection-grid" *ngIf="collections; else collectionSkeletons">
-          <button type="button" class="stat-card collection-kpi" (click)="selectMenu('Payments & Fees')">
+          <article class="stat-card collection-kpi" role="link" tabindex="0" (click)="selectMenu('Payments & Fees')" (keydown.enter)="selectMenu('Payments & Fees')">
             <div class="stat-top">
               <span>Today's Collection</span>
               <div class="stat-icon blue">₹</div>
             </div>
-            <h3>{{ formatCurrency(collections.today) }}</h3>
+            <h3><app-private-amount [value]="formatCurrency(collections.today)"></app-private-amount></h3>
             <div class="stat-bottom"><span>Successful payments today</span></div>
-          </button>
-          <button type="button" class="stat-card collection-kpi" (click)="selectMenu('Payments & Fees')">
+          </article>
+          <article class="stat-card collection-kpi" role="link" tabindex="0" (click)="selectMenu('Payments & Fees')" (keydown.enter)="selectMenu('Payments & Fees')">
             <div class="stat-top">
               <span>This Week's Collection</span>
               <div class="stat-icon green">▦</div>
             </div>
-            <h3>{{ formatCurrency(collections.week) }}</h3>
+            <h3><app-private-amount [value]="formatCurrency(collections.week)"></app-private-amount></h3>
             <div class="stat-bottom"><span>Monday through today</span></div>
-          </button>
-          <button type="button" class="stat-card collection-kpi" (click)="selectMenu('Payments & Fees')">
+          </article>
+          <article class="stat-card collection-kpi" role="link" tabindex="0" (click)="selectMenu('Payments & Fees')" (keydown.enter)="selectMenu('Payments & Fees')">
             <div class="stat-top">
               <span>This Month's Collection</span>
               <div class="stat-icon orange">▤</div>
             </div>
-            <h3>{{ formatCurrency(collections.month) }}</h3>
+            <h3><app-private-amount [value]="formatCurrency(collections.month)"></app-private-amount></h3>
             <div class="stat-bottom"><span>Successful payments this month</span></div>
-          </button>
+          </article>
         </div>
         <ng-template #collectionSkeletons>
           <div class="collection-grid">
@@ -254,16 +258,18 @@
           <h2 id="owner-module-overview-heading">Module Overview</h2>
         </div>
         <div class="module-overview-grid">
-          <button type="button" class="module-kpi-card" *ngFor="let card of ownerModuleCards"
-            (click)="selectMenu(card.name)">
+          <article class="module-kpi-card" role="link" tabindex="0" *ngFor="let card of ownerModuleCards"
+            (click)="selectMenu(card.name)" (keydown.enter)="selectMenu(card.name)">
             <div class="module-kpi-heading">
               <span class="module-kpi-icon" aria-hidden="true">{{ card.icon }}</span>
               <strong>{{ card.label }}</strong>
             </div>
-            <span class="module-kpi-value">{{ card.value }}</span>
+            <app-private-amount class="module-kpi-value" *ngIf="card.financial; else plainModuleKpiValue"
+              [value]="card.value"></app-private-amount>
+            <ng-template #plainModuleKpiValue><span class="module-kpi-value">{{ card.value }}</span></ng-template>
             <span class="module-kpi-description">{{ card.description }}</span>
             <span class="module-kpi-detail" *ngIf="card.detail">{{ card.detail }}</span>
-          </button>
+          </article>
         </div>
       </section>
 
@@ -463,9 +469,8 @@
             aria-label="Bar chart showing monthly successful payment revenue for the last 12 months">
             <div class="bar-chart revenue-chart">
               <div class="chart-column revenue-chart-column" *ngFor="let point of collections.monthlyRevenue">
-                <span class="revenue-amount" [title]="formatCurrency(point.revenue)">
-                  {{ formatCompactCurrency(point.revenue) }}
-                </span>
+                <app-private-amount class="revenue-amount" [value]="formatCompactCurrency(point.revenue)"
+                  [titleValue]="formatCurrency(point.revenue)" mask="₹•" [compact]="true"></app-private-amount>
                 <div class="bar-track revenue-bar-track">
                   <div class="bar revenue-bar" [style.height.%]="getRevenueBarHeight(point.revenue)"></div>
                 </div>

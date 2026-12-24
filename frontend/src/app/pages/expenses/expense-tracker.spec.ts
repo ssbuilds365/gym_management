@@ -3,10 +3,12 @@ import { of, throwError } from 'rxjs';
 import { vi } from 'vitest';
 import { ExpenseTracker } from './expense-tracker';
 import { ExpenseService } from '../../services/expense';
+import { DashboardService } from '../../services/dashboard';
 
 describe('ExpenseTracker', () => {
   let component: ExpenseTracker;
   let fixture: ComponentFixture<ExpenseTracker>;
+  let dashboardRequestRefresh: ReturnType<typeof vi.fn>;
   let expenseService: {
     list: ReturnType<typeof vi.fn>;
     categories: ReturnType<typeof vi.fn>;
@@ -15,6 +17,7 @@ describe('ExpenseTracker', () => {
     create: ReturnType<typeof vi.fn>;
     update: ReturnType<typeof vi.fn>;
     delete: ReturnType<typeof vi.fn>;
+    restore: ReturnType<typeof vi.fn>;
     recordPayment: ReturnType<typeof vi.fn>;
     updateCategory: ReturnType<typeof vi.fn>;
     createCategory: ReturnType<typeof vi.fn>;
@@ -24,6 +27,7 @@ describe('ExpenseTracker', () => {
   };
 
   beforeEach(async () => {
+    dashboardRequestRefresh = vi.fn();
     expenseService = {
       list: vi.fn().mockReturnValue(of({
         success: true,
@@ -50,6 +54,7 @@ describe('ExpenseTracker', () => {
       create: vi.fn(),
       update: vi.fn(),
       delete: vi.fn(),
+      restore: vi.fn(),
       recordPayment: vi.fn(),
       updateCategory: vi.fn(),
       createCategory: vi.fn(),
@@ -60,7 +65,10 @@ describe('ExpenseTracker', () => {
 
     await TestBed.configureTestingModule({
       imports: [ExpenseTracker],
-      providers: [{ provide: ExpenseService, useValue: expenseService }]
+      providers: [
+        { provide: ExpenseService, useValue: expenseService },
+        { provide: DashboardService, useValue: { requestRefresh: dashboardRequestRefresh } }
+      ]
     }).compileComponents();
     fixture = TestBed.createComponent(ExpenseTracker);
     component = fixture.componentInstance;
@@ -108,6 +116,40 @@ describe('ExpenseTracker', () => {
       amount: 100
     }));
     expect(expenseService.list).toHaveBeenCalledTimes(2);
+    expect(dashboardRequestRefresh).toHaveBeenCalledTimes(1);
+  });
+
+  it('refreshes dashboard expense totals after edit, archive, and restore', () => {
+    const expense = {
+      _id: 'expense-1',
+      title: 'Rent',
+      category: 'Rent',
+      amount: 100,
+      paidAmount: 0,
+      outstandingAmount: 100,
+      status: 'PENDING' as const,
+      paymentMethod: null,
+      expenseDate: '2026-11-09',
+      vendor: '',
+      invoiceNumber: '',
+      transactionReference: '',
+      description: '',
+      payments: []
+    };
+
+    expenseService.update.mockReturnValue(of({ success: true }));
+    component.editingExpense = expense;
+    component.saveExpense();
+    expect(dashboardRequestRefresh).toHaveBeenCalledTimes(1);
+
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    expenseService.delete.mockReturnValue(of({ message: 'Expense archived.' }));
+    component.removeExpense(expense);
+    expect(dashboardRequestRefresh).toHaveBeenCalledTimes(2);
+
+    expenseService.restore.mockReturnValue(of({ success: true }));
+    component.restoreExpense(expense);
+    expect(dashboardRequestRefresh).toHaveBeenCalledTimes(3);
   });
 
   it('uses the business timezone to render expense dates', () => {

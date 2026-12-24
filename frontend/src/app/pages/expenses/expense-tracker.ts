@@ -3,6 +3,7 @@ import { ChangeDetectorRef, Component, OnDestroy, OnInit } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { finalize, of, Subscription, switchMap } from 'rxjs';
 import { ExpenseQuery, ExpenseService } from '../../services/expense';
+import { DashboardService } from '../../services/dashboard';
 
 interface ExpenseCategory {
   _id?: string;
@@ -117,6 +118,7 @@ export class ExpenseTracker implements OnInit, OnDestroy {
 
   constructor(
     private readonly expenseService: ExpenseService,
+    private readonly dashboardService: DashboardService,
     private readonly changeDetector: ChangeDetectorRef
   ) {}
 
@@ -314,12 +316,18 @@ export class ExpenseTracker implements OnInit, OnDestroy {
     const editingExpense = this.editingExpense;
     const request = editingExpense
       ? this.expenseService.update(editingExpense._id, payload).pipe(
-          switchMap(response => this.receiptFile
-            ? this.expenseService.uploadReceipt(editingExpense._id, this.receiptFile)
-            : of(response))
+          switchMap(response => {
+            if (!response?.success) return of(response);
+            this.dashboardService.requestRefresh();
+            return this.receiptFile
+              ? this.expenseService.uploadReceipt(editingExpense._id, this.receiptFile)
+              : of(response);
+          })
         )
       : this.expenseService.create(payload).pipe(
           switchMap(response => {
+            if (!response?.success) return of(response);
+            this.dashboardService.requestRefresh();
             const createdId = response.expense?._id;
             if (!createdId) return of(response);
             this.editingExpense = response.expense;
@@ -466,6 +474,7 @@ export class ExpenseTracker implements OnInit, OnDestroy {
       .subscribe({
         next: response => {
           this.successMessage = response.message || 'Expense archived.';
+          this.dashboardService.requestRefresh();
           this.loadExpenses(this.pagination.page);
         },
         error: error => {
@@ -486,6 +495,7 @@ export class ExpenseTracker implements OnInit, OnDestroy {
       .subscribe({
         next: () => {
           this.successMessage = 'Expense restored to active records.';
+          this.dashboardService.requestRefresh();
           this.loadExpenses(this.pagination.page);
         },
         error: error => {

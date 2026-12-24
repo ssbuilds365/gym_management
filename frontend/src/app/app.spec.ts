@@ -279,7 +279,7 @@ describe('App', () => {
     fixture.detectChanges();
     await fixture.whenStable();
     const dashboardService = TestBed.inject(DashboardService);
-    vi.spyOn(dashboardService, 'getDashboardStats').mockReturnValue(of({
+    const dashboardResponse = {
       success: true,
       stats: { totalMembers: 8, activeMembers: 6, totalCollected: 100, totalPending: 20 },
       collections: { today: 10, week: 20, month: 30, monthlyRevenue: [] },
@@ -295,7 +295,9 @@ describe('App', () => {
         reports: { monthlyRevenue: 30, monthPaymentCount: 2 },
         settings: { businessName: 'Test Gym', status: 'Active' }
       }
-    }));
+    };
+    const dashboardStatsRequest = vi.spyOn(dashboardService, 'getDashboardStats')
+      .mockReturnValue(of(dashboardResponse));
 
     const app = fixture.componentInstance;
     app.configureNavigation('Gym');
@@ -303,17 +305,110 @@ describe('App', () => {
     fixture.detectChanges();
 
     const element = fixture.nativeElement as HTMLElement;
-    const cards = Array.from(element.querySelectorAll<HTMLButtonElement>('.module-overview .module-kpi-card'));
+    const cards = Array.from(element.querySelectorAll<HTMLElement>('.module-overview .module-kpi-card'));
     const cardNames = cards.map(card => card.querySelector('.module-kpi-heading strong')?.textContent?.trim());
     const expectedNames = app.menuGroups.flatMap(group => group.items)
       .map(item => item.name)
       .filter(name => !['Dashboard', 'Members', 'Payments & Fees'].includes(name));
+    expectedNames.splice(expectedNames.indexOf('Expense Tracker') + 1, 0, 'Total Expenses');
     expect(cardNames).toEqual(expectedNames);
     expect(cards.every(card => card.querySelector('.module-kpi-value')?.textContent?.trim() !== '—')).toBe(true);
 
     const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
-    cards.find(card => card.textContent?.includes('Expense Tracker'))?.click();
-    expect(navigate).toHaveBeenCalledWith(['/expenses']);
+    const expenseModuleCard = cards.find(card => card.textContent?.includes('Expense Tracker'));
+    const totalExpensesCard = cards.find(card =>
+      card.querySelector('.module-kpi-heading strong')?.textContent?.trim() === 'Total Expenses'
+    );
+    expect(totalExpensesCard?.querySelector('.privacy-amount-value')?.textContent?.trim()).toBe('₹ ••••••');
+    const revealAmount = totalExpensesCard?.querySelector('.privacy-amount-toggle') as HTMLButtonElement;
+    revealAmount.click();
+    fixture.detectChanges();
+    expect(totalExpensesCard?.querySelector('.privacy-amount-value')?.textContent?.trim()).toBe('₹125.00');
+    expect(navigate).not.toHaveBeenCalled();
+
+    expenseModuleCard?.click();
+    totalExpensesCard?.click();
+    expect(navigate).toHaveBeenNthCalledWith(1, ['/expenses']);
+    expect(navigate).toHaveBeenNthCalledWith(2, ['/expenses']);
+
+    dashboardStatsRequest.mockReturnValue(of({
+      ...dashboardResponse,
+      moduleOverview: {
+        ...dashboardResponse.moduleOverview,
+        expenses: { monthTotal: 0, monthCount: 0 }
+      }
+    }));
+    app.selectedMenu = 'Dashboard';
+    app.loadDashboardData(true);
+    fixture.detectChanges();
+    const updatedTotalExpenses = Array.from(element.querySelectorAll<HTMLElement>('.module-kpi-card'))
+      .find(card => card.querySelector('.module-kpi-heading strong')?.textContent?.trim() === 'Total Expenses');
+    const updatedToggle = updatedTotalExpenses?.querySelector('.privacy-amount-toggle') as HTMLButtonElement;
+    updatedToggle.click();
+    fixture.detectChanges();
+    expect(updatedTotalExpenses?.querySelector('.privacy-amount-value')?.textContent?.trim()).toBe('₹0.00');
+    fixture.destroy();
+  });
+
+  it('masks every Owner dashboard amount by default and toggles values independently', async () => {
+    const fixture = TestBed.createComponent(App);
+    fixture.detectChanges();
+    await fixture.whenStable();
+
+    const app = fixture.componentInstance;
+    app.isAuthenticated = true;
+    app.sessionChecking = false;
+    app.selectedMenu = 'Dashboard';
+    app.businessType = 'Gym';
+    app.dashboardLoading = false;
+    app.dashboardError = '';
+    app.stats = [
+      { title: 'Total Members', value: '12', description: 'All registered members', icon: '♙', color: 'blue' },
+      { title: 'Active Members', value: '9', description: 'Currently active', icon: '✓', color: 'green' },
+      { title: 'Total Collected', value: '₹1,20,000.00', description: 'Membership collection', icon: '₹', color: 'orange' },
+      { title: 'Pending Fees', value: '₹500.00', description: 'Remaining membership fees', icon: '◷', color: 'red' }
+    ];
+    app.collections = {
+      today: 1234.5,
+      week: 2500,
+      month: 3000,
+      monthlyRevenue: [
+        { key: '2026-11', month: 'Nov 2026', revenue: 120000 },
+        { key: '2026-12', month: 'Dec 2026', revenue: 3000 }
+      ]
+    };
+    app.ownerModuleCards = [
+      { name: 'Expense Tracker', label: 'Expense Tracker', icon: '₹', value: '₹2,000.00', description: 'Expenses this month', financial: true },
+      { name: 'Expense Tracker', label: 'Total Expenses', icon: '▤', value: '₹2,000.00', description: 'Current month expenses', financial: true },
+      { name: 'Reports & Analytics', label: 'Reports & Analytics', icon: '▥', value: '₹3,000.00', description: 'Revenue this month', financial: true }
+    ];
+    fixture.detectChanges();
+
+    const element = fixture.nativeElement as HTMLElement;
+    const amountValues = Array.from(element.querySelectorAll<HTMLElement>('.privacy-amount-value'));
+    expect(amountValues).toHaveLength(10);
+    expect(amountValues.every(value => value.textContent?.trim().includes('•'))).toBe(true);
+    expect(element.querySelector('.stats-grid')?.textContent).toContain('12');
+    expect(element.querySelector('.stats-grid')?.textContent).toContain('9');
+
+    const totalCollectedCard = Array.from(element.querySelectorAll<HTMLElement>('.stats-grid .stat-card'))
+      .find(card => card.textContent?.includes('Total Collected')) as HTMLElement;
+    const totalCollected = totalCollectedCard.querySelector('.privacy-amount-toggle') as HTMLButtonElement;
+    const collectedValue = totalCollectedCard.querySelector('.privacy-amount-value') as HTMLElement;
+    const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
+    totalCollected.click();
+    fixture.detectChanges();
+
+    expect(collectedValue.textContent?.trim()).toBe('₹1,20,000.00');
+    expect(amountValues.filter(value => value !== collectedValue).every(value =>
+      value.textContent?.trim().includes('•')
+    )).toBe(true);
+    expect(navigate).not.toHaveBeenCalled();
+
+    totalCollected.click();
+    fixture.detectChanges();
+    expect(collectedValue.textContent?.trim()).toContain('•••');
+    expect(element.querySelector('.revenue-amount .privacy-amount-value')?.getAttribute('title')).toBeNull();
     fixture.destroy();
   });
 

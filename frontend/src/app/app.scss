@@ -635,6 +635,18 @@
   box-shadow: 0 3px 12px #17192305;
 }
 
+.stat-card:hover,
+.stat-card:focus-visible {
+  border-color: #ef9a9f;
+  box-shadow: 0 8px 20px #17192312;
+  outline: none;
+}
+
+.stat-card:focus-visible {
+  outline: 2px solid #fca5a5;
+  outline-offset: 2px;
+}
+
 .stat-top {
   display: flex;
   justify-content: space-between;

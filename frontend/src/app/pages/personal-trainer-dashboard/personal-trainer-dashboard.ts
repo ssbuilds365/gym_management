@@ -9,6 +9,7 @@ import { formatMemberGreeting } from '../../utils/member-greeting';
 import { debounceTime, distinctUntilChanged, Subject } from 'rxjs';
 import { DashboardService } from '../../services/dashboard';
 import { PersonalTrainerReminders, SessionReminderSnapshot } from '../../services/personal-trainer-reminders';
+import { PrivateAmount } from '../../shared/private-amount';
 
 const getTrainerDateParts = (): { month: number; year: number } => {
   const parts = new Intl.DateTimeFormat('en-US', {
@@ -35,7 +36,7 @@ type TrainerModuleKpi = TrainerDashboardModuleItem & {
   selector: 'app-personal-trainer-dashboard',
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [CommonModule, FormsModule],
+  imports: [CommonModule, FormsModule, PrivateAmount],
   templateUrl: './personal-trainer-dashboard.html',
   styleUrl: './personal-trainer-dashboard.scss'
 })
@@ -711,6 +712,11 @@ export class PersonalTrainerDashboard implements OnInit, OnDestroy {
       currency: 'INR',
       maximumFractionDigits: 2
     }).format(Number(value) || 0);
+  }
+
+  get currentMonthExpenseValue(): number | null {
+    const value = this.financials?.monthlyExpenses;
+    return typeof value === 'number' && Number.isFinite(value) ? value : null;
   }
 
   get moduleOverviewCards(): TrainerModuleKpi[] {

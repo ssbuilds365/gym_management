@@ -20,6 +20,7 @@ import {
 import { SessionActivityService } from './services/session-activity';
 import { environment } from '../environments/environment';
 import { formatMemberGreeting } from './utils/member-greeting';
+import { PrivateAmount } from './shared/private-amount';
 
 export const isAttendanceKioskUrl = (url: string): boolean =>
   /^\/attendance-kiosk(?:\/|[?#]|$)/.test(url);
@@ -37,6 +38,7 @@ type OwnerModuleOverviewCard = {
   value: string;
   description: string;
   detail?: string;
+  financial?: boolean;
 };
 
 const isSessionExemptUrl = (url: string): boolean =>
@@ -67,7 +69,8 @@ const OWNER_PRELOAD_FEATURES = [
     CommonModule,
     FormsModule,
     RouterOutlet,
-    LazyOwnerFeature
+    LazyOwnerFeature,
+    PrivateAmount
   ],
   templateUrl: './app.html',
   styleUrl: './app.scss'
@@ -584,6 +587,8 @@ export class App implements OnInit, OnDestroy {
       'Expense Tracker': {
         value: currency(moduleOverview?.expenses?.monthTotal),
         description: 'Expenses this month',
+        financial: typeof moduleOverview?.expenses?.monthTotal === 'number' &&
+          Number.isFinite(moduleOverview.expenses.monthTotal),
         detail: `${count(moduleOverview?.expenses?.monthCount)} expense records`
       },
       'Enquiry Management': {
@@ -609,6 +614,8 @@ export class App implements OnInit, OnDestroy {
       'Reports & Analytics': {
         value: currency(moduleOverview?.reports?.monthlyRevenue),
         description: 'Revenue this month',
+        financial: typeof moduleOverview?.reports?.monthlyRevenue === 'number' &&
+          Number.isFinite(moduleOverview.reports.monthlyRevenue),
         detail: `${count(moduleOverview?.reports?.monthPaymentCount)} successful payments`
       },
       Settings: {
@@ -619,7 +626,7 @@ export class App implements OnInit, OnDestroy {
       }
     };
     const representedByDashboardKpis = new Set(['Dashboard', 'Members', 'Payments & Fees']);
-    this.ownerModuleCards = this.menuGroups
+    const cards = this.menuGroups
       .flatMap(group => group.items)
       .filter(item => !representedByDashboardKpis.has(item.name))
       .map(item => ({
@@ -628,6 +635,19 @@ export class App implements OnInit, OnDestroy {
         icon: item.icon,
         ...(metrics[item.name] || { value: '—', description: unavailable })
       }));
+    const expenseCardIndex = cards.findIndex(card => card.name === 'Expense Tracker');
+    if (expenseCardIndex >= 0) {
+      const monthTotal = moduleOverview?.expenses?.monthTotal;
+      cards.splice(expenseCardIndex + 1, 0, {
+        name: 'Expense Tracker',
+        label: 'Total Expenses',
+        icon: '↘',
+        value: currency(monthTotal),
+        description: 'Current month expenses',
+        financial: typeof monthTotal === 'number' && Number.isFinite(monthTotal)
+      });
+    }
+    this.ownerModuleCards = cards;
   }
 
   navigateFromOwnerSummary(title: string): void {

@@ -36,6 +36,7 @@ test('Owner dashboard overview returns live tenant-scoped module metrics', async
   let noteFilter;
   let feedbackFilter;
   let membershipAggregateCount = 0;
+  let expenseRows = [{ totalMinor: 12500, count: 2 }];
 
   t.mock.method(Business, 'findOne', () => ({
     select() {
@@ -79,7 +80,7 @@ test('Owner dashboard overview returns live tenant-scoped module metrics', async
   });
   t.mock.method(Expense, 'aggregate', async pipeline => {
     expensePipeline = pipeline;
-    return [{ totalMinor: 12500, count: 2 }];
+    return expenseRows;
   });
   t.mock.method(Enquiry, 'countDocuments', async filter => {
     enquiryFilter = filter;
@@ -139,4 +140,15 @@ test('Owner dashboard overview returns live tenant-scoped module metrics', async
   });
   assert.deepEqual(noteFilter, { tenantId, businessId, ownerId });
   assert.deepEqual(feedbackFilter, { tenantId, businessId });
+
+  expenseRows = [];
+  const emptyResponse = createResponse();
+  await getDashboardStats({
+    tenantId,
+    owner: { _id: ownerId, businessId }
+  }, emptyResponse);
+  assert.deepEqual(emptyResponse.body.moduleOverview.expenses, {
+    monthTotal: 0,
+    monthCount: 0
+  });
 });
